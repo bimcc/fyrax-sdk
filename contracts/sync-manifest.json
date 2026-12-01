@@ -1,0 +1,17 @@
+{
+  "syncedAt": "2026-12-01T22:42:32.398Z",
+  "sourceRepo": "fyraxbase",
+  "sourceCommit": "47b37d32",
+  "publicMirrors": {
+    "gitlab": "https://git.bimcc.com/fyraopen/fyrax-sdk",
+    "github": "https://github.com/bimcc/fyrax-sdk"
+  },
+  "artifacts": [
+    "contracts/openapi-v2-core.yaml",
+    "sdks/go",
+    "sdks/ts",
+    "docs/fyraxbase-backend-guide.md",
+    ".gitlab/issue_templates/agent_integration_request.md",
+    ".gitlab/issue_templates/agent_integration_receipt.md"
+  ]
+}

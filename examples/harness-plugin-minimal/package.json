@@ -1,0 +1,28 @@
+{
+  "name": "@fyraopen/plugin-sample-ops",
+  "version": "1.0.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Minimal self-contained FyraHarness (DSH) Cordis Plugin Bundle example.",
+  "engines": {
+    "dsh": ">=0.2.0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
+  }
+}

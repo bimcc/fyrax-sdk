@@ -1,0 +1,4106 @@
+openapi: 3.1.0
+info:
+  title: Fyraxbase v2 Core Control Plane API
+  version: 2.0.0
+  description: >
+    Canonical OpenAPI 3.1.0 contract for Fyraxbase v2 Core covering the three retained
+    control-plane kernels: IAM Core, App & Action Registry, and Resource & AI Gateway
+    (including F2 streaming timeouts, lease renewal, replay decoupling, and function_tools).
+servers:
+  - url: http://localhost:8080
+    description: Local Fyraxbase v2 Core control plane
+security:
+  - bearerAuth: []
+tags:
+  - name: IAM Core
+    description: Authentication, sessions, tenants, users, roles, workspaces, organizations, and consumer context.
+  - name: App & Action Registry
+    description: Application catalog, runtime manifests, module configuration, and action authorization diagnostics.
+  - name: Resource & AI Gateway
+    description: Provider instances/bindings, usage quotas, AI model deployments, and F2 SSE streaming inference.
+paths:
+  /api/v1/healthz:
+    get:
+      tags: [IAM Core]
+      operationId: healthz
+      summary: Health check
+      security: []
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string }
+
+  /api/v1/auth/login:
+    post:
+      tags: [IAM Core]
+      operationId: login
+      summary: Authenticate account credentials
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated session
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /api/v1/auth/me:
+    get:
+      tags: [IAM Core]
+      operationId: getCurrentAuth
+      summary: Get current authenticated principal and session context
+      responses:
+        "200":
+          description: Authenticated principal
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthMeResponse"
+
+  /api/v1/auth/profile:
+    patch:
+      tags: [IAM Core]
+      operationId: updatePersonalProfile
+      summary: Update current signed-in user's displayName and optional avatarDataUrl
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePersonalProfileRequest"
+      responses:
+        "200":
+          description: Updated personal session profile
+
+  /api/v1/auth/password:
+    post:
+      tags: [IAM Core]
+      operationId: changePersonalPassword
+      summary: Change current signed-in user's password (requires re-authentication)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePersonalPasswordRequest"
+      responses:
+        "200":
+          description: Password changed; re-authentication required
+
+  /api/v1/auth/logout:
+    post:
+      tags: [IAM Core]
+      operationId: logout
+      summary: Revoke current authenticated session
+      responses:
+        "200":
+          description: Logged out
+
+  /api/v1/auth/sessions:
+    get:
+      tags: [IAM Core]
+      operationId: listSessions
+      summary: List active personal sessions
+      responses:
+        "200":
+          description: Active sessions list
+
+  /api/v1/auth/sessions/revoke-others:
+    post:
+      tags: [IAM Core]
+      operationId: revokeOtherPersonalSessions
+      summary: Revoke all other active browser/personal sessions except the current one
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevokeOtherSessionsRequest"
+      responses:
+        "200":
+          description: Other personal sessions revoked
+
+  /api/v1/auth/desktop/authorize:
+    post:
+      tags: [IAM Core]
+      operationId: authorizeDesktopPKCE
+      summary: Issue single-use S256 PKCE authorization code for native desktop/CLI clients
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: PKCE authorization code issued
+
+  /api/v1/auth/desktop/token:
+    post:
+      tags: [IAM Core]
+      operationId: exchangeDesktopPKCEToken
+      summary: Exchange PKCE code and codeVerifier for a revocable desktop session and Bearer token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Desktop session and access token issued
+
+  /api/v1/auth/desktop/sessions:
+    get:
+      tags: [IAM Core]
+      operationId: listDesktopSessions
+      summary: List active revocable desktop sessions for current principal
+      responses:
+        "200":
+          description: Active desktop sessions list
+
+  "/api/v1/auth/desktop/sessions/{sessionId}:revoke":
+    post:
+      tags: [IAM Core]
+      operationId: revokeDesktopSession
+      summary: Revoke a native desktop session immediately
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Desktop session revoked
+
+  /api/v1/auth/consumer-context:
+    post:
+      tags: [IAM Core]
+      operationId: issueConsumerContext
+      summary: Issue consumer auth context (maps to rafter.ai.auth-context.v1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ConsumerContextRequest"
+      responses:
+        "200":
+          description: Issued consumer auth context
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ConsumerContextResponse"
+
+  /api/v1/tenant/current:
+    get:
+      tags: [IAM Core]
+      operationId: getCurrentTenant
+      summary: Get current tenant and actor summary
+      responses:
+        "200":
+          description: Current tenant context
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CurrentTenantResponse"
+
+  /api/v1/platform/tenants:
+    get:
+      tags: [IAM Core]
+      operationId: listPlatformTenants
+      summary: List platform tenants
+      responses:
+        "200":
+          description: Tenant directory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListResponse"
+    post:
+      tags: [IAM Core]
+      operationId: createPlatformTenant
+      summary: Create a tenant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTenantRequest"
+      responses:
+        "201":
+          description: Tenant created
+
+  /api/v1/platform/tenants/{tenantCode}/suspend:
+    post:
+      tags: [IAM Core]
+      operationId: suspendPlatformTenant
+      summary: Suspend an active tenant
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TenantStatusChangeRequest"
+      responses:
+        "200":
+          description: Tenant suspended
+
+  /api/v1/platform/tenants/{tenantCode}/resume:
+    post:
+      tags: [IAM Core]
+      operationId: resumePlatformTenant
+      summary: Resume a suspended tenant
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TenantStatusChangeRequest"
+      responses:
+        "200":
+          description: Tenant resumed
+
+  /api/v1/platform/tenants/{tenantCode}/grants:
+    get:
+      tags: [IAM Core]
+      operationId: listPlatformTenantGrants
+      summary: List capability grants configured for a tenant
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Tenant capability grants
+
+  /api/v1/platform/tenants/{tenantCode}/grants/{capabilityKey}:
+    put:
+      tags: [IAM Core]
+      operationId: replacePlatformTenantGrant
+      summary: Replace a capability grant and limits for a tenant
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+        - name: capabilityKey
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReplaceTenantGrantRequest"
+      responses:
+        "200":
+          description: Tenant capability grant updated
+
+  /api/v1/platform/accounts:
+    get:
+      tags: [IAM Core]
+      operationId: listPlatformAccounts
+      summary: List platform operator accounts
+      responses:
+        "200":
+          description: Platform account directory
+    post:
+      tags: [IAM Core]
+      operationId: createPlatformAccount
+      summary: Create a platform operator account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+      responses:
+        "201":
+          description: Platform account created
+
+  /api/v1/platform/accounts/{accountID}:
+    put:
+      tags: [IAM Core]
+      operationId: updatePlatformAccount
+      summary: Update platform account profile, status, or roles
+      parameters:
+        - name: accountID
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserRequest"
+      responses:
+        "200":
+          description: Platform account updated
+
+  /api/v1/platform/accounts/{accountID}/reset-password:
+    post:
+      tags: [IAM Core]
+      operationId: resetPlatformAccountPassword
+      summary: Reset password for a platform operator account
+      parameters:
+        - name: accountID
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetUserPasswordRequest"
+      responses:
+        "200":
+          description: Platform account password reset
+
+  /api/v1/platform/roles:
+    get:
+      tags: [IAM Core]
+      operationId: listPlatformRoles
+      summary: List platform governance roles
+      responses:
+        "200":
+          description: Platform role directory
+    post:
+      tags: [IAM Core]
+      operationId: createPlatformRole
+      summary: Create a platform governance role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRoleRequest"
+      responses:
+        "201":
+          description: Platform role created
+
+  /api/v1/platform/roles/{roleID}:
+    put:
+      tags: [IAM Core]
+      operationId: updatePlatformRole
+      summary: Update a platform governance role
+      parameters:
+        - name: roleID
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRoleRequest"
+      responses:
+        "200":
+          description: Platform role updated
+    delete:
+      tags: [IAM Core]
+      operationId: deletePlatformRole
+      summary: Delete a platform governance role
+      parameters:
+        - name: roleID
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Platform role deleted
+
+  /api/v1/platform/roles/{roleID}/permissions:
+    put:
+      tags: [IAM Core]
+      operationId: updatePlatformRolePermissions
+      summary: Replace permissions assigned to a platform governance role
+      parameters:
+        - name: roleID
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [permissions]
+              properties:
+                permissions:
+                  type: array
+                  items: { type: string }
+      responses:
+        "200":
+          description: Platform role permissions updated
+
+  /api/v1/platform/permissions:
+    get:
+      tags: [IAM Core]
+      operationId: listPlatformPermissions
+      summary: List assignable platform governance permissions
+      responses:
+        "200":
+          description: Platform permission catalog
+
+  /api/v1/identity/users:
+    get:
+      tags: [IAM Core]
+      operationId: listIdentityUsers
+      summary: List tenant members/users
+      responses:
+        "200":
+          description: Tenant user directory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListResponse"
+    post:
+      tags: [IAM Core]
+      operationId: createIdentityUser
+      summary: Create a tenant user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+      responses:
+        "201":
+          description: User created
+
+  /api/v1/identity/users/{userID}:
+    put:
+      tags: [IAM Core]
+      operationId: updateIdentityUser
+      summary: Update a tenant user's profile, status, or tenant role assignments
+      parameters:
+        - name: userID
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserRequest"
+      responses:
+        "200":
+          description: User updated
+    delete:
+      tags: [IAM Core]
+      operationId: deleteIdentityUser
+      summary: Delete a tenant user
+      parameters:
+        - name: userID
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: User deleted
+
+  /api/v1/identity/users/{userID}/reset-password:
+    post:
+      tags: [IAM Core]
+      operationId: resetIdentityUserPassword
+      summary: Reset a tenant user's password
+      parameters:
+        - name: userID
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetUserPasswordRequest"
+      responses:
+        "200":
+          description: Password reset
+
+  /api/v1/identity/roles:
+    get:
+      tags: [IAM Core]
+      operationId: listIdentityRoles
+      summary: List tenant roles
+      responses:
+        "200":
+          description: Role directory
+    post:
+      tags: [IAM Core]
+      operationId: createIdentityRole
+      summary: Create a tenant role
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "201":
+          description: Role created
+
+  /api/v1/identity/roles/{roleID}:
+    put:
+      tags: [IAM Core]
+      operationId: updateIdentityRole
+      summary: Update a tenant role's metadata or permissions
+      parameters:
+        - name: roleID
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRoleRequest"
+      responses:
+        "200":
+          description: Role updated
+    delete:
+      tags: [IAM Core]
+      operationId: deleteIdentityRole
+      summary: Delete a custom tenant role
+      parameters:
+        - name: roleID
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Role deleted
+
+  /api/v1/identity/roles/{roleID}/copy:
+    post:
+      tags: [IAM Core]
+      operationId: copyIdentityRole
+      summary: Clone an existing tenant role and its permission grants
+      parameters:
+        - name: roleID
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CopyRoleRequest"
+      responses:
+        "201":
+          description: Role cloned
+
+  /api/v1/identity/roles/{roleID}/permissions:
+    put:
+      tags: [IAM Core]
+      operationId: updateIdentityRolePermissions
+      summary: Replace permissions granted to a role
+      parameters:
+        - name: roleID
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Role permissions updated
+
+  /api/v1/audit/events:
+    get:
+      tags: [IAM Core]
+      operationId: listAuditEvents
+      summary: List tenant audit events
+      responses:
+        "200":
+          description: Audit event list
+
+  /api/v1/platform/audit-events:
+    get:
+      tags: [IAM Core]
+      operationId: listPlatformAuditEvents
+      summary: List platform-wide audit events
+      responses:
+        "200":
+          description: Platform audit event list
+
+  /api/v1/identity/permissions:
+    get:
+      tags: [IAM Core]
+      operationId: listIdentityPermissions
+      summary: List assignable tenant permissions
+      responses:
+        "200":
+          description: Permission catalog
+
+  /api/v1/workspaces:
+    get:
+      tags: [IAM Core]
+      operationId: listWorkspaces
+      summary: List workspaces in current tenant
+      responses:
+        "200":
+          description: Workspace list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListResponse"
+    post:
+      tags: [IAM Core]
+      operationId: createWorkspace
+      summary: Create a workspace in current tenant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWorkspaceRequest"
+      responses:
+        "201":
+          description: Workspace created
+
+  /api/v1/workspaces/{id}:
+    put:
+      tags: [IAM Core]
+      operationId: updateWorkspace
+      summary: Update workspace name or type with optimistic concurrency control
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateWorkspaceRequest"
+      responses:
+        "200":
+          description: Workspace updated
+
+  /api/v1/workspaces/{id}/archive:
+    post:
+      tags: [IAM Core]
+      operationId: archiveWorkspace
+      summary: Archive an inactive or non-current workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveWorkspaceRequest"
+      responses:
+        "200":
+          description: Workspace archived
+
+  /api/v1/workspaces/{id}/members:
+    get:
+      tags: [IAM Core]
+      operationId: listWorkspaceMembers
+      summary: List workspace members
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Workspace members
+    post:
+      tags: [IAM Core]
+      operationId: addWorkspaceMember
+      summary: Add member to workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddWorkspaceMemberRequest"
+      responses:
+        "201":
+          description: Member added
+
+  /api/v1/workspaces/{id}/roles:
+    get:
+      tags: [IAM Core]
+      operationId: listWorkspaceRoles
+      summary: List roles defined within a workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Workspace roles
+    post:
+      tags: [IAM Core]
+      operationId: createWorkspaceRole
+      summary: Create a workspace-scoped role
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWorkspaceRoleRequest"
+      responses:
+        "201":
+          description: Workspace role created
+
+  /api/v1/workspaces/{id}/permissions:
+    get:
+      tags: [IAM Core]
+      operationId: listWorkspacePermissions
+      summary: List assignable workspace permissions declared by enabled apps
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Assignable workspace permission catalog
+
+  /api/v1/workspaces/{id}/members/roles:
+    post:
+      tags: [IAM Core]
+      operationId: assignWorkspaceMemberRole
+      summary: Assign a workspace role to a workspace member
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssignWorkspaceMemberRoleRequest"
+      responses:
+        "200":
+          description: Workspace role assigned
+    delete:
+      tags: [IAM Core]
+      operationId: revokeWorkspaceMemberRole
+      summary: Revoke a workspace role assignment from a member
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RevokeWorkspaceMemberRoleRequest"
+      responses:
+        "200":
+          description: Workspace role revoked
+
+  /api/v1/workspaces/{id}/apps/{appKey}/resources/{declarationKey}:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getWorkspaceResourceBinding
+      summary: Read effective workspace resource binding override for an app declaration
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+        - name: declarationKey
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Workspace resource binding
+    put:
+      tags: [Resource & AI Gateway]
+      operationId: replaceWorkspaceResourceBinding
+      summary: Create or replace a workspace resource binding override for an app declaration
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+        - name: declarationKey
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReplaceWorkspaceResourceBindingRequest"
+      responses:
+        "200":
+          description: Workspace resource binding updated
+
+  /api/v1/org-structures:
+    get:
+      tags: [IAM Core]
+      operationId: listOrgStructures
+      summary: List organization structures
+      responses:
+        "200":
+          description: Organization structures
+    post:
+      tags: [IAM Core]
+      operationId: createOrgStructure
+      summary: Create organization structure
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrgStructureRequest"
+      responses:
+        "201":
+          description: Organization structure created
+
+  /api/v1/org-structures/{id}:
+    put:
+      tags: [IAM Core]
+      operationId: updateOrgStructure
+      summary: Update organization structure name or type with optimistic concurrency control
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateOrgStructureRequest"
+      responses:
+        "200":
+          description: Organization structure updated
+
+  /api/v1/org-structures/{id}/archive:
+    post:
+      tags: [IAM Core]
+      operationId: archiveOrgStructure
+      summary: Archive an organization structure with optimistic concurrency control
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveOrgStructureRequest"
+      responses:
+        "200":
+          description: Organization structure archived
+
+  /api/v1/org-structures/{id}/units:
+    get:
+      tags: [IAM Core]
+      operationId: listOrgUnits
+      summary: List organization units within a structure
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Organization units
+    post:
+      tags: [IAM Core]
+      operationId: createOrgUnit
+      summary: Create an organization unit within a structure
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrgUnitRequest"
+      responses:
+        "201":
+          description: Organization unit created
+
+  /api/v1/org-structures/{id}/units/{unitId}:
+    put:
+      tags: [IAM Core]
+      operationId: updateOrgUnit
+      summary: Update an organization unit with optimistic concurrency control
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: unitId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateOrgUnitRequest"
+      responses:
+        "200":
+          description: Organization unit updated
+
+  /api/v1/org-structures/{id}/units/{unitId}/archive:
+    post:
+      tags: [IAM Core]
+      operationId: archiveOrgUnit
+      summary: Archive an organization unit with optimistic concurrency control
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: unitId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveOrgStructureRequest"
+      responses:
+        "200":
+          description: Organization unit archived
+
+  /api/v1/apps/current:
+    get:
+      tags: [App & Action Registry]
+      operationId: listCurrentApps
+      summary: List enabled applications for current tenant/workspace
+      responses:
+        "200":
+          description: Enabled application catalog
+
+  /api/v1/apps/{appKey}/module-configuration:
+    get:
+      tags: [App & Action Registry]
+      operationId: getAppModuleConfiguration
+      summary: Get tenant-level module toggle configuration for an application
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Module configuration
+    put:
+      tags: [App & Action Registry]
+      operationId: updateAppModuleConfiguration
+      summary: Update tenant-level module toggle configuration for an application
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Updated module configuration
+
+  /api/v1/workspaces/{id}/apps/{appKey}/module-configuration:
+    get:
+      tags: [App & Action Registry]
+      operationId: getWorkspaceAppModuleConfiguration
+      summary: Get workspace-level module toggle configuration for an application
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Workspace module configuration
+    put:
+      tags: [App & Action Registry]
+      operationId: updateWorkspaceAppModuleConfiguration
+      summary: Update workspace-level module toggle configuration for an application
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Updated workspace module configuration
+
+  /api/v1/platform/apps/runtime-manifests:
+    get:
+      tags: [App & Action Registry]
+      operationId: listRuntimeManifests
+      summary: List registered application runtime manifests
+      responses:
+        "200":
+          description: Runtime manifests list
+
+  /api/v1/platform/apps/runtime-manifests/{appKey}:
+    get:
+      tags: [App & Action Registry]
+      operationId: getRuntimeManifest
+      summary: Read detailed application runtime manifest
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Runtime manifest detail
+    put:
+      tags: [App & Action Registry]
+      operationId: putRuntimeManifest
+      summary: Register or update an application runtime manifest (requires Idempotency-Key)
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RuntimeManifestAdmissionRequest"
+      responses:
+        "200":
+          description: Manifest admitted
+
+  /api/v1/workspaces/{id}/apps:
+    post:
+      tags: [App & Action Registry]
+      operationId: enableWorkspaceApp
+      summary: Enable an application within a workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        "200":
+          description: Application enabled
+
+  /api/v1/diagnostics/authorization:
+    post:
+      tags: [App & Action Registry]
+      operationId: explainAuthorization
+      summary: Evaluate and explain exact action authorization decision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthorizationDiagnosticRequest"
+      responses:
+        "200":
+          description: Authorization decision
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthorizationDiagnosticResponse"
+
+  /api/v1/provider-types:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listProviderTypes
+      summary: List built-in provider types
+      responses:
+        "200":
+          description: Provider type catalog
+
+  /api/v1/provider-instances:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listProviderInstances
+      summary: List configured provider instances visible to current tenant
+      responses:
+        "200":
+          description: Provider instance list
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: createProviderInstance
+      summary: Create a draft tenant provider instance
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProviderInstanceRequest"
+      responses:
+        "201":
+          description: Provider instance created
+
+  /api/v1/provider-instances/{id}:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getProviderInstance
+      summary: Read one provider instance (secretRefs are write-only projected)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Provider instance detail
+    put:
+      tags: [Resource & AI Gateway]
+      operationId: updateProviderInstance
+      summary: Update provider instance name or config with optimistic version control
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProviderInstanceRequest"
+      responses:
+        "200":
+          description: Provider instance updated
+
+  /api/v1/provider-instances/{id}/secret-refs:
+    put:
+      tags: [Resource & AI Gateway]
+      operationId: updateProviderInstanceSecretRefs
+      summary: Replace write-only Vault/KMS secret references for a provider instance
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProviderSecretRefsRequest"
+      responses:
+        "200":
+          description: Provider secret references updated
+
+  /api/v1/provider-instances/{id}/health:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getProviderInstanceHealth
+      summary: Read sanitized health status and diagnostics for a provider instance
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Provider health report
+
+  /api/v1/provider-instances/{id}/test:
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: testProviderInstance
+      summary: Run connectivity health test against a provider instance
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Provider test result
+
+  /api/v1/provider-instances/{id}/activate:
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: activateProviderInstance
+      summary: Activate a draft healthy provider instance with expectedVersion
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExpectedVersionRequest"
+      responses:
+        "200":
+          description: Provider instance activated
+
+  /api/v1/provider-instances/{id}/disable:
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: disableProviderInstance
+      summary: Disable a provider instance with expectedVersion
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExpectedVersionRequest"
+      responses:
+        "200":
+          description: Provider instance disabled
+
+  /api/v1/platform/provider-types:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listPlatformProviderTypes
+      summary: List provider types in platform governance scope
+      responses:
+        "200":
+          description: Platform provider type catalog
+
+  /api/v1/platform/provider-instances:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listPlatformProviderInstances
+      summary: List platform-owned provider instances
+      responses:
+        "200":
+          description: Platform provider instance list
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: createPlatformProviderInstance
+      summary: Create a draft platform-owned provider instance
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProviderInstanceRequest"
+      responses:
+        "201":
+          description: Platform provider instance created
+
+  /api/v1/platform/provider-instances/{id}:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getPlatformProviderInstance
+      summary: Read one platform-owned provider instance
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Platform provider instance detail
+    put:
+      tags: [Resource & AI Gateway]
+      operationId: updatePlatformProviderInstance
+      summary: Update a platform-owned provider instance with expectedVersion
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProviderInstanceRequest"
+      responses:
+        "200":
+          description: Platform provider instance updated
+
+  /api/v1/platform/provider-instances/{id}/secret-refs:
+    put:
+      tags: [Resource & AI Gateway]
+      operationId: updatePlatformProviderInstanceSecretRefs
+      summary: Replace write-only secret references on a platform-owned provider instance
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProviderSecretRefsRequest"
+      responses:
+        "200":
+          description: Platform provider secret references updated
+
+  /api/v1/platform/provider-instances/{id}/health:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getPlatformProviderInstanceHealth
+      summary: Read sanitized health report for a platform-owned provider instance
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Platform provider health report
+
+  /api/v1/platform/provider-instances/{id}/test:
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: testPlatformProviderInstance
+      summary: Test connectivity for a platform-owned provider instance
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Platform provider test result
+
+  /api/v1/platform/provider-instances/{id}/activate:
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: activatePlatformProviderInstance
+      summary: Activate a draft healthy platform-owned provider instance
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExpectedVersionRequest"
+      responses:
+        "200":
+          description: Platform provider instance activated
+
+  /api/v1/platform/provider-instances/{id}/disable:
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: disablePlatformProviderInstance
+      summary: Disable a platform-owned provider instance
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExpectedVersionRequest"
+      responses:
+        "200":
+          description: Platform provider instance disabled
+
+  /api/v1/provider-bindings/{id}:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getProviderBinding
+      summary: Read a single provider resource binding
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Provider binding detail
+    put:
+      tags: [Resource & AI Gateway]
+      operationId: updateProviderBinding
+      summary: Update a tenant provider resource binding with optimistic version control
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateProviderBindingRequest"
+      responses:
+        "200":
+          description: Provider binding updated
+    delete:
+      tags: [Resource & AI Gateway]
+      operationId: deleteProviderBinding
+      summary: Delete a provider resource binding with expectedVersion (409 if referenced)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExpectedVersionRequest"
+      responses:
+        "204":
+          description: Provider binding deleted
+
+  /api/v1/provider-bindings:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listProviderBindings
+      summary: List provider resource bindings
+      responses:
+        "200":
+          description: Provider bindings list
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: createProviderBinding
+      summary: Create a tenant default provider resource binding
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateProviderBindingRequest"
+      responses:
+        "201":
+          description: Provider binding created
+
+  /api/v1/platform/provider-bindings:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listPlatformProviderBindings
+      summary: List provider resource bindings in platform scope
+      responses:
+        "200":
+          description: Platform provider bindings list
+
+  /api/v1/platform/usage:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listPlatformUsage
+      summary: Read platform-wide resource and AI usage summary
+      responses:
+        "200":
+          description: Platform usage report
+
+  /api/v1/platform/tenants/{tenantCode}/usage:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getTenantUsage
+      summary: Read usage and quota report for a tenant
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Tenant usage report
+
+  /api/v1/platform/tenants/{tenantCode}/apps/{appKey}/resource-policy:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getPlatformTenantAppResourcePolicy
+      summary: Read tenant application hybrid resource supply policy snapshot (platform scope)
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Tenant application resource governance policy snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantAppResourceGovernanceSnapshot"
+    put:
+      tags: [Resource & AI Gateway]
+      operationId: replacePlatformTenantAppResourcePolicy
+      summary: Replace tenant application hybrid resource supply policies with CAS expectedVersion
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReplaceTenantAppResourcePolicyRequest"
+      responses:
+        "200":
+          description: Updated tenant application resource governance policy snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantAppResourceGovernanceSnapshot"
+
+  /api/v1/platform/tenants/{tenantCode}/apps/{appKey}/resource-management-summary:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getPlatformTenantAppResourceManagementSummary
+      summary: Read multi-layer resource management summary for a tenant application
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Tenant application resource management summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantAppResourceManagementSummary"
+
+  /api/v1/resources/ai-model-deployments:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listAIModelDeployments
+      summary: List available AI model deployments and binding revisions (maps to rafter.ai.model-route.v1)
+      responses:
+        "200":
+          description: AI model deployments
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AIModelDeploymentList"
+
+  "/api/v1/resources/ai-model-inference:stream":
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: streamAIModelInference
+      summary: "Stream AI model inference over SSE (F2 four-stage timeouts, keepalive comments, lease renewal, function_tools)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AIModelInferenceRequest"
+      responses:
+        "200":
+          description: "Server-Sent Events stream (accepted -> delta* -> completed | failed, with optional ': keepalive' comments)"
+          content:
+            text/event-stream:
+              schema:
+                type: string
+
+  /api/v1/auth/options:
+    get:
+      tags: [IAM Core]
+      operationId: getAuthOptions
+      summary: Read public login and registration options including Logto social connectors, native/Logto SMS auth, email recovery, and per-system registration policy
+      description: >
+        Returns public authentication capabilities. Optional additive capability flags
+        (`email-recovery`, `login-methods`, `phone-entry`, `native-sms`, `registration`)
+        are negotiated via the `capabilities` query parameter. When `registration` is
+        requested, optional `client_id` and `app_key` parameters resolve per-system
+        registration policies in precedence order (`oauth2_client` -> `app` -> `platform_default`).
+      security: []
+      parameters:
+        - name: capabilities
+          in: query
+          required: false
+          description: Comma-separated optional capability flags (email-recovery, login-methods, phone-entry, native-sms, registration)
+          schema: { type: string }
+        - name: client_id
+          in: query
+          required: false
+          description: Optional OAuth2 client identifier for per-client registration policy resolution
+          schema: { type: string }
+        - name: app_key
+          in: query
+          required: false
+          description: Optional application key for per-app registration policy resolution
+          schema: { type: string }
+      responses:
+        "200":
+          description: Public auth and registration options
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthOptionsResponse"
+
+  /api/v1/auth/sms/send:
+    post:
+      tags: [IAM Core]
+      operationId: sendSmsLoginCode
+      summary: Send a 6-digit Fyraxbase native SMS verification code for login (anti-enumeration 202 Accepted)
+      responses:
+        "202":
+          description: Verification code request accepted
+
+  /api/v1/auth/sms/login:
+    post:
+      tags: [IAM Core]
+      operationId: loginWithSmsCode
+      summary: Authenticate a tenant user with mobile phone number and 6-digit SMS verification code
+      responses:
+        "200":
+          description: Authenticated session with HttpOnly tenant cookie
+
+  /api/v1/auth/password-reset/sms/send:
+    post:
+      tags: [IAM Core]
+      operationId: sendSmsPasswordResetCode
+      summary: Send a 6-digit Fyraxbase native SMS verification code for forgot-password reset
+      responses:
+        "202":
+          description: Password reset SMS code request accepted
+
+  /api/v1/auth/password-reset/sms/confirm:
+    post:
+      tags: [IAM Core]
+      operationId: confirmSmsPasswordReset
+      summary: Confirm 6-digit SMS verification code and replace tenant password while revoking active sessions
+      responses:
+        "200":
+          description: Password reset succeeded
+
+  /api/v1/platform/auth/sms-config:
+    get:
+      tags: [IAM Core]
+      operationId: getPlatformSmsAuthConfig
+      summary: Read platform SMS authentication provider mode (native/logto/disabled), template config, readiness, and available platform SMS Providers
+      responses:
+        "200":
+          description: Platform SMS auth config and diagnostics
+    put:
+      tags: [IAM Core]
+      operationId: updatePlatformSmsAuthConfig
+      summary: Update platform SMS authentication mode (native/logto/disabled), pinned platform SMS Provider, and templates with optimistic revision CAS
+      responses:
+        "200":
+          description: Updated platform SMS auth config
+
+  /api/v1/platform/auth/sms-config/test:
+    post:
+      tags: [IAM Core]
+      operationId: testPlatformSmsAuthConfig
+      summary: Send a live test OTP via the configured native platform SMS Provider
+      responses:
+        "200":
+          description: Test SMS dispatched
+
+  /api/v1/auth/email-change:
+    get:
+      tags: [IAM Core]
+      operationId: getPersonalEmailChangeOptions
+      summary: Check whether current user can bind or change their email via email verification code
+      responses:
+        "200":
+          description: Email change capability status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalEmailChangeOptions"
+
+  /api/v1/auth/email-change/send:
+    post:
+      tags: [IAM Core]
+      operationId: sendPersonalEmailChangeCode
+      summary: Verify current password and send an email verification code to bind or change personal email
+      responses:
+        "202":
+          description: Verification code accepted for delivery
+
+  /api/v1/auth/email-change/confirm:
+    post:
+      tags: [IAM Core]
+      operationId: confirmPersonalEmailChange
+      summary: Confirm personal email binding or change with the 6-digit email verification code
+      responses:
+        "200":
+          description: Personal email updated
+
+  /api/v1/auth/email/unbind:
+    post:
+      tags: [IAM Core]
+      operationId: unbindPersonalEmail
+      summary: Password-confirmed unbinding of personal email address
+      responses:
+        "200":
+          description: Personal email unbound
+
+  /api/v1/auth/phone-change:
+    get:
+      tags: [IAM Core]
+      operationId: getPersonalPhoneChangeOptions
+      summary: Check whether current user can bind or change their phone number via native SMS OTP
+      responses:
+        "200":
+          description: Phone change capability status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalPhoneChangeOptions"
+
+  /api/v1/auth/phone-change/send:
+    post:
+      tags: [IAM Core]
+      operationId: sendPersonalPhoneChangeCode
+      summary: Verify current password and send a 6-digit native SMS code to bind or change personal mobile phone
+      responses:
+        "202":
+          description: SMS verification code sent
+
+  /api/v1/auth/phone-change/confirm:
+    post:
+      tags: [IAM Core]
+      operationId: confirmPersonalPhoneChange
+      summary: Confirm personal mobile phone binding or change with the 6-digit SMS verification code
+      responses:
+        "200":
+          description: Personal phone updated
+
+  /api/v1/auth/phone/unbind:
+    post:
+      tags: [IAM Core]
+      operationId: unbindPersonalPhone
+      summary: Password-confirmed unbinding of personal mobile phone number
+      responses:
+        "200":
+          description: Personal phone unbound
+
+  /api/v1/auth/identities:
+    get:
+      tags: [IAM Core]
+      operationId: listPersonalIdentities
+      summary: List all bound external identities (Logto/WeChat, WeCom, Feishu) and bindable channel availability
+      responses:
+        "200":
+          description: Bound external identities and available channels
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PersonalIdentitiesResponse"
+
+  /api/v1/auth/identities/{id}/unbind:
+    post:
+      tags: [IAM Core]
+      operationId: unbindPersonalIdentity
+      summary: Password-confirmed unbinding of an external identity (Logto/WeChat, WeCom, Feishu) with lockout guard
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: External identity unbound
+
+  /api/v1/auth/identities/enterprise/{provider}/start:
+    post:
+      tags: [IAM Core]
+      operationId: startPersonalEnterpriseBinding
+      summary: Start password-confirmed native Enterprise WeCom or Feishu identity binding for the logged-in account
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/EnterpriseAuthProviderKey"
+      responses:
+        "200":
+          description: Authorization redirect URL
+
+  /api/v1/auth/identities/logto:
+    get:
+      tags: [IAM Core]
+      operationId: getPersonalLogtoBinding
+      summary: Read whether current user has an explicit Logto OIDC identity binding
+      responses:
+        "200":
+          description: Binding status
+
+  /api/v1/auth/identities/logto/start:
+    post:
+      tags: [IAM Core]
+      operationId: startPersonalLogtoBinding
+      summary: Start password-confirmed Logto external identity binding flow
+      responses:
+        "200":
+          description: Authorization redirect URL
+
+  /api/v1/platform/auth/login-methods:
+    get:
+      tags: [IAM Core]
+      operationId: getPlatformLoginMethods
+      summary: Read platform login entry policy and live Logto connector availability
+      responses:
+        "200":
+          description: Login methods policy
+    put:
+      tags: [IAM Core]
+      operationId: updatePlatformLoginMethods
+      summary: Update enabled social/SSO and phone login entries with optimistic revision CAS
+      responses:
+        "200":
+          description: Updated login methods policy
+
+  /api/v1/platform/auth/login-setup:
+    get:
+      tags: [IAM Core]
+      operationId: getPlatformLoginSetup
+      summary: Read configured Logto OIDC broker metadata and admin console URL
+      responses:
+        "200":
+          description: Login setup summary
+
+  /api/v1/oauth2/.well-known/openid-configuration:
+    get:
+      tags: [IAM Core]
+      operationId: getOidcDiscovery
+      summary: OpenID Connect Discovery 1.0 document for Fyraxbase IdP
+      responses:
+        "200":
+          description: Discovery metadata
+
+  /api/v1/oauth2/jwks:
+    get:
+      tags: [IAM Core]
+      operationId: getOidcJwks
+      summary: RS256 public JSON Web Key Set for verifying Fyraxbase OIDC tokens
+      responses:
+        "200":
+          description: JWK Set
+
+  /api/v1/oauth2/authorize:
+    get:
+      tags: [IAM Core]
+      operationId: authorizeOAuth2
+      summary: Standard OIDC/OAuth2 Authorization Code endpoint with PKCE S256
+      responses:
+        "302":
+          description: Redirect to client callback or login page
+
+  /api/v1/oauth2/token:
+    post:
+      tags: [IAM Core]
+      operationId: exchangeOAuth2Token
+      summary: Standard OAuth2 token endpoint (authorization_code, refresh_token, client_credentials)
+      responses:
+        "200":
+          description: OAuth2 / OIDC token response
+
+  /api/v1/oauth2/userinfo:
+    get:
+      tags: [IAM Core]
+      operationId: getOidcUserInfo
+      summary: Standard OIDC UserInfo endpoint (GET) returning scope-filtered identity, email, tenant, and RBAC claims
+      responses:
+        "200":
+          description: UserInfo claims
+    post:
+      tags: [IAM Core]
+      operationId: postOidcUserInfo
+      summary: Standard OIDC UserInfo endpoint (POST, OIDC Core 5.3.1) returning scope-filtered claims
+      responses:
+        "200":
+          description: UserInfo claims
+
+  /api/v1/oauth2/introspect:
+    post:
+      tags: [IAM Core]
+      operationId: introspectOAuth2Token
+      summary: RFC 7662 token introspection for confidential OAuth2 clients
+      responses:
+        "200":
+          description: Introspection result
+
+  /api/v1/oauth2/revoke:
+    post:
+      tags: [IAM Core]
+      operationId: revokeOAuth2Token
+      summary: RFC 7009 refresh token revocation
+      responses:
+        "200":
+          description: Token revoked
+
+  /api/v1/oauth2/embed-tickets:
+    post:
+      tags: [IAM Core]
+      operationId: issueOAuth2EmbedTicket
+      summary: Issue 30-second single-use SSO ticket for iframe embedded third-party applications (fyra.mfe.v1)
+      responses:
+        "201":
+          description: Issued one-time embed ticket
+
+  "/api/v1/oauth2/embed-tickets:verify":
+    post:
+      tags: [IAM Core]
+      operationId: verifyOAuth2EmbedTicket
+      summary: Atomically consume and verify a 30-second iframe embed ticket from third-party backend
+      responses:
+        "200":
+          description: Verified subject identity and permissions
+
+  /api/v1/oauth2/clients:
+    get:
+      tags: [App & Action Registry]
+      operationId: listOAuth2Clients
+      summary: List registered OIDC/OAuth2 external application clients
+      responses:
+        "200":
+          description: OAuth2 client list
+    post:
+      tags: [App & Action Registry]
+      operationId: createOAuth2Client
+      summary: Register a new OIDC/OAuth2 external client with optional secondary modules
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOAuth2ClientRequest"
+      responses:
+        "201":
+          description: Created OAuth2 client with one-time clientSecret
+
+  /api/v1/oauth2/clients/{clientId}:
+    get:
+      tags: [App & Action Registry]
+      operationId: getOAuth2Client
+      summary: Get one OIDC/OAuth2 client configuration
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OAuth2 client detail
+    put:
+      tags: [App & Action Registry]
+      operationId: updateOAuth2Client
+      summary: Update OIDC/OAuth2 client configuration
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated OAuth2 client
+    delete:
+      tags: [App & Action Registry]
+      operationId: deleteOAuth2Client
+      summary: Delete an OIDC/OAuth2 external client
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Deleted
+
+  /api/v1/oauth2/clients/{clientId}/rotate-secret:
+    post:
+      tags: [App & Action Registry]
+      operationId: rotateOAuth2ClientSecret
+      summary: Rotate confidential OAuth2 client secret (returned once)
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Rotated secret
+
+  /api/v1/oauth2/clients/{clientId}/modules:
+    put:
+      tags: [App & Action Registry]
+      operationId: updateOAuth2ClientModules
+      summary: Replace secondary modules and menu routes declared for an external OIDC client
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Updated client modules
+
+  /api/v1/oauth2/clients/{clientId}/test-notification:
+    post:
+      tags: [App & Action Registry]
+      operationId: sendOAuth2ClientTestNotification
+      summary: Trigger an admin-authenticated test notification for an OAuth2 client into FyraBox inbox
+      parameters:
+        - name: clientId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "201":
+          description: Test notification delivered
+
+  /api/v1/integrations/modules:
+    put:
+      tags: [App & Action Registry]
+      operationId: syncExternalAppModules
+      summary: Push/sync secondary modules from an external system using OAuth2 client_credentials token
+      responses:
+        "200":
+          description: Synchronized modules
+
+  /api/v1/integrations/notifications:
+    post:
+      tags: [App & Action Registry]
+      operationId: pushExternalNotification
+      summary: Push business reminders or approval todos from an external system into FyraBox notifications
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PushExternalNotificationRequest"
+      responses:
+        "201":
+          description: Notification stored
+
+  /api/v1/portal/external-modules:
+    get:
+      tags: [App & Action Registry]
+      operationId: listPortalExternalModules
+      summary: List RBAC-filtered external apps and secondary modules visible to current user in FyraBox
+      responses:
+        "200":
+          description: External apps and modules
+
+  /api/v1/portal/notifications:
+    get:
+      tags: [App & Action Registry]
+      operationId: listPortalNotifications
+      summary: List inbound external system notifications and unread count for current user
+      responses:
+        "200":
+          description: Notification inbox
+
+  /api/v1/portal/notifications/{id}/read:
+    post:
+      tags: [App & Action Registry]
+      operationId: markPortalNotificationRead
+      summary: Mark a single external notification as read
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Marked as read
+
+  /api/v1/portal/notifications/read-all:
+    post:
+      tags: [App & Action Registry]
+      operationId: markAllPortalNotificationsRead
+      summary: Mark all visible external notifications as read
+      responses:
+        "200":
+          description: Updated count
+
+  /api/v1/auth/register/email/send:
+    post:
+      tags: [IAM Core]
+      operationId: sendRegistrationEmailCode
+      summary: Send a 6-digit email verification OTP for self-registration or invitation signup
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendRegistrationEmailCodeRequest"
+      responses:
+        "202":
+          description: Registration verification code request accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SendRegistrationEmailCodeResponse"
+
+  /api/v1/auth/register:
+    post:
+      tags: [IAM Core]
+      operationId: registerAccount
+      summary: Complete native email-verified account registration (returns active session or pending admin approval)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterAccountRequest"
+      responses:
+        "201":
+          description: Account registered and active tenant HttpOnly session issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterAccountResponse"
+        "202":
+          description: Registration request queued pending administrator approval
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterAccountResponse"
+
+  /api/v1/auth/invitations/{token}:
+    get:
+      tags: [IAM Core]
+      operationId: previewInvitation
+      summary: Preview a public invitation token's validity, target tenant/workspace, and domain constraints
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Safe public invitation preview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationPublicPreview"
+
+  /api/v1/auth/invitations/{token}/accept:
+    post:
+      tags: [IAM Core]
+      operationId: acceptInvitation
+      summary: Accept an invitation as an authenticated existing user (cross-tenant guest or home membership) or register as a new user
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvitationAcceptRequest"
+      responses:
+        "200":
+          description: Invitation accepted by existing authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationAcceptResponse"
+        "201":
+          description: New user registered and accepted invitation with active tenant session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationAcceptResponse"
+        "202":
+          description: New user invitation registration queued pending administrator approval
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationAcceptResponse"
+
+  /api/v1/auth/tenants:
+    get:
+      tags: [IAM Core]
+      operationId: listMyTenants
+      summary: List all active home and cross-tenant guest memberships for the current authenticated user
+      responses:
+        "200":
+          description: User tenant memberships and active tenant context
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserTenantMembershipsResponse"
+
+  /api/v1/auth/switch-tenant:
+    post:
+      tags: [IAM Core]
+      operationId: switchActiveTenant
+      summary: Atomically switch the current browser session's active tenant (home or guest) and rotate the HttpOnly tenant cookie
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SwitchTenantRequest"
+      responses:
+        "200":
+          description: Active tenant switched and session rotated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SwitchTenantResponse"
+
+  /api/v1/platform/auth/registration-policies:
+    get:
+      tags: [IAM Core]
+      operationId: listPlatformRegistrationPolicies
+      summary: List platform default, per-app, and per-OAuth2-client registration policies with email delivery readiness
+      responses:
+        "200":
+          description: Platform registration policies and email delivery readiness
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformRegistrationPoliciesResponse"
+    put:
+      tags: [IAM Core]
+      operationId: upsertPlatformRegistrationPolicy
+      summary: Create or update a platform_default, app, or oauth2_client registration policy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegistrationPolicyUpsertRequest"
+      responses:
+        "200":
+          description: Upserted registration policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationPolicy"
+
+  /api/v1/platform/auth/registration-policies/{id}:
+    delete:
+      tags: [IAM Core]
+      operationId: deletePlatformRegistrationPolicy
+      summary: Delete a non-default app or oauth2_client registration policy override
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Registration policy deleted
+
+  /api/v1/platform/auth/registration-domain-rules:
+    get:
+      tags: [IAM Core]
+      operationId: listPlatformRegistrationDomainRules
+      summary: List email-domain to target tenant/workspace landing rules
+      responses:
+        "200":
+          description: Email domain landing rules
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationDomainRulesResponse"
+    post:
+      tags: [IAM Core]
+      operationId: createPlatformRegistrationDomainRule
+      summary: Create an email-domain to target tenant/workspace landing rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegistrationDomainRuleRequest"
+      responses:
+        "201":
+          description: Created registration domain rule
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationDomainRule"
+
+  /api/v1/platform/auth/registration-domain-rules/{id}:
+    delete:
+      tags: [IAM Core]
+      operationId: deletePlatformRegistrationDomainRule
+      summary: Delete an email-domain landing rule
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Registration domain rule deleted
+
+  /api/v1/platform/auth/enterprise-providers:
+    get:
+      tags: [IAM Core]
+      operationId: listPlatformEnterpriseAuthProviders
+      summary: List native enterprise OAuth2 provider settings (Feishu single multi-tenant app & WeCom global switch)
+      responses:
+        "200":
+          description: Enterprise auth provider configurations
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnterpriseAuthProvidersResponse"
+
+  /api/v1/platform/auth/enterprise-providers/{provider}:
+    put:
+      tags: [IAM Core]
+      operationId: upsertPlatformEnterpriseAuthProvider
+      summary: Configure native Feishu or WeCom enterprise OAuth2 provider settings (write-only encrypted secrets)
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/EnterpriseAuthProviderKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnterpriseAuthProviderUpsertRequest"
+      responses:
+        "200":
+          description: Updated enterprise auth provider configuration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnterpriseAuthProviderConfig"
+
+  /api/v1/platform/auth/enterprise-org-rules:
+    get:
+      tags: [IAM Core]
+      operationId: listPlatformEnterpriseOrgRules
+      summary: List allowlisted WeCom CorpId and Feishu tenant_key enterprise org rules
+      parameters:
+        - name: provider
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/EnterpriseAuthProviderKey"
+      responses:
+        "200":
+          description: Enterprise organization allowlist & auto-landing rules
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnterpriseOrgRulesResponse"
+    post:
+      tags: [IAM Core]
+      operationId: createPlatformEnterpriseOrgRule
+      summary: Create an allowlisted WeCom CorpId (self-built app) or Feishu tenant_key rule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnterpriseOrgRuleRequest"
+      responses:
+        "201":
+          description: Created enterprise org rule
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnterpriseOrgRule"
+
+  /api/v1/platform/auth/enterprise-org-rules/{id}:
+    put:
+      tags: [IAM Core]
+      operationId: updatePlatformEnterpriseOrgRule
+      summary: Update an allowlisted WeCom or Feishu enterprise org rule
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnterpriseOrgRuleRequest"
+      responses:
+        "200":
+          description: Updated enterprise org rule
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnterpriseOrgRule"
+    delete:
+      tags: [IAM Core]
+      operationId: deletePlatformEnterpriseOrgRule
+      summary: Delete an enterprise org allowlist rule
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Enterprise org rule deleted
+
+  /api/v1/auth/enterprise/{provider}/start:
+    get:
+      tags: [IAM Core]
+      operationId: startEnterpriseOAuth
+      summary: Start native WeCom or Feishu browser OAuth2 login or registration flow
+      security: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/EnterpriseAuthProviderKey"
+        - name: org_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: intent
+          in: query
+          required: false
+          schema: { type: string, enum: [login, register] }
+        - name: app_key
+          in: query
+          required: false
+          schema: { type: string }
+        - name: client_id
+          in: query
+          required: false
+          schema: { type: string }
+        - name: return_to
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "302":
+          description: Redirect to WeCom or Feishu OAuth2 authorization screen
+
+  /api/v1/auth/enterprise/{provider}/callback:
+    get:
+      tags: [IAM Core]
+      operationId: callbackEnterpriseOAuth
+      summary: Handle native WeCom or Feishu OAuth2 callback, verify authoritative org ID, and sign in or auto-register
+      security: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/EnterpriseAuthProviderKey"
+        - name: code
+          in: query
+          required: true
+          schema: { type: string }
+        - name: state
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "303":
+          description: Redirect back to portal after establishing session or reporting pending approval / denial
+
+  /api/v1/iam/registration-requests:
+    get:
+      tags: [IAM Core]
+      operationId: listRegistrationRequests
+      summary: List pending or reviewed registration approval requests for the tenant (or specified tenantId in platform scope)
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { type: string, enum: [pending, approved, rejected] }
+        - name: tenantId
+          in: query
+          required: false
+          description: Optional tenant UUID filter when invoked by a platform administrator
+          schema: { type: string }
+      responses:
+        "200":
+          description: Registration approval request queue
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationRequestsResponse"
+
+  /api/v1/iam/registration-requests/{id}/review:
+    post:
+      tags: [IAM Core]
+      operationId: reviewRegistrationRequest
+      summary: Approve or reject a pending registration approval request
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReviewRegistrationRequest"
+      responses:
+        "200":
+          description: Reviewed registration request record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationRequestRecord"
+
+  /api/v1/iam/invitations:
+    get:
+      tags: [IAM Core]
+      operationId: listInvitations
+      summary: List tenant invitations (directed email, team link, and cross-tenant workspace)
+      parameters:
+        - name: tenantId
+          in: query
+          required: false
+          description: Optional tenant UUID filter when invoked by a platform administrator
+          schema: { type: string }
+      responses:
+        "200":
+          description: Tenant invitations list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationsResponse"
+    post:
+      tags: [IAM Core]
+      operationId: createInvitation
+      summary: Create a directed_email, team_link, or cross_tenant_workspace invitation (returns one-time inviteToken)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvitationCreateRequest"
+      responses:
+        "201":
+          description: Invitation created with one-time raw inviteToken and invitePath
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationCreateResponse"
+
+  /api/v1/iam/invitations/{id}/revoke:
+    post:
+      tags: [IAM Core]
+      operationId: revokeInvitation
+      summary: Revoke an active invitation immediately
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Revoked invitation record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationRecord"
+
+  /api/v1/iam/guest-members:
+    get:
+      tags: [IAM Core]
+      operationId: listGuestMembers
+      summary: List cross-tenant guest members collaborating in workspaces of the current tenant
+      parameters:
+        - name: tenantId
+          in: query
+          required: false
+          description: Optional tenant UUID filter when invoked by a platform administrator
+          schema: { type: string }
+      responses:
+        "200":
+          description: Cross-tenant guest members list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantGuestMembersResponse"
+
+  /api/v1/iam/guest-members/{userId}:
+    delete:
+      tags: [IAM Core]
+      operationId: revokeGuestMember
+      summary: Revoke a cross-tenant guest member's access and active guest sessions for the tenant
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: tenantId
+          in: query
+          required: false
+          description: Optional tenant UUID filter when invoked by a platform administrator
+          schema: { type: string }
+      responses:
+        "204":
+          description: Cross-tenant guest membership revoked
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ListResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items: { type: object }
+        total:
+          type: integer
+    LoginRequest:
+      type: object
+      required: [password]
+      properties:
+        username:
+          type: string
+          description: Account login identifier — accepts username, verified/bound email address, or phone number
+        identifier:
+          type: string
+          description: Optional alias for username (accepts username, email, or phone number)
+        password: { type: string }
+        scope: { type: string }
+    AuthUser:
+      type: object
+      properties:
+        id: { type: integer }
+        username: { type: string }
+        displayName: { type: string }
+        email: { type: string }
+        phone: { type: string }
+        avatarUrl: { type: string }
+        avatarSource: { type: string }
+        tenantId: { type: string }
+        tenantCode: { type: string }
+        homeTenantId: { type: string }
+        membershipType: { type: string, enum: [home, guest] }
+        appKey: { type: string }
+        scope: { type: string, enum: [tenant, platform] }
+        roles:
+          type: array
+          items: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+    AuthSessionSummary:
+      type: object
+      properties:
+        expiresAt: { type: string, format: date-time }
+        scope: { type: string, enum: [tenant, platform] }
+    AuthMeResponse:
+      type: object
+      properties:
+        authenticated: { type: boolean }
+        user:
+          $ref: "#/components/schemas/AuthUser"
+        session:
+          $ref: "#/components/schemas/AuthSessionSummary"
+    UpdatePersonalProfileRequest:
+      type: object
+      required: [displayName]
+      properties:
+        displayName: { type: string }
+        avatarDataUrl: { type: string }
+    ChangePersonalPasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword: { type: string }
+        newPassword: { type: string }
+    ConsumerContextRequest:
+      type: object
+      required: [appKey]
+      properties:
+        appKey: { type: string }
+        workspaceId: { type: string }
+    ConsumerContextResponse:
+      type: object
+      properties:
+        token: { type: string }
+        expiresAt: { type: string, format: date-time }
+        tenantId: { type: string }
+        workspaceId: { type: string }
+        appKey: { type: string }
+    CurrentTenantResponse:
+      type: object
+      properties:
+        deploymentMode: { type: string }
+        tenantMode: { type: string }
+        scope: { type: string }
+        orgMode: { type: string }
+        platformConsoleEnabled: { type: boolean }
+        tenant:
+          type: object
+          properties:
+            id: { type: string }
+            code: { type: string }
+            name: { type: string }
+            status: { type: string }
+        actor:
+          type: object
+          properties:
+            id: { type: string }
+            username: { type: string }
+            roles:
+              type: array
+              items: { type: string }
+            permissions:
+              type: array
+              items: { type: string }
+    CreateTenantRequest:
+      type: object
+      required: [code, name]
+      properties:
+        code: { type: string }
+        name: { type: string }
+    CreateUserRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        displayName: { type: string }
+        email: { type: string }
+        password: { type: string }
+        roles:
+          type: array
+          items: { type: string }
+    CreateWorkspaceRequest:
+      type: object
+      required: [code, name]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        type: { type: string }
+    UpdateWorkspaceRequest:
+      type: object
+      required: [name, expectedUpdatedAt]
+      properties:
+        name: { type: string }
+        type: { type: string }
+        expectedUpdatedAt: { type: string }
+    ArchiveWorkspaceRequest:
+      type: object
+      required: [expectedUpdatedAt]
+      properties:
+        expectedUpdatedAt: { type: string }
+    AddWorkspaceMemberRequest:
+      type: object
+      required: [userId]
+      properties:
+        userId: { type: string }
+    CreateWorkspaceRoleRequest:
+      type: object
+      required: [key, name, permissions]
+      properties:
+        key: { type: string }
+        name: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+    AssignWorkspaceMemberRoleRequest:
+      type: object
+      required: [userId, roleKey]
+      properties:
+        userId: { type: string }
+        roleKey: { type: string }
+    RevokeWorkspaceMemberRoleRequest:
+      type: object
+      required: [userId, roleKey, assignmentId]
+      properties:
+        userId: { type: string }
+        roleKey: { type: string }
+        assignmentId: { type: string }
+    ReplaceWorkspaceResourceBindingRequest:
+      type: object
+      required: [providerBindingId, enabled, expectedVersion]
+      properties:
+        providerBindingId: { type: string }
+        enabled: { type: boolean }
+        expectedVersion: { type: integer }
+    UpdateUserRequest:
+      type: object
+      properties:
+        displayName: { type: string }
+        email: { type: string }
+        phone: { type: string }
+        roles:
+          type: array
+          items: { type: string }
+        disabled: { type: boolean }
+    ResetUserPasswordRequest:
+      type: object
+      required: [password]
+      properties:
+        password: { type: string }
+    UpdateRoleRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+    CopyRoleRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+    RevokeOtherSessionsRequest:
+      type: object
+      required: [currentPassword]
+      properties:
+        currentPassword: { type: string }
+    TenantStatusChangeRequest:
+      type: object
+      required: [expectedUpdatedAt]
+      properties:
+        expectedUpdatedAt: { type: string }
+    ReplaceTenantGrantRequest:
+      type: object
+      required: [expectedVersion, enabled]
+      properties:
+        expectedVersion: { type: integer }
+        enabled: { type: boolean }
+        limits: { type: object }
+        providerBindingIds:
+          type: array
+          items: { type: string }
+    CreateOrgStructureRequest:
+      type: object
+      required: [key, name, structureType]
+      properties:
+        key: { type: string }
+        name: { type: string }
+        structureType: { type: string }
+    UpdateOrgStructureRequest:
+      type: object
+      required: [name, structureType, expectedUpdatedAt]
+      properties:
+        name: { type: string }
+        structureType: { type: string }
+        expectedUpdatedAt: { type: string }
+    ArchiveOrgStructureRequest:
+      type: object
+      required: [expectedUpdatedAt]
+      properties:
+        expectedUpdatedAt: { type: string }
+    CreateOrgUnitRequest:
+      type: object
+      required: [code, name, unitType]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        unitType: { type: string }
+        parentId: { type: string }
+        sortOrder: { type: integer }
+    UpdateOrgUnitRequest:
+      type: object
+      required: [name, unitType, expectedUpdatedAt]
+      properties:
+        name: { type: string }
+        unitType: { type: string }
+        parentId: { type: string }
+        sortOrder: { type: integer }
+        expectedUpdatedAt: { type: string }
+    RuntimeManifestAdmissionRequest:
+      type: object
+      required: [manifest]
+      properties:
+        manifest: { type: object }
+        status: { type: string }
+        source: { type: string }
+        expectedUpdatedAt: { type: string }
+    ExpectedVersionRequest:
+      type: object
+      required: [expectedVersion]
+      properties:
+        expectedVersion: { type: integer }
+    CreateProviderInstanceRequest:
+      type: object
+      required: [providerTypeKey, name, status, config]
+      properties:
+        providerTypeKey: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [draft] }
+        config: { type: object }
+    UpdateProviderInstanceRequest:
+      type: object
+      required: [name, status, config, expectedVersion]
+      properties:
+        name: { type: string }
+        status: { type: string }
+        config: { type: object }
+        expectedVersion: { type: integer }
+    UpdateProviderSecretRefsRequest:
+      type: object
+      required: [secretRefs, expectedVersion]
+      properties:
+        secretRefs: { type: object }
+        expectedVersion: { type: integer }
+    CreateProviderBindingRequest:
+      type: object
+      required: [providerInstanceId, capability, mode]
+      properties:
+        providerInstanceId: { type: string }
+        capability: { type: string }
+        tenantId: { type: string }
+        mode: { type: string, enum: [enabled, disabled] }
+    UpdateProviderBindingRequest:
+      type: object
+      required: [providerInstanceId, capability, mode, expectedVersion]
+      properties:
+        providerInstanceId: { type: string }
+        capability: { type: string }
+        tenantId: { type: string }
+        mode: { type: string, enum: [enabled, disabled] }
+        expectedVersion: { type: integer }
+    AuthorizationDiagnosticRequest:
+      type: object
+      required: [appKey, action]
+      properties:
+        appKey: { type: string }
+        action: { type: string }
+        workspaceId: { type: string }
+    AuthorizationDiagnosticResponse:
+      type: object
+      properties:
+        allowed: { type: boolean }
+        reason: { type: string }
+        reasonCode: { type: string }
+        message: { type: string }
+        requiredActions:
+          type: array
+          items: { type: string }
+    SupplyScope:
+      type: string
+      enum: [platform_provided, tenant, platform_or_tenant]
+    BillingClass:
+      type: string
+      enum: [platform_billable, byoc_tenant, personal_byok]
+    TenantAppResourcePolicyItem:
+      type: object
+      required: [resourceType, declarationKey, enabled, supplyScope, allowedCapabilities, allowedSupplyIds]
+      properties:
+        resourceType: { type: string }
+        declarationKey: { type: string }
+        enabled: { type: boolean }
+        supplyScope:
+          $ref: "#/components/schemas/SupplyScope"
+        allowPersonalByok: { type: boolean }
+        allowedCapabilities:
+          type: array
+          items: { type: string }
+        allowedSupplyIds:
+          type: array
+          items: { type: string }
+        updatedAt: { type: string }
+    ReplaceTenantAppResourcePolicyRequest:
+      type: object
+      required: [expectedVersion, policies]
+      properties:
+        expectedVersion: { type: string }
+        policies:
+          type: array
+          items:
+            $ref: "#/components/schemas/TenantAppResourcePolicyItem"
+    TenantAppResourceGovernanceSnapshot:
+      type: object
+      properties:
+        tenantId: { type: string }
+        tenantCode: { type: string }
+        appKey: { type: string }
+        policyVersion: { type: string }
+        declaration:
+          type: object
+          properties:
+            layer: { type: string }
+            status: { type: string }
+            sourceAuthority: { type: string }
+            reasonCode: { type: string }
+            requiredAction: { type: string }
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  declarationKey: { type: string }
+                  resourceType: { type: string }
+                  mode: { type: string }
+                  capability: { type: string }
+        tenantPolicy:
+          type: object
+          properties:
+            layer: { type: string }
+            status: { type: string }
+            sourceAuthority: { type: string }
+            reasonCode: { type: string }
+            requiredAction: { type: string }
+            items:
+              type: array
+              items:
+                $ref: "#/components/schemas/TenantAppResourcePolicyItem"
+        notComposedLayers:
+          type: array
+          items:
+            type: object
+            properties:
+              layer: { type: string }
+              status: { type: string }
+              sourceAuthority: { type: string }
+              reasonCode: { type: string }
+              requiredAction: { type: string }
+        diagnostics:
+          type: array
+          items:
+            type: object
+            properties:
+              layer: { type: string }
+              reasonCode: { type: string }
+              requiredAction: { type: string }
+              message: { type: string }
+    TenantAppResourceManagementSummary:
+      type: object
+      properties:
+        contractVersion: { type: string }
+        tenantId: { type: string }
+        tenantCode: { type: string }
+        appKey: { type: string }
+        observedAt: { type: string }
+        declaration: { type: object }
+        tenantPolicy: { type: object }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              resourceType: { type: string }
+              declarationKey: { type: string }
+              mode: { type: string }
+              capability: { type: string }
+              declaration: { type: object }
+              tenantPolicy: { type: object }
+              supply: { type: object }
+              workspaceBinding: { type: object }
+              runtime: { type: object }
+              storageAccess: { type: object }
+        diagnostics:
+          type: array
+          items:
+            type: object
+            properties:
+              layer: { type: string }
+              reasonCode: { type: string }
+              requiredAction: { type: string }
+              message: { type: string }
+    AIModelDeploymentList:
+      type: object
+      properties:
+        workspace: { type: string }
+        declarationKey: { type: string }
+        bindingRevision: { type: string }
+        supplyScope:
+          $ref: "#/components/schemas/SupplyScope"
+        ownerScope: { type: string, enum: [platform, tenant, user] }
+        billingClass:
+          $ref: "#/components/schemas/BillingClass"
+        allowPersonalByok: { type: boolean }
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              deploymentRef: { type: string }
+              deploymentRevision: { type: string }
+              displayName: { type: string }
+              status: { type: string }
+              ownerScope: { type: string, enum: [platform, tenant, user] }
+              billingClass:
+                $ref: "#/components/schemas/BillingClass"
+              capabilities:
+                type: array
+                items: { type: string }
+              maxInputTokens: { type: integer }
+              maxOutputTokens: { type: integer }
+    AIModelInferenceRequest:
+      type: object
+      required: [workspace, declarationKey, deploymentRef, messages]
+      properties:
+        workspace: { type: string }
+        declarationKey: { type: string }
+        deploymentRef: { type: string }
+        expectedBindingRevision: { type: string }
+        expectedDeploymentRevision: { type: string }
+        messages:
+          type: array
+          items:
+            type: object
+            required: [role]
+            properties:
+              role: { type: string, enum: [system, user, assistant, tool] }
+              content: { type: string }
+              tool_call_id: { type: string }
+              tool_calls:
+                type: array
+                items: { type: object }
+        tools:
+          type: array
+          items:
+            type: object
+            required: [type, function]
+            properties:
+              type: { type: string, const: function }
+              function:
+                type: object
+                required: [name]
+                properties:
+                  name: { type: string }
+                  description: { type: string }
+                  parameters: { type: object }
+        tool_choice:
+          description: OpenAI-compatible tool choice ("auto", "none", "required", or {type:"function",function:{name}})
+          type: string
+        temperature: { type: number }
+        maxOutputTokens: { type: integer }
+    ExternalModule:
+      type: object
+      required: [moduleKey, name, path]
+      properties:
+        moduleKey: { type: string }
+        name: { type: string }
+        description: { type: string }
+        path: { type: string }
+        icon: { type: string }
+        embedMode: { type: string, enum: [redirect, iframe] }
+        requiredPermission: { type: string }
+        sortOrder: { type: integer }
+    CreateOAuth2ClientRequest:
+      type: object
+      required: [name, redirectUris]
+      properties:
+        clientId: { type: string }
+        name: { type: string }
+        description: { type: string }
+        ownerScope: { type: string, enum: [platform, tenant] }
+        appKey: { type: string }
+        clientType: { type: string, enum: [confidential, public] }
+        redirectUris:
+          type: array
+          items: { type: string }
+        allowedScopes:
+          type: array
+          items: { type: string }
+        grantTypes:
+          type: array
+          items: { type: string }
+        launchUrl: { type: string }
+        embedMode: { type: string, enum: [redirect, iframe] }
+        allowedOrigins:
+          type: array
+          items: { type: string }
+        modules:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExternalModule"
+        enabled: { type: boolean }
+    PushExternalNotificationRequest:
+      type: object
+      required: [title]
+      properties:
+        tenantId: { type: string }
+        workspaceId: { type: string }
+        targetUserId: { type: integer }
+        targetUsername: { type: string }
+        externalId: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        severity: { type: string, enum: [info, warning, urgent] }
+        category: { type: string }
+        actionUrl: { type: string }
+        moduleKey: { type: string }
+    RegistrationScopeType:
+      type: string
+      enum: [platform_default, app, oauth2_client]
+    RegistrationMode:
+      type: string
+      enum: [closed, invite_only, domain_restricted, public_open]
+    RegistrationLandingMode:
+      type: string
+      enum: [domain_mapping, default_tenant, personal_tenant, invite_only]
+    LogtoUnlinkedPolicy:
+      type: string
+      enum: [deny, require_invite, require_verified_email]
+    InviteType:
+      type: string
+      enum: [directed_email, team_link, cross_tenant_workspace]
+    PublicRegistrationOptions:
+      type: object
+      required:
+        - enabled
+        - mode
+        - emailOnly
+        - allowedEmailDomains
+        - requireEmailVerification
+        - requireAdminApproval
+        - landingMode
+        - logtoUnlinkedPolicy
+        - emailDeliveryReady
+        - scopeType
+        - scopeKey
+        - codeLength
+        - cooldownSeconds
+        - expiresInSeconds
+      properties:
+        enabled: { type: boolean }
+        mode:
+          $ref: "#/components/schemas/RegistrationMode"
+        emailOnly: { type: boolean }
+        allowedEmailDomains:
+          type: array
+          items: { type: string }
+        requireEmailVerification: { type: boolean }
+        requireAdminApproval: { type: boolean }
+        landingMode:
+          $ref: "#/components/schemas/RegistrationLandingMode"
+        logtoUnlinkedPolicy:
+          $ref: "#/components/schemas/LogtoUnlinkedPolicy"
+        emailDeliveryReady: { type: boolean }
+        scopeType:
+          $ref: "#/components/schemas/RegistrationScopeType"
+        scopeKey: { type: string }
+        codeLength: { type: integer }
+        cooldownSeconds: { type: integer }
+        expiresInSeconds: { type: integer }
+    AuthOptionsResponse:
+      type: object
+      required: [mode, passwordLoginEnabled]
+      properties:
+        mode: { type: string }
+        passwordLoginEnabled: { type: boolean }
+        emailPasswordResetEnabled: { type: boolean }
+        browserSession: { type: string }
+        tokenInputEnabled: { type: boolean }
+        loginMethods:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              kind: { type: string }
+              provider: { type: string }
+              scope: { type: string }
+              startOrigin: { type: string }
+        oidcProviders:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              label: { type: string }
+              scope: { type: string }
+              startOrigin: { type: string }
+        phoneEntry:
+          type: object
+          properties:
+            provider: { type: string }
+            scope: { type: string }
+            startOrigin: { type: string }
+        smsAuth:
+          type: object
+          properties:
+            mode: { type: string, enum: [disabled, native, logto] }
+            loginEnabled: { type: boolean }
+            passwordResetEnabled: { type: boolean }
+            available: { type: boolean }
+            reasonCode: { type: string }
+            codeLength: { type: integer }
+            cooldownSeconds: { type: integer }
+            expiresInSeconds: { type: integer }
+        registration:
+          $ref: "#/components/schemas/PublicRegistrationOptions"
+        enterpriseAuth:
+          $ref: "#/components/schemas/PublicEnterpriseAuthOptions"
+    SendRegistrationEmailCodeRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string }
+        appKey: { type: string }
+        clientId: { type: string }
+        inviteToken: { type: string }
+    SendRegistrationEmailCodeResponse:
+      type: object
+      required: [status, expiresInSeconds, cooldownSeconds]
+      properties:
+        status: { type: string }
+        expiresInSeconds: { type: integer }
+        cooldownSeconds: { type: integer }
+    RegisterAccountRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string }
+        code: { type: string }
+        username: { type: string }
+        displayName: { type: string }
+        password: { type: string }
+        appKey: { type: string }
+        clientId: { type: string }
+        inviteToken: { type: string }
+    RegisterAccountResponse:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [active, pending_approval] }
+        authenticated: { type: boolean }
+        requestId: { type: string }
+        message: { type: string }
+        user:
+          $ref: "#/components/schemas/AuthUser"
+        session:
+          $ref: "#/components/schemas/AuthSessionSummary"
+    RegistrationPolicy:
+      type: object
+      required:
+        - id
+        - scopeType
+        - scopeKey
+        - registrationMode
+        - allowedIdentifiers
+        - allowedEmailDomains
+        - blockedEmailDomains
+        - allowPlusAddressing
+        - requireEmailVerification
+        - requireAdminApproval
+        - landingMode
+        - defaultRoleName
+        - defaultWorkspaceRoleKey
+        - logtoUnlinkedPolicy
+        - enabled
+        - revision
+        - updatedAt
+      properties:
+        id: { type: string }
+        scopeType:
+          $ref: "#/components/schemas/RegistrationScopeType"
+        scopeKey: { type: string }
+        registrationMode:
+          $ref: "#/components/schemas/RegistrationMode"
+        allowedIdentifiers:
+          type: array
+          items: { type: string }
+        allowedEmailDomains:
+          type: array
+          items: { type: string }
+        blockedEmailDomains:
+          type: array
+          items: { type: string }
+        allowPlusAddressing: { type: boolean }
+        requireEmailVerification: { type: boolean }
+        requireAdminApproval: { type: boolean }
+        landingMode:
+          $ref: "#/components/schemas/RegistrationLandingMode"
+        defaultTenantId: { type: string }
+        defaultWorkspaceId: { type: string }
+        defaultRoleName: { type: string }
+        defaultWorkspaceRoleKey: { type: string }
+        logtoUnlinkedPolicy:
+          $ref: "#/components/schemas/LogtoUnlinkedPolicy"
+        enterpriseOrgPolicy:
+          $ref: "#/components/schemas/EnterpriseOrgPolicy"
+        allowedEnterpriseOrgIds:
+          type: array
+          items: { type: string }
+        enabled: { type: boolean }
+        revision: { type: integer }
+        updatedAt: { type: string, format: date-time }
+    RegistrationPolicyUpsertRequest:
+      type: object
+      required: [scopeType, scopeKey, registrationMode, enabled]
+      properties:
+        scopeType:
+          $ref: "#/components/schemas/RegistrationScopeType"
+        scopeKey: { type: string }
+        registrationMode:
+          $ref: "#/components/schemas/RegistrationMode"
+        allowedIdentifiers:
+          type: array
+          items: { type: string }
+        allowedEmailDomains:
+          type: array
+          items: { type: string }
+        blockedEmailDomains:
+          type: array
+          items: { type: string }
+        allowPlusAddressing: { type: boolean }
+        requireEmailVerification: { type: boolean }
+        requireAdminApproval: { type: boolean }
+        landingMode:
+          $ref: "#/components/schemas/RegistrationLandingMode"
+        defaultTenantId: { type: string }
+        defaultWorkspaceId: { type: string }
+        defaultRoleName: { type: string }
+        defaultWorkspaceRoleKey: { type: string }
+        logtoUnlinkedPolicy:
+          $ref: "#/components/schemas/LogtoUnlinkedPolicy"
+        enterpriseOrgPolicy:
+          $ref: "#/components/schemas/EnterpriseOrgPolicy"
+        allowedEnterpriseOrgIds:
+          type: array
+          items: { type: string }
+        enabled: { type: boolean }
+    PlatformRegistrationPoliciesResponse:
+      type: object
+      required: [emailDeliveryReady, items]
+      properties:
+        emailDeliveryReady: { type: boolean }
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RegistrationPolicy"
+    RegistrationDomainRule:
+      type: object
+      required:
+        - id
+        - emailDomain
+        - targetTenantId
+        - targetRoleName
+        - targetWorkspaceRoleKey
+        - autoApprove
+        - enabled
+        - createdAt
+        - updatedAt
+      properties:
+        id: { type: string }
+        emailDomain: { type: string }
+        targetTenantId: { type: string }
+        targetTenantCode: { type: string }
+        targetTenantName: { type: string }
+        targetWorkspaceId: { type: string }
+        targetWorkspaceName: { type: string }
+        targetRoleName: { type: string }
+        targetWorkspaceRoleKey: { type: string }
+        autoApprove: { type: boolean }
+        enabled: { type: boolean }
+        description: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    RegistrationDomainRuleRequest:
+      type: object
+      required: [emailDomain, targetTenantId]
+      properties:
+        emailDomain: { type: string }
+        targetTenantId: { type: string }
+        targetWorkspaceId: { type: string }
+        targetRoleName: { type: string }
+        targetWorkspaceRoleKey: { type: string }
+        autoApprove: { type: boolean }
+        enabled: { type: boolean }
+        description: { type: string }
+    RegistrationDomainRulesResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RegistrationDomainRule"
+    EnterpriseAuthProviderKey:
+      type: string
+      enum: [wecom, feishu]
+    EnterpriseOrgPolicy:
+      type: string
+      enum: [disabled, allow_configured, restricted_subset]
+    EnterpriseAuthProviderConfig:
+      type: object
+      required: [provider, enabled, hasAppSecret, callbackPath, revision, updatedAt]
+      properties:
+        provider:
+          $ref: "#/components/schemas/EnterpriseAuthProviderKey"
+        enabled: { type: boolean }
+        appId: { type: string }
+        hasAppSecret: { type: boolean }
+        apiBaseUrl: { type: string }
+        callbackBaseUrl: { type: string }
+        callbackPath: { type: string }
+        revision: { type: integer }
+        updatedAt: { type: string, format: date-time }
+    EnterpriseAuthProviderUpsertRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        appId: { type: string }
+        appSecret: { type: string }
+        apiBaseUrl: { type: string }
+        callbackBaseUrl: { type: string }
+    EnterpriseAuthProvidersResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/EnterpriseAuthProviderConfig"
+    EnterpriseOrgRule:
+      type: object
+      required:
+        - id
+        - provider
+        - externalOrgId
+        - orgDisplayName
+        - hasCorpSecret
+        - allowLogin
+        - allowAutoRegister
+        - targetTenantId
+        - targetRoleName
+        - targetWorkspaceRoleKey
+        - autoApprove
+        - enabled
+        - createdAt
+        - updatedAt
+      properties:
+        id: { type: string }
+        provider:
+          $ref: "#/components/schemas/EnterpriseAuthProviderKey"
+        externalOrgId: { type: string }
+        orgDisplayName: { type: string }
+        agentId: { type: string }
+        hasCorpSecret: { type: boolean }
+        allowLogin: { type: boolean }
+        allowAutoRegister: { type: boolean }
+        targetTenantId: { type: string }
+        targetTenantCode: { type: string }
+        targetTenantName: { type: string }
+        targetWorkspaceId: { type: string }
+        targetWorkspaceName: { type: string }
+        targetRoleName: { type: string }
+        targetWorkspaceRoleKey: { type: string }
+        autoApprove: { type: boolean }
+        enabled: { type: boolean }
+        description: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    EnterpriseOrgRuleRequest:
+      type: object
+      required: [provider, externalOrgId, targetTenantId]
+      properties:
+        provider:
+          $ref: "#/components/schemas/EnterpriseAuthProviderKey"
+        externalOrgId: { type: string }
+        orgDisplayName: { type: string }
+        agentId: { type: string }
+        corpSecret: { type: string }
+        allowLogin: { type: boolean }
+        allowAutoRegister: { type: boolean }
+        targetTenantId: { type: string }
+        targetWorkspaceId: { type: string }
+        targetRoleName: { type: string }
+        targetWorkspaceRoleKey: { type: string }
+        autoApprove: { type: boolean }
+        enabled: { type: boolean }
+        description: { type: string }
+    EnterpriseOrgRulesResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/EnterpriseOrgRule"
+    PublicEnterpriseWeComOrgOption:
+      type: object
+      required: [orgId, displayName, allowLogin, allowRegister]
+      properties:
+        orgId: { type: string }
+        displayName: { type: string }
+        allowLogin: { type: boolean }
+        allowRegister: { type: boolean }
+    PublicEnterpriseProviderOption:
+      type: object
+      required: [enabled, orgCount, allowLogin, allowRegister, startUrl]
+      properties:
+        enabled: { type: boolean }
+        orgCount: { type: integer }
+        allowLogin: { type: boolean }
+        allowRegister: { type: boolean }
+        startUrl: { type: string }
+        orgs:
+          type: array
+          items:
+            $ref: "#/components/schemas/PublicEnterpriseWeComOrgOption"
+    PublicEnterpriseAuthOptions:
+      type: object
+      required: [policyMode, feishu, wecom]
+      properties:
+        policyMode:
+          $ref: "#/components/schemas/EnterpriseOrgPolicy"
+        feishu:
+          $ref: "#/components/schemas/PublicEnterpriseProviderOption"
+        wecom:
+          $ref: "#/components/schemas/PublicEnterpriseProviderOption"
+    PersonalEmailChangeOptions:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+    PersonalPhoneChangeOptions:
+      type: object
+      required: [enabled, smsVerificationAvailable, reasonCode, codeLength, cooldownSeconds, expiresInSeconds]
+      properties:
+        enabled: { type: boolean }
+        smsVerificationAvailable: { type: boolean }
+        reasonCode: { type: string }
+        codeLength: { type: integer }
+        cooldownSeconds: { type: integer }
+        expiresInSeconds: { type: integer }
+    PersonalIdentityRecord:
+      type: object
+      required: [id, provider, providerSubject, linkedAt]
+      properties:
+        id: { type: integer }
+        provider: { type: string }
+        providerSubject: { type: string }
+        providerTenant: { type: string }
+        orgDisplayName: { type: string }
+        displayName: { type: string }
+        email: { type: string }
+        phone: { type: string }
+        avatarUrl: { type: string }
+        linkedAt: { type: string, format: date-time }
+        lastLoginAt: { type: string, format: date-time }
+    PersonalIdentitiesResponse:
+      type: object
+      required: [items, canUnbind, channels]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PersonalIdentityRecord"
+        canUnbind: { type: boolean }
+        channels:
+          type: object
+          properties:
+            logto:
+              type: object
+              properties:
+                available: { type: boolean }
+                bound: { type: boolean }
+                methods:
+                  type: array
+                  items: { type: string }
+            feishu:
+              type: object
+              properties:
+                available: { type: boolean }
+                boundCount: { type: integer }
+            wecom:
+              type: object
+              properties:
+                available: { type: boolean }
+                boundCount: { type: integer }
+                orgs:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/PublicEnterpriseWeComOrgOption"
+    RegistrationRequestRecord:
+      type: object
+      required:
+        - id
+        - email
+        - username
+        - displayName
+        - scopeType
+        - scopeKey
+        - targetRoleName
+        - targetWorkspaceRoleKey
+        - landingMode
+        - status
+        - createdAt
+        - updatedAt
+      properties:
+        id: { type: string }
+        email: { type: string }
+        username: { type: string }
+        displayName: { type: string }
+        scopeType:
+          $ref: "#/components/schemas/RegistrationScopeType"
+        scopeKey: { type: string }
+        targetTenantId: { type: string }
+        targetTenantName: { type: string }
+        targetWorkspaceId: { type: string }
+        targetRoleName: { type: string }
+        targetWorkspaceRoleKey: { type: string }
+        landingMode:
+          $ref: "#/components/schemas/RegistrationLandingMode"
+        invitationId: { type: string }
+        externalProvider: { type: string }
+        externalOrgId: { type: string }
+        externalSubject: { type: string }
+        status: { type: string, enum: [pending, approved, rejected] }
+        reviewNote: { type: string }
+        reviewedBy: { type: integer }
+        reviewedAt: { type: string, format: date-time }
+        createdUserId: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    RegistrationRequestsResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RegistrationRequestRecord"
+    ReviewRegistrationRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [approve, reject] }
+        reviewNote: { type: string }
+    InvitationRecord:
+      type: object
+      required:
+        - id
+        - tenantId
+        - inviteType
+        - allowedEmailDomains
+        - tenantRoleName
+        - workspaceRoleKey
+        - tokenPrefix
+        - maxUses
+        - usedCount
+        - status
+        - expiresAt
+        - createdAt
+        - updatedAt
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        tenantCode: { type: string }
+        tenantName: { type: string }
+        workspaceId: { type: string }
+        workspaceName: { type: string }
+        inviteType:
+          $ref: "#/components/schemas/InviteType"
+        targetEmail: { type: string }
+        allowedEmailDomains:
+          type: array
+          items: { type: string }
+        tenantRoleName: { type: string }
+        workspaceRoleKey: { type: string }
+        tokenPrefix: { type: string }
+        maxUses: { type: integer }
+        usedCount: { type: integer }
+        note: { type: string }
+        status: { type: string, enum: [active, exhausted, revoked, expired] }
+        expiresAt: { type: string, format: date-time }
+        createdBy: { type: integer }
+        revokedAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    InvitationsResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/InvitationRecord"
+    InvitationCreateRequest:
+      type: object
+      required: [inviteType]
+      properties:
+        tenantId: { type: string }
+        workspaceId: { type: string }
+        inviteType:
+          $ref: "#/components/schemas/InviteType"
+        targetEmail: { type: string }
+        allowedEmailDomains:
+          type: array
+          items: { type: string }
+        tenantRoleName: { type: string }
+        workspaceRoleKey: { type: string }
+        maxUses: { type: integer }
+        expiresInHours: { type: integer }
+        note: { type: string }
+    InvitationCreateResponse:
+      type: object
+      required: [invitation, inviteToken, invitePath]
+      properties:
+        invitation:
+          $ref: "#/components/schemas/InvitationRecord"
+        inviteToken: { type: string }
+        invitePath: { type: string }
+    InvitationPublicPreview:
+      type: object
+      required:
+        - valid
+        - status
+        - inviteType
+        - tenantId
+        - tenantCode
+        - tenantName
+        - requiresEmailMatch
+        - allowedEmailDomains
+        - tenantRoleName
+        - workspaceRoleKey
+        - expiresAt
+        - remainingUses
+      properties:
+        valid: { type: boolean }
+        status: { type: string, enum: [active, exhausted, revoked, expired] }
+        inviteType:
+          $ref: "#/components/schemas/InviteType"
+        tenantId: { type: string }
+        tenantCode: { type: string }
+        tenantName: { type: string }
+        workspaceId: { type: string }
+        workspaceName: { type: string }
+        targetEmailMasked: { type: string }
+        requiresEmailMatch: { type: boolean }
+        allowedEmailDomains:
+          type: array
+          items: { type: string }
+        tenantRoleName: { type: string }
+        workspaceRoleKey: { type: string }
+        expiresAt: { type: string, format: date-time }
+        remainingUses: { type: integer }
+        note: { type: string }
+    InvitationAcceptRequest:
+      type: object
+      properties:
+        email: { type: string }
+        code: { type: string }
+        username: { type: string }
+        displayName: { type: string }
+        password: { type: string }
+    InvitationAcceptResponse:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+        authenticated: { type: boolean }
+        membershipType: { type: string, enum: [home, guest] }
+        tenantId: { type: string }
+        tenantCode: { type: string }
+        tenantName: { type: string }
+        workspaceId: { type: string }
+        workspaceName: { type: string }
+        invitationId: { type: string }
+        requestId: { type: string }
+        message: { type: string }
+        user:
+          $ref: "#/components/schemas/AuthUser"
+        session:
+          $ref: "#/components/schemas/AuthSessionSummary"
+    UserTenantMembership:
+      type: object
+      required:
+        - tenantId
+        - tenantCode
+        - tenantName
+        - membershipType
+        - status
+        - workspaceCount
+        - active
+      properties:
+        tenantId: { type: string }
+        tenantCode: { type: string }
+        tenantName: { type: string }
+        membershipType: { type: string, enum: [home, guest] }
+        status: { type: string, enum: [active, suspended, revoked] }
+        workspaceCount: { type: integer }
+        active: { type: boolean }
+    UserTenantMembershipsResponse:
+      type: object
+      required: [activeTenantId, homeTenantId, items]
+      properties:
+        activeTenantId: { type: string }
+        homeTenantId: { type: string }
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserTenantMembership"
+    SwitchTenantRequest:
+      type: object
+      required: [tenantId]
+      properties:
+        tenantId: { type: string }
+    SwitchTenantResponse:
+      type: object
+      required: [authenticated, activeTenantId, homeTenantId, membershipType, user]
+      properties:
+        authenticated: { type: boolean }
+        activeTenantId: { type: string }
+        homeTenantId: { type: string }
+        membershipType: { type: string, enum: [home, guest] }
+        user:
+          $ref: "#/components/schemas/AuthUser"
+        session:
+          $ref: "#/components/schemas/AuthSessionSummary"
+    TenantGuestMember:
+      type: object
+      required:
+        - userId
+        - username
+        - displayName
+        - homeTenantId
+        - homeTenantCode
+        - homeTenantName
+        - status
+        - workspaces
+        - joinedAt
+      properties:
+        userId: { type: integer }
+        username: { type: string }
+        displayName: { type: string }
+        email: { type: string }
+        homeTenantId: { type: string }
+        homeTenantCode: { type: string }
+        homeTenantName: { type: string }
+        status: { type: string, enum: [active, suspended, revoked] }
+        workspaces:
+          type: array
+          items: { type: string }
+        joinedAt: { type: string, format: date-time }
+    TenantGuestMembersResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/TenantGuestMember"

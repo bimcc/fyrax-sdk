@@ -1,0 +1,6 @@
+- insert:
+    - id: sample-ops-plugin
+      name: '@fyraopen/plugin-sample-ops'
+      config:
+        apiBaseUrl: https://ops.example.com
+        toolLoading: on-demand

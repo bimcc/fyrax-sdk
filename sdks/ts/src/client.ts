@@ -1,0 +1,1886 @@
+import { parseAIStream } from "./ai-stream.js";
+import {
+  FyraxbaseApiError,
+  type AIInferenceMessage,
+  type AIInferenceRequest,
+  type AIModelDeploymentItem,
+  type AIModelDeploymentsResponse,
+  type AIModelRoutePortV1,
+  type AIStreamEvent,
+  type ApplicationSummary,
+  type AuditEventItem,
+  type AuditListFilter,
+  type AuthContextPortV1,
+  type AuthMeResponse,
+  type AuthOptionsResponse,
+  type AuthorizationDiagnosticRequest,
+  type AuthorizationDiagnosticResponse,
+  type ChangePersonalPasswordInput,
+  type ConsumerContextRequest,
+  type ConsumerContextResponse,
+  type CopyRoleInput,
+  type CreateIdentityUserInput,
+  type CreateOAuth2ClientInput,
+  type CreateOrgStructureInput,
+  type CreateOrgUnitInput,
+  type CreateProviderBindingInput,
+  type CreateProviderInstanceInput,
+  type CreateRoleInput,
+  type CreateTenantInput,
+  type CreateWorkspaceInput,
+  type CreateWorkspaceRoleInput,
+  type CurrentTenantResponse,
+  type DesktopAuthorizeInput,
+  type DesktopAuthorizeResult,
+  type DesktopSessionItem,
+  type DesktopTokenExchangeInput,
+  type DesktopTokenExchangeResponse,
+  type ExternalModule,
+  type ExternalNotificationItem,
+  type FetchLike,
+  type FunctionToolDefinition,
+  type FyraxbaseClientOptions,
+  type IdentityUser,
+  type InvitationAcceptInput,
+  type InvitationAcceptResponse,
+  type InvitationCreateInput,
+  type InvitationCreateResponse,
+  type InvitationPublicPreview,
+  type InvitationRecord,
+  type ListResponse,
+  type LoginInput,
+  type LoginResponse,
+  type ModuleConfiguration,
+  type OAuth2Client,
+  type OAuth2ClientWithSecret,
+  type OAuth2EmbedTicketIssueResult,
+  type OrgStructure,
+  type OrgUnit,
+  type PersonalSessionItem,
+  type PlatformLoginMethodsResponse,
+  type PlatformLoginSetupResponse,
+  type PlatformRegistrationPoliciesResponse,
+  type PlatformSmsAuthConfigUpdateInput,
+  type PlatformSmsConfigResponse,
+  type PlatformSmsTestResponse,
+  type PortalExternalApp,
+  type ProviderBindingItem,
+  type ProviderHealthReport,
+  type ProviderInstance,
+  type ProviderTypeItem,
+  type RafterConsumerContextV3Options,
+  type RafterConsumerContextV3Projection,
+  type RafterGovernedBridgeOptions,
+  type RafterGovernedModelBridge,
+  type RegisterAccountInput,
+  type RegisterAccountResponse,
+  type RegistrationDomainRule,
+  type RegistrationDomainRuleInput,
+  type RegistrationDomainRulesResponse,
+  type EnterpriseAuthProviderConfig,
+  type EnterpriseAuthProviderKey,
+  type EnterpriseAuthProvidersResponse,
+  type EnterpriseAuthProviderUpsertInput,
+  type EnterpriseOrgRule,
+  type EnterpriseOrgRuleInput,
+  type EnterpriseOrgRulesResponse,
+  type PersonalEmailChangeOptions,
+  type PersonalIdentitiesResponse,
+  type PersonalPhoneChangeOptions,
+  type RegistrationPolicy,
+  type RegistrationPolicyUpsertInput,
+  type RegistrationRequestRecord,
+  type RegistrationRequestsResponse,
+  type ReplaceTenantAppResourcePolicyInput,
+  type ReplaceTenantGrantInput,
+  type ReplaceWorkspaceResourceBindingInput,
+  type ReviewRegistrationRequestInput,
+  type RevokeWorkspaceMemberRoleInput,
+  type RoleSummary,
+  type RuntimeManifestInput,
+  type SendRegistrationEmailCodeInput,
+  type SendRegistrationEmailCodeResponse,
+  type SmsCodeAcceptedResponse,
+  type SwitchTenantResponse,
+  type Tenant,
+  type TenantAppResourceGovernanceSnapshot,
+  type TenantAppResourceManagementSummary,
+  type TenantCapabilityGrant,
+  type TenantGuestMembersResponse,
+  type UpdateIdentityUserInput,
+  type UpdateOAuth2ClientInput,
+  type UpdateOrgStructureInput,
+  type UpdateOrgUnitInput,
+  type UpdatePersonalProfileInput,
+  type UpdateProviderBindingInput,
+  type UpdateProviderInstanceInput,
+  type UpdateRoleInput,
+  type UpdateWorkspaceInput,
+  type UsageReport,
+  type UserTenantMembershipsResponse,
+  type Workspace,
+  type WorkspaceMember,
+  type WorkspacePermissionDefinition,
+  type WorkspaceResourceBinding,
+  type WorkspaceRole,
+} from "./types.js";
+
+export function toAuthContextPortV1(
+  current: CurrentTenantResponse,
+  workspaceId?: string
+): AuthContextPortV1 {
+  return {
+    schema_version: "rafter.ai.auth-context.v1",
+    subject_id: current.actor.id,
+    subject_type: "user",
+    tenant_id: current.tenant.id,
+    tenant_code: current.tenant.code,
+    workspace_id: workspaceId,
+    roles: [...current.actor.roles],
+    permissions: [...current.actor.permissions],
+  };
+}
+
+export function toModelRoutePortV1(
+  deployment: AIModelDeploymentItem,
+  bindingRevision?: string,
+  catalogMeta?: Pick<
+    AIModelDeploymentsResponse,
+    "supplyScope" | "ownerScope" | "billingClass" | "allowPersonalByok"
+  >
+): AIModelRoutePortV1 {
+  const deploymentKey = deployment.deploymentRef || deployment.deploymentKey || "";
+  const supplyScope = catalogMeta?.supplyScope;
+  const ownerScope = deployment.ownerScope ?? catalogMeta?.ownerScope;
+  const billingClass = deployment.billingClass ?? catalogMeta?.billingClass;
+  const allowPersonalByok = catalogMeta?.allowPersonalByok;
+  return {
+    schema_version: "rafter.ai.model-route.v1",
+    deployment_key: deploymentKey,
+    deployment_revision: deployment.deploymentRevision,
+    binding_revision: bindingRevision,
+    model_id: deployment.model || deployment.displayName || deploymentKey,
+    capabilities: [...(deployment.capabilities ?? [])],
+    ...(supplyScope !== undefined ? { supplyScope } : {}),
+    ...(ownerScope !== undefined ? { ownerScope } : {}),
+    ...(billingClass !== undefined ? { billingClass } : {}),
+    ...(allowPersonalByok !== undefined ? { allowPersonalByok } : {}),
+  };
+}
+
+/**
+ * Projects `/api/v1/tenant/current` into the exact secret-free consumer-context v3
+ * shape accepted by `rafter-pro-ai`'s `createFyraxbaseV3AuthPort` (`rafter.ai.auth-context.v1`).
+ */
+export function toRafterConsumerContextV3(
+  current: CurrentTenantResponse,
+  options: RafterConsumerContextV3Options
+): RafterConsumerContextV3Projection {
+  const issuedAt = options.issuedAt ?? new Date().toISOString();
+  const ttlMs = (options.ttlSeconds ?? 3600) * 1000;
+  const expiresAt =
+    options.expiresAt ?? new Date(Date.parse(issuedAt) + ttlMs).toISOString();
+  const rawPerms =
+    current.actor.permissions && current.actor.permissions.length > 0
+      ? current.actor.permissions
+      : (options.fallbackPermissions ?? []);
+  const permissions = [...new Set(rawPerms)];
+
+  const session: RafterConsumerContextV3Projection["session"] = {
+    epoch: String(options.sessionEpoch),
+  };
+  if (options.sessionExpiresAt !== undefined) {
+    session.expiresAt = options.sessionExpiresAt;
+  }
+  if (options.revoked !== undefined) {
+    session.revoked = options.revoked;
+  }
+
+  return {
+    version: "fyraxbase.consumer-context.v3",
+    source: "fyraxbase-v3",
+    subject: { id: String(current.actor.id) },
+    tenant: { id: String(current.tenant.id) },
+    workspace: { id: String(options.workspaceId) },
+    session,
+    permissions,
+    issuedAt,
+    expiresAt,
+  };
+}
+
+/**
+ * Builds `{ fetchCatalog, streamInference }` ready to pass directly into
+ * `rafter-pro-ai`'s `createFyraxbaseGovernedModelAdapter` (`rafter.ai.model-route.v1`).
+ * Projects messages & tools strictly onto Fyraxbase v2 Core's closed wire schema.
+ */
+export function createRafterGovernedModelBridge(
+  client: FyraxbaseClient,
+  options: RafterGovernedBridgeOptions
+): RafterGovernedModelBridge {
+  return {
+    fetchCatalog: (authContext) =>
+      client.ai.listModelDeployments({
+        workspace: authContext.workspaceId,
+        declarationKey: options.declarationKey,
+      }),
+    streamInference: (governedRequest, signal) => {
+      const messages: AIInferenceMessage[] = governedRequest.messages.map((msg) => {
+        const clean: AIInferenceMessage = { role: msg.role };
+        if (msg.content !== undefined) clean.content = msg.content;
+        if (msg.name !== undefined && msg.name !== "") clean.name = msg.name;
+        if (msg.tool_call_id !== undefined && msg.tool_call_id !== "") {
+          clean.tool_call_id = msg.tool_call_id;
+        }
+        if (msg.tool_calls && msg.tool_calls.length > 0) {
+          clean.tool_calls = msg.tool_calls.map((tc) => ({
+            id: tc.id,
+            type: tc.type ?? "function",
+            function: {
+              name: tc.function.name,
+              arguments: tc.function.arguments ?? "{}",
+            },
+          }));
+        }
+        return clean;
+      });
+
+      const tools: FunctionToolDefinition[] | undefined = governedRequest.tools?.map((t) => ({
+        type: "function",
+        function: {
+          name: t.function.name,
+          ...(t.function.description !== undefined
+            ? { description: t.function.description }
+            : {}),
+          ...(t.function.parameters !== undefined ? { parameters: t.function.parameters } : {}),
+        },
+      }));
+
+      return client.ai.streamInference(
+        {
+          workspace: governedRequest.workspaceId,
+          declarationKey: governedRequest.declarationKey ?? options.declarationKey,
+          deploymentRef: governedRequest.deploymentRef,
+          expectedBindingRevision: governedRequest.expectedBindingRevision,
+          expectedDeploymentRevision: governedRequest.expectedDeploymentRevision,
+          idempotencyKey: options.idempotencyKeyFactory?.(governedRequest),
+          messages,
+          ...(tools && tools.length > 0 ? { tools } : {}),
+          ...(governedRequest.toolChoice !== undefined
+            ? { tool_choice: governedRequest.toolChoice }
+            : {}),
+          ...(governedRequest.temperature !== undefined
+            ? { temperature: governedRequest.temperature }
+            : {}),
+          ...(governedRequest.maxOutputTokens !== undefined
+            ? { maxOutputTokens: governedRequest.maxOutputTokens }
+            : {}),
+        },
+        signal
+      );
+    },
+  };
+}
+
+export class FyraxbaseClient {
+  private readonly baseUrl: string;
+  private readonly token?: string;
+  private readonly getToken?: () => string | undefined | Promise<string | undefined>;
+  private readonly tenantCode?: string;
+  private readonly tenantId?: string;
+  private readonly workspaceId?: string;
+  private readonly defaultHeaders: Record<string, string>;
+  private readonly credentials?: RequestCredentials;
+  private readonly fetchImpl: FetchLike;
+
+  readonly iam: {
+    healthz: () => Promise<{ status: string }>;
+    login: (input: LoginInput) => Promise<LoginResponse>;
+    logout: () => Promise<void>;
+    getCurrentAuth: () => Promise<AuthMeResponse>;
+    updatePersonalProfile: (input: UpdatePersonalProfileInput) => Promise<Record<string, unknown>>;
+    changePersonalPassword: (
+      input: ChangePersonalPasswordInput
+    ) => Promise<{ reauthenticationRequired: boolean }>;
+    getCurrentTenant: () => Promise<CurrentTenantResponse>;
+    getAuthContext: () => Promise<AuthContextPortV1>;
+    issueConsumerContext: (input: ConsumerContextRequest) => Promise<ConsumerContextResponse>;
+    listTenants: () => Promise<ListResponse<Tenant>>;
+    createTenant: (input: CreateTenantInput) => Promise<Tenant>;
+    suspendTenant: (tenantCode: string, expectedUpdatedAt: string) => Promise<Record<string, unknown>>;
+    resumeTenant: (tenantCode: string, expectedUpdatedAt: string) => Promise<Record<string, unknown>>;
+    listTenantGrants: (tenantCode: string) => Promise<ListResponse<TenantCapabilityGrant>>;
+    replaceTenantGrant: (
+      tenantCode: string,
+      capabilityKey: string,
+      input: ReplaceTenantGrantInput
+    ) => Promise<TenantCapabilityGrant>;
+    listPlatformAccounts: () => Promise<ListResponse<IdentityUser>>;
+    createPlatformAccount: (input: CreateIdentityUserInput) => Promise<IdentityUser>;
+    updatePlatformAccount: (accountId: string, input: UpdateIdentityUserInput) => Promise<IdentityUser>;
+    resetPlatformAccountPassword: (
+      accountId: string,
+      password: string
+    ) => Promise<{ status: string }>;
+    listPlatformRoles: () => Promise<ListResponse<RoleSummary>>;
+    createPlatformRole: (input: CreateRoleInput) => Promise<RoleSummary>;
+    updatePlatformRole: (roleId: string, input: UpdateRoleInput) => Promise<RoleSummary>;
+    updatePlatformRolePermissions: (roleId: string, permissions: string[]) => Promise<RoleSummary>;
+    deletePlatformRole: (roleId: string) => Promise<{ status: string }>;
+    listPlatformPermissions: () => Promise<ListResponse<{ key: string; description?: string }>>;
+    listUsers: () => Promise<ListResponse<IdentityUser>>;
+    createUser: (input: CreateIdentityUserInput) => Promise<IdentityUser>;
+    updateUser: (userId: string, input: UpdateIdentityUserInput) => Promise<IdentityUser>;
+    deleteUser: (userId: string) => Promise<{ status: string }>;
+    resetUserPassword: (userId: string, password: string) => Promise<{ status: string }>;
+    listRoles: () => Promise<ListResponse<RoleSummary>>;
+    createRole: (input: CreateRoleInput) => Promise<RoleSummary>;
+    updateRole: (roleId: string, input: UpdateRoleInput) => Promise<RoleSummary>;
+    copyRole: (roleId: string, input: CopyRoleInput) => Promise<RoleSummary>;
+    deleteRole: (roleId: string) => Promise<{ status: string }>;
+    updateRolePermissions: (roleId: string, permissions: string[]) => Promise<RoleSummary>;
+    listPermissions: () => Promise<ListResponse<{ key: string; description?: string }>>;
+    listWorkspaces: () => Promise<ListResponse<Workspace>>;
+    createWorkspace: (input: CreateWorkspaceInput) => Promise<Workspace>;
+    updateWorkspace: (workspaceId: string, input: UpdateWorkspaceInput) => Promise<Workspace>;
+    archiveWorkspace: (workspaceId: string, expectedUpdatedAt: string) => Promise<Workspace>;
+    listWorkspaceMembers: (workspaceId: string) => Promise<{ members: WorkspaceMember[] }>;
+    addWorkspaceMember: (workspaceId: string, userId: string) => Promise<WorkspaceMember>;
+    listWorkspaceRoles: (workspaceId: string) => Promise<{ roles: WorkspaceRole[] }>;
+    createWorkspaceRole: (workspaceId: string, input: CreateWorkspaceRoleInput) => Promise<WorkspaceRole>;
+    listWorkspacePermissions: (
+      workspaceId: string,
+      appKey?: string
+    ) => Promise<{ permissions: WorkspacePermissionDefinition[] }>;
+    assignWorkspaceMemberRole: (
+      workspaceId: string,
+      userId: string,
+      roleKey: string
+    ) => Promise<WorkspaceMember>;
+    revokeWorkspaceMemberRole: (
+      workspaceId: string,
+      input: RevokeWorkspaceMemberRoleInput
+    ) => Promise<Record<string, unknown>>;
+    listOrgStructures: () => Promise<ListResponse<OrgStructure>>;
+    createOrgStructure: (input: CreateOrgStructureInput) => Promise<OrgStructure>;
+    updateOrgStructure: (
+      structureId: string,
+      input: UpdateOrgStructureInput
+    ) => Promise<OrgStructure>;
+    archiveOrgStructure: (
+      structureId: string,
+      expectedUpdatedAt: string
+    ) => Promise<OrgStructure>;
+    listOrgUnits: (structureId: string) => Promise<{ units: OrgUnit[] }>;
+    createOrgUnit: (structureId: string, input: CreateOrgUnitInput) => Promise<OrgUnit>;
+    updateOrgUnit: (
+      structureId: string,
+      unitId: string,
+      input: UpdateOrgUnitInput
+    ) => Promise<OrgUnit>;
+    archiveOrgUnit: (
+      structureId: string,
+      unitId: string,
+      expectedUpdatedAt: string
+    ) => Promise<OrgUnit>;
+    listAuditEvents: (
+      platformScope?: boolean,
+      filter?: AuditListFilter
+    ) => Promise<ListResponse<AuditEventItem>>;
+    listPersonalSessions: () => Promise<Record<string, unknown> & { sessions?: PersonalSessionItem[]; items?: PersonalSessionItem[] }>;
+    revokeOtherPersonalSessions: (currentPassword: string) => Promise<Record<string, unknown>>;
+    authorizeDesktopPKCE: (input: DesktopAuthorizeInput) => Promise<DesktopAuthorizeResult>;
+    exchangeDesktopPKCEToken: (input: DesktopTokenExchangeInput) => Promise<DesktopTokenExchangeResponse>;
+    listDesktopSessions: () => Promise<ListResponse<DesktopSessionItem>>;
+    revokeDesktopSession: (sessionId: string) => Promise<{ revoked: boolean; sessionId: string }>;
+    getAuthOptions: (params?: { clientId?: string; appKey?: string }) => Promise<AuthOptionsResponse>;
+    sendRegistrationEmailCode: (
+      input: SendRegistrationEmailCodeInput
+    ) => Promise<SendRegistrationEmailCodeResponse>;
+    register: (input: RegisterAccountInput) => Promise<RegisterAccountResponse>;
+    previewInvitation: (token: string) => Promise<InvitationPublicPreview>;
+    acceptInvitation: (
+      token: string,
+      input?: InvitationAcceptInput
+    ) => Promise<InvitationAcceptResponse>;
+    listMyTenants: () => Promise<UserTenantMembershipsResponse>;
+    switchTenant: (tenantId: string) => Promise<SwitchTenantResponse>;
+    getRegistrationPolicies: () => Promise<PlatformRegistrationPoliciesResponse>;
+    upsertRegistrationPolicy: (
+      input: RegistrationPolicyUpsertInput
+    ) => Promise<RegistrationPolicy>;
+    deleteRegistrationPolicy: (policyId: string) => Promise<void>;
+    listRegistrationDomainRules: () => Promise<RegistrationDomainRulesResponse>;
+    createRegistrationDomainRule: (
+      input: RegistrationDomainRuleInput
+    ) => Promise<RegistrationDomainRule>;
+    deleteRegistrationDomainRule: (ruleId: string) => Promise<void>;
+    listEnterpriseAuthProviders: () => Promise<EnterpriseAuthProvidersResponse>;
+    upsertEnterpriseAuthProvider: (
+      provider: EnterpriseAuthProviderKey,
+      input: EnterpriseAuthProviderUpsertInput
+    ) => Promise<EnterpriseAuthProviderConfig>;
+    listEnterpriseOrgRules: (
+      provider?: EnterpriseAuthProviderKey
+    ) => Promise<EnterpriseOrgRulesResponse>;
+    createEnterpriseOrgRule: (
+      input: EnterpriseOrgRuleInput
+    ) => Promise<EnterpriseOrgRule>;
+    updateEnterpriseOrgRule: (
+      ruleId: string,
+      input: EnterpriseOrgRuleInput
+    ) => Promise<EnterpriseOrgRule>;
+    deleteEnterpriseOrgRule: (ruleId: string) => Promise<void>;
+    listRegistrationRequests: (
+      status?: string,
+      tenantId?: string
+    ) => Promise<RegistrationRequestsResponse>;
+    reviewRegistrationRequest: (
+      id: string,
+      input: ReviewRegistrationRequestInput
+    ) => Promise<RegistrationRequestRecord>;
+    listInvitations: (tenantId?: string) => Promise<ListResponse<InvitationRecord>>;
+    createInvitation: (input: InvitationCreateInput) => Promise<InvitationCreateResponse>;
+    revokeInvitation: (id: string) => Promise<InvitationRecord>;
+    listGuestMembers: (tenantId?: string) => Promise<TenantGuestMembersResponse>;
+    revokeGuestMember: (userId: number | string, tenantId?: string) => Promise<void>;
+    sendSmsLoginCode: (phone: string) => Promise<SmsCodeAcceptedResponse>;
+    loginWithSmsCode: (input: { phone: string; code: string }) => Promise<LoginResponse>;
+    sendSmsPasswordResetCode: (input: { phone: string; username?: string }) => Promise<SmsCodeAcceptedResponse>;
+    confirmSmsPasswordReset: (input: {
+      phone: string;
+      code: string;
+      newPassword: string;
+      username?: string;
+    }) => Promise<{ status: string; reauthenticationRequired: boolean }>;
+    getPlatformSmsConfig: () => Promise<PlatformSmsConfigResponse>;
+    updatePlatformSmsConfig: (input: PlatformSmsAuthConfigUpdateInput) => Promise<PlatformSmsConfigResponse>;
+    testPlatformSmsConfig: (input: {
+      phone: string;
+      purpose?: "login" | "password_reset";
+    }) => Promise<PlatformSmsTestResponse>;
+    getLoginMethods: () => Promise<PlatformLoginMethodsResponse>;
+    updateLoginMethods: (input: {
+      revision: number;
+      enabledMethods: string[];
+      phoneEntryEnabled?: boolean;
+    }) => Promise<PlatformLoginMethodsResponse>;
+    getLoginSetup: () => Promise<PlatformLoginSetupResponse>;
+    getPersonalLogtoBinding: () => Promise<{ bound: boolean }>;
+    startPersonalLogtoBinding: (input: {
+      currentPassword: string;
+      returnTo?: string;
+      method?: string;
+    }) => Promise<{ authorizationUrl: string }>;
+    getPersonalEmailChangeOptions: () => Promise<PersonalEmailChangeOptions>;
+    sendPersonalEmailChangeCode: (input: {
+      email: string;
+      currentPassword: string;
+    }) => Promise<{ status: string; expiresInSeconds: number; retryAfterSeconds: number }>;
+    confirmPersonalEmailChange: (input: {
+      email: string;
+      code: string;
+    }) => Promise<{ status: string; reauthenticationRequired: boolean }>;
+    unbindPersonalEmail: (currentPassword: string) => Promise<{ status: string; email: string }>;
+    getPersonalPhoneChangeOptions: () => Promise<PersonalPhoneChangeOptions>;
+    sendPersonalPhoneChangeCode: (input: {
+      phone: string;
+      currentPassword: string;
+    }) => Promise<{ status: string; expiresInSeconds: number; cooldownSeconds: number }>;
+    confirmPersonalPhoneChange: (input: {
+      phone: string;
+      code: string;
+    }) => Promise<{ status: string; phone: string }>;
+    unbindPersonalPhone: (currentPassword: string) => Promise<{ status: string; phone: string }>;
+    listPersonalIdentities: () => Promise<PersonalIdentitiesResponse>;
+    startPersonalEnterpriseBinding: (
+      provider: EnterpriseAuthProviderKey,
+      input: {
+        currentPassword: string;
+        orgId?: string;
+        returnTo?: string;
+      }
+    ) => Promise<{ authorizationUrl: string; provider: EnterpriseAuthProviderKey }>;
+    unbindPersonalIdentity: (
+      identityId: number | string,
+      currentPassword: string
+    ) => Promise<{ status: string; id: number; provider: string }>;
+  };
+
+  readonly oauth2: {
+    getDiscovery: () => Promise<Record<string, unknown>>;
+    getJwks: () => Promise<{ keys: Array<Record<string, unknown>> }>;
+    listClients: () => Promise<ListResponse<OAuth2Client>>;
+    createClient: (input: CreateOAuth2ClientInput) => Promise<OAuth2ClientWithSecret>;
+    getClient: (clientId: string) => Promise<OAuth2Client>;
+    updateClient: (clientId: string, input: UpdateOAuth2ClientInput) => Promise<OAuth2Client>;
+    deleteClient: (clientId: string) => Promise<void>;
+    rotateClientSecret: (clientId: string) => Promise<OAuth2ClientWithSecret>;
+    updateClientModules: (clientId: string, modules: ExternalModule[]) => Promise<OAuth2Client>;
+    sendTestNotification: (
+      clientId: string,
+      input?: {
+        tenantId?: string;
+        targetUsername?: string;
+        title?: string;
+        summary?: string;
+        severity?: "info" | "warning" | "urgent";
+        category?: string;
+        actionUrl?: string;
+        moduleKey?: string;
+      }
+    ) => Promise<ExternalNotificationItem>;
+    issueEmbedTicket: (input: {
+      clientId: string;
+      workspaceId?: string;
+      moduleKey?: string;
+    }) => Promise<OAuth2EmbedTicketIssueResult>;
+  };
+
+  readonly portal: {
+    listExternalModules: () => Promise<ListResponse<PortalExternalApp>>;
+    listNotifications: (opts?: {
+      unreadOnly?: boolean;
+      limit?: number;
+    }) => Promise<{ items: ExternalNotificationItem[]; unreadCount: number }>;
+    markNotificationRead: (id: string) => Promise<{ read: boolean }>;
+    markAllNotificationsRead: () => Promise<{ updated: number }>;
+  };
+
+  readonly apps: {
+    listCurrentApps: () => Promise<ListResponse<ApplicationSummary>>;
+    listRuntimeManifests: () => Promise<ListResponse<Record<string, unknown>>>;
+    getRuntimeManifest: (appKey: string) => Promise<Record<string, unknown>>;
+    putRuntimeManifest: (appKey: string, input: RuntimeManifestInput) => Promise<Record<string, unknown>>;
+    enableWorkspaceApp: (workspaceId: string, appKey: string) => Promise<Record<string, unknown>>;
+    getModuleConfiguration: (appKey: string, workspaceId?: string) => Promise<ModuleConfiguration>;
+    updateModuleConfiguration: (
+      appKey: string,
+      input: Record<string, unknown>,
+      workspaceId?: string
+    ) => Promise<ModuleConfiguration>;
+    explainAuthorization: (
+      input: AuthorizationDiagnosticRequest
+    ) => Promise<AuthorizationDiagnosticResponse>;
+  };
+
+  readonly ai: {
+    listProviderTypes: (platformScope?: boolean) => Promise<ListResponse<ProviderTypeItem>>;
+    listProviderInstances: (platformScope?: boolean) => Promise<ListResponse<ProviderInstance>>;
+    getProviderInstance: (id: string, platformScope?: boolean) => Promise<ProviderInstance>;
+    createProviderInstance: (
+      input: CreateProviderInstanceInput,
+      platformScope?: boolean
+    ) => Promise<ProviderInstance>;
+    updateProviderInstance: (
+      id: string,
+      input: UpdateProviderInstanceInput,
+      platformScope?: boolean
+    ) => Promise<ProviderInstance>;
+    updateProviderSecretRefs: (
+      id: string,
+      secretRefs: Record<string, string>,
+      expectedVersion: number,
+      platformScope?: boolean
+    ) => Promise<ProviderInstance>;
+    getProviderHealth: (id: string, platformScope?: boolean) => Promise<ProviderHealthReport>;
+    testProviderInstance: (
+      id: string,
+      platformScope?: boolean
+    ) => Promise<{ ok?: boolean; success?: boolean; latencyMs?: number; message?: string; health?: ProviderHealthReport }>;
+    activateProviderInstance: (
+      id: string,
+      expectedVersion?: number,
+      platformScope?: boolean
+    ) => Promise<ProviderInstance>;
+    disableProviderInstance: (
+      id: string,
+      expectedVersion?: number,
+      platformScope?: boolean
+    ) => Promise<ProviderInstance>;
+    listProviderBindings: (platformScope?: boolean, tenantId?: string) => Promise<ListResponse<ProviderBindingItem>>;
+    createProviderBinding: (input: CreateProviderBindingInput) => Promise<ProviderBindingItem>;
+    updateProviderBinding: (
+      id: string,
+      input: UpdateProviderBindingInput
+    ) => Promise<ProviderBindingItem>;
+    deleteProviderBinding: (id: string, expectedVersion?: number) => Promise<void>;
+    getWorkspaceResourceBinding: (
+      workspaceId: string,
+      appKey: string,
+      declarationKey: string
+    ) => Promise<WorkspaceResourceBinding>;
+    replaceWorkspaceResourceBinding: (
+      workspaceId: string,
+      appKey: string,
+      declarationKey: string,
+      input: ReplaceWorkspaceResourceBindingInput
+    ) => Promise<WorkspaceResourceBinding>;
+    getTenantAppResourcePolicy: (
+      tenantCode: string,
+      appKey: string
+    ) => Promise<TenantAppResourceGovernanceSnapshot>;
+    replaceTenantAppResourcePolicy: (
+      tenantCode: string,
+      appKey: string,
+      input: ReplaceTenantAppResourcePolicyInput
+    ) => Promise<TenantAppResourceGovernanceSnapshot>;
+    getTenantAppResourceManagementSummary: (
+      tenantCode: string,
+      appKey: string
+    ) => Promise<TenantAppResourceManagementSummary>;
+    listModelDeployments: (selector?: {
+      workspace?: string;
+      declarationKey?: string;
+    }) => Promise<AIModelDeploymentsResponse>;
+    listModelRoutes: (selector?: {
+      workspace?: string;
+      declarationKey?: string;
+    }) => Promise<AIModelRoutePortV1[]>;
+    getPlatformUsage: () => Promise<UsageReport>;
+    getTenantUsage: (tenantCode?: string) => Promise<UsageReport>;
+    streamInference: (
+      input: AIInferenceRequest,
+      signal?: AbortSignal
+    ) => AsyncGenerator<AIStreamEvent, void, unknown>;
+  };
+
+  constructor(options: FyraxbaseClientOptions) {
+    this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+    this.token = options.token;
+    this.getToken = options.getToken;
+    this.tenantCode = options.tenantCode;
+    this.tenantId = options.tenantId;
+    this.workspaceId = options.workspaceId;
+    this.defaultHeaders = { ...(options.headers ?? {}) };
+    this.credentials = options.credentials;
+    this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
+
+    this.iam = {
+      healthz: () => this.requestJson<{ status: string }>("GET", "/api/v1/healthz"),
+      login: (input) => this.requestJson<LoginResponse>("POST", "/api/v1/auth/login", input),
+      logout: async () => {
+        await this.requestJson<unknown>("POST", "/api/v1/auth/logout");
+      },
+      getCurrentAuth: () => this.requestJson<AuthMeResponse>("GET", "/api/v1/auth/me"),
+      updatePersonalProfile: (input) =>
+        this.requestJson<Record<string, unknown>>("PATCH", "/api/v1/auth/profile", input),
+      changePersonalPassword: (input) =>
+        this.requestJson<{ reauthenticationRequired: boolean }>(
+          "POST",
+          "/api/v1/auth/password",
+          input
+        ),
+      getCurrentTenant: () =>
+        this.requestJson<CurrentTenantResponse>("GET", "/api/v1/tenant/current"),
+      getAuthContext: async () => {
+        const current = await this.iam.getCurrentTenant();
+        return toAuthContextPortV1(current, this.workspaceId);
+      },
+      issueConsumerContext: (input) =>
+        this.requestJson<ConsumerContextResponse>("POST", "/api/v1/auth/consumer-context", input),
+      listTenants: () => this.requestJson<ListResponse<Tenant>>("GET", "/api/v1/platform/tenants"),
+      createTenant: (input) => {
+        const { idempotencyKey, ...body } = input;
+        const idem =
+          idempotencyKey ||
+          (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `tenant-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+        return this.requestJson<Tenant>("POST", "/api/v1/platform/tenants", body, false, {
+          "Idempotency-Key": idem,
+        });
+      },
+      suspendTenant: (tenantCode, expectedUpdatedAt) =>
+        this.requestJson<Record<string, unknown>>(
+          "POST",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/suspend`,
+          { expectedUpdatedAt }
+        ),
+      resumeTenant: (tenantCode, expectedUpdatedAt) =>
+        this.requestJson<Record<string, unknown>>(
+          "POST",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/resume`,
+          { expectedUpdatedAt }
+        ),
+      listTenantGrants: (tenantCode) =>
+        this.requestJson<ListResponse<TenantCapabilityGrant>>(
+          "GET",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/grants`
+        ),
+      replaceTenantGrant: (tenantCode, capabilityKey, input) =>
+        this.requestJson<TenantCapabilityGrant>(
+          "PUT",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/grants/${encodeURIComponent(capabilityKey)}`,
+          input
+        ),
+      listPlatformAccounts: () =>
+        this.requestJson<ListResponse<IdentityUser>>("GET", "/api/v1/platform/accounts"),
+      createPlatformAccount: (input) =>
+        this.requestJson<IdentityUser>("POST", "/api/v1/platform/accounts", input),
+      updatePlatformAccount: (accountId, input) =>
+        this.requestJson<IdentityUser>(
+          "PUT",
+          `/api/v1/platform/accounts/${encodeURIComponent(accountId)}`,
+          input
+        ),
+      resetPlatformAccountPassword: (accountId, password) =>
+        this.requestJson<{ status: string }>(
+          "POST",
+          `/api/v1/platform/accounts/${encodeURIComponent(accountId)}/reset-password`,
+          { password }
+        ),
+      listPlatformRoles: () =>
+        this.requestJson<ListResponse<RoleSummary>>("GET", "/api/v1/platform/roles"),
+      createPlatformRole: (input) =>
+        this.requestJson<RoleSummary>("POST", "/api/v1/platform/roles", input),
+      updatePlatformRole: (roleId, input) =>
+        this.requestJson<RoleSummary>(
+          "PUT",
+          `/api/v1/platform/roles/${encodeURIComponent(roleId)}`,
+          input
+        ),
+      updatePlatformRolePermissions: (roleId, permissions) =>
+        this.requestJson<RoleSummary>(
+          "PUT",
+          `/api/v1/platform/roles/${encodeURIComponent(roleId)}/permissions`,
+          { permissions }
+        ),
+      deletePlatformRole: (roleId) =>
+        this.requestJson<{ status: string }>(
+          "DELETE",
+          `/api/v1/platform/roles/${encodeURIComponent(roleId)}`
+        ),
+      listPlatformPermissions: () =>
+        this.requestJson<ListResponse<{ key: string; description?: string }>>(
+          "GET",
+          "/api/v1/platform/permissions"
+        ),
+      listUsers: () => this.requestJson<ListResponse<IdentityUser>>("GET", "/api/v1/identity/users"),
+      createUser: (input) =>
+        this.requestJson<IdentityUser>("POST", "/api/v1/identity/users", input),
+      updateUser: (userId, input) =>
+        this.requestJson<IdentityUser>(
+          "PUT",
+          `/api/v1/identity/users/${encodeURIComponent(userId)}`,
+          input
+        ),
+      deleteUser: (userId) =>
+        this.requestJson<{ status: string }>(
+          "DELETE",
+          `/api/v1/identity/users/${encodeURIComponent(userId)}`
+        ),
+      resetUserPassword: (userId, password) =>
+        this.requestJson<{ status: string }>(
+          "POST",
+          `/api/v1/identity/users/${encodeURIComponent(userId)}/reset-password`,
+          { password }
+        ),
+      listRoles: () =>
+        this.requestJson<ListResponse<RoleSummary>>("GET", "/api/v1/identity/roles"),
+      createRole: (input) => this.requestJson<RoleSummary>("POST", "/api/v1/identity/roles", input),
+      updateRole: (roleId, input) =>
+        this.requestJson<RoleSummary>(
+          "PUT",
+          `/api/v1/identity/roles/${encodeURIComponent(roleId)}`,
+          input
+        ),
+      copyRole: (roleId, input) =>
+        this.requestJson<RoleSummary>(
+          "POST",
+          `/api/v1/identity/roles/${encodeURIComponent(roleId)}/copy`,
+          input
+        ),
+      deleteRole: (roleId) =>
+        this.requestJson<{ status: string }>(
+          "DELETE",
+          `/api/v1/identity/roles/${encodeURIComponent(roleId)}`
+        ),
+      updateRolePermissions: (roleId, permissions) =>
+        this.requestJson<RoleSummary>(
+          "PUT",
+          `/api/v1/identity/roles/${encodeURIComponent(roleId)}/permissions`,
+          { permissions }
+        ),
+      listPermissions: () =>
+        this.requestJson<ListResponse<{ key: string; description?: string }>>(
+          "GET",
+          "/api/v1/identity/permissions"
+        ),
+      listWorkspaces: () => this.requestJson<ListResponse<Workspace>>("GET", "/api/v1/workspaces"),
+      createWorkspace: (input) =>
+        this.requestJson<Workspace>("POST", "/api/v1/workspaces", input),
+      updateWorkspace: (workspaceId, input) =>
+        this.requestJson<Workspace>(
+          "PUT",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}`,
+          input
+        ),
+      archiveWorkspace: (workspaceId, expectedUpdatedAt) =>
+        this.requestJson<Workspace>(
+          "POST",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/archive`,
+          { expectedUpdatedAt }
+        ),
+      listWorkspaceMembers: (workspaceId) =>
+        this.requestJson<{ members: WorkspaceMember[] }>(
+          "GET",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/members`
+        ),
+      addWorkspaceMember: (workspaceId, userId) =>
+        this.requestJson<WorkspaceMember>(
+          "POST",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/members`,
+          { userId }
+        ),
+      listWorkspaceRoles: (workspaceId) =>
+        this.requestJson<{ roles: WorkspaceRole[] }>(
+          "GET",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/roles`
+        ),
+      createWorkspaceRole: (workspaceId, input) =>
+        this.requestJson<WorkspaceRole>(
+          "POST",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/roles`,
+          input
+        ),
+      listWorkspacePermissions: (workspaceId, appKey) => {
+        const q = appKey ? `?appKey=${encodeURIComponent(appKey)}` : "";
+        return this.requestJson<{ permissions: WorkspacePermissionDefinition[] }>(
+          "GET",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/permissions${q}`
+        );
+      },
+      assignWorkspaceMemberRole: (workspaceId, userId, roleKey) =>
+        this.requestJson<WorkspaceMember>(
+          "POST",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/members/roles`,
+          { userId, roleKey }
+        ),
+      revokeWorkspaceMemberRole: (workspaceId, input) =>
+        this.requestJson<Record<string, unknown>>(
+          "DELETE",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/members/roles`,
+          input
+        ),
+      listOrgStructures: () =>
+        this.requestJson<ListResponse<OrgStructure>>("GET", "/api/v1/org-structures"),
+      createOrgStructure: (input) =>
+        this.requestJson<OrgStructure>("POST", "/api/v1/org-structures", {
+          key: input.key ?? input.code ?? "",
+          name: input.name,
+          structureType: input.structureType ?? "management",
+        }),
+      updateOrgStructure: (structureId, input) =>
+        this.requestJson<OrgStructure>(
+          "PUT",
+          `/api/v1/org-structures/${encodeURIComponent(structureId)}`,
+          {
+            name: input.name,
+            structureType: input.structureType ?? "management",
+            expectedUpdatedAt: input.expectedUpdatedAt,
+          }
+        ),
+      archiveOrgStructure: (structureId, expectedUpdatedAt) =>
+        this.requestJson<OrgStructure>(
+          "POST",
+          `/api/v1/org-structures/${encodeURIComponent(structureId)}/archive`,
+          { expectedUpdatedAt }
+        ),
+      listOrgUnits: (structureId) =>
+        this.requestJson<{ units: OrgUnit[] }>(
+          "GET",
+          `/api/v1/org-structures/${encodeURIComponent(structureId)}/units`
+        ),
+      createOrgUnit: (structureId, input) =>
+        this.requestJson<OrgUnit>(
+          "POST",
+          `/api/v1/org-structures/${encodeURIComponent(structureId)}/units`,
+          {
+            code: input.code,
+            name: input.name,
+            unitType: input.unitType ?? "department",
+            ...(input.parentId ? { parentId: input.parentId } : {}),
+            ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
+          }
+        ),
+      updateOrgUnit: (structureId, unitId, input) =>
+        this.requestJson<OrgUnit>(
+          "PUT",
+          `/api/v1/org-structures/${encodeURIComponent(structureId)}/units/${encodeURIComponent(unitId)}`,
+          {
+            name: input.name,
+            unitType: input.unitType ?? "department",
+            ...(input.parentId ? { parentId: input.parentId } : {}),
+            ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
+            expectedUpdatedAt: input.expectedUpdatedAt,
+          }
+        ),
+      archiveOrgUnit: (structureId, unitId, expectedUpdatedAt) =>
+        this.requestJson<OrgUnit>(
+          "POST",
+          `/api/v1/org-structures/${encodeURIComponent(structureId)}/units/${encodeURIComponent(unitId)}/archive`,
+          { expectedUpdatedAt }
+        ),
+      listAuditEvents: (platformScope = false, filter) => {
+        const params = new URLSearchParams();
+        if (filter?.action) params.set("action", filter.action);
+        if (filter?.outcome) params.set("outcome", filter.outcome);
+        if (filter?.severity) params.set("severity", filter.severity);
+        if (filter?.actorId) params.set("actorId", filter.actorId);
+        if (filter?.workspaceId) params.set("workspaceId", filter.workspaceId);
+        if (filter?.appKey) params.set("appKey", filter.appKey);
+        if (filter?.resourceType) params.set("resourceType", filter.resourceType);
+        if (filter?.limit !== undefined) params.set("limit", String(filter.limit));
+        if (filter?.offset !== undefined) params.set("offset", String(filter.offset));
+        const qs = params.toString();
+        const base = platformScope ? "/api/v1/platform/audit-events" : "/api/v1/audit/events";
+        return this.requestJson<ListResponse<AuditEventItem>>("GET", qs ? `${base}?${qs}` : base);
+      },
+      listPersonalSessions: () =>
+        this.requestJson<
+          Record<string, unknown> & { sessions?: PersonalSessionItem[]; items?: PersonalSessionItem[] }
+        >("GET", "/api/v1/auth/sessions"),
+      revokeOtherPersonalSessions: (currentPassword) =>
+        this.requestJson<Record<string, unknown>>("POST", "/api/v1/auth/sessions/revoke-others", {
+          currentPassword,
+        }),
+      authorizeDesktopPKCE: (input) =>
+        this.requestJson<DesktopAuthorizeResult>("POST", "/api/v1/auth/desktop/authorize", input),
+      exchangeDesktopPKCEToken: (input) =>
+        this.requestJson<DesktopTokenExchangeResponse>("POST", "/api/v1/auth/desktop/token", input),
+      listDesktopSessions: () =>
+        this.requestJson<ListResponse<DesktopSessionItem>>("GET", "/api/v1/auth/desktop/sessions"),
+      revokeDesktopSession: (sessionId) =>
+        this.requestJson<{ revoked: boolean; sessionId: string }>(
+          "POST",
+          `/api/v1/auth/desktop/sessions/${encodeURIComponent(sessionId)}:revoke`
+        ),
+      getAuthOptions: (params) => {
+        const queryParts = [
+          "capabilities=email-recovery,login-methods,phone-entry,native-sms,registration",
+        ];
+        if (params?.clientId && params.clientId.trim()) {
+          queryParts.push(`client_id=${encodeURIComponent(params.clientId.trim())}`);
+        }
+        if (params?.appKey && params.appKey.trim()) {
+          queryParts.push(`app_key=${encodeURIComponent(params.appKey.trim())}`);
+        }
+        return this.requestJson<AuthOptionsResponse>(
+          "GET",
+          `/api/v1/auth/options?${queryParts.join("&")}`,
+          undefined,
+          true
+        );
+      },
+      sendRegistrationEmailCode: (input) =>
+        this.requestJson<SendRegistrationEmailCodeResponse>(
+          "POST",
+          "/api/v1/auth/register/email/send",
+          input,
+          true
+        ),
+      register: (input) =>
+        this.requestJson<RegisterAccountResponse>(
+          "POST",
+          "/api/v1/auth/register",
+          input,
+          true
+        ),
+      previewInvitation: (token) =>
+        this.requestJson<InvitationPublicPreview>(
+          "GET",
+          `/api/v1/auth/invitations/${encodeURIComponent(token)}`,
+          undefined,
+          true
+        ),
+      acceptInvitation: (token, input = {}) =>
+        this.requestJson<InvitationAcceptResponse>(
+          "POST",
+          `/api/v1/auth/invitations/${encodeURIComponent(token)}/accept`,
+          input,
+          true
+        ),
+      listMyTenants: () =>
+        this.requestJson<UserTenantMembershipsResponse>(
+          "GET",
+          "/api/v1/auth/tenants",
+          undefined,
+          true
+        ),
+      switchTenant: (tenantId) =>
+        this.requestJson<SwitchTenantResponse>(
+          "POST",
+          "/api/v1/auth/switch-tenant",
+          { tenantId },
+          true
+        ),
+      getRegistrationPolicies: () =>
+        this.requestJson<PlatformRegistrationPoliciesResponse>(
+          "GET",
+          "/api/v1/platform/auth/registration-policies",
+          undefined,
+          true
+        ),
+      upsertRegistrationPolicy: (input) =>
+        this.requestJson<RegistrationPolicy>(
+          "PUT",
+          "/api/v1/platform/auth/registration-policies",
+          input,
+          true
+        ),
+      deleteRegistrationPolicy: async (policyId) => {
+        await this.requestJson<unknown>(
+          "DELETE",
+          `/api/v1/platform/auth/registration-policies/${encodeURIComponent(policyId)}`,
+          undefined,
+          true
+        );
+      },
+      listRegistrationDomainRules: () =>
+        this.requestJson<RegistrationDomainRulesResponse>(
+          "GET",
+          "/api/v1/platform/auth/registration-domain-rules",
+          undefined,
+          true
+        ),
+      createRegistrationDomainRule: (input) =>
+        this.requestJson<RegistrationDomainRule>(
+          "POST",
+          "/api/v1/platform/auth/registration-domain-rules",
+          input,
+          true
+        ),
+      deleteRegistrationDomainRule: async (ruleId) => {
+        await this.requestJson<unknown>(
+          "DELETE",
+          `/api/v1/platform/auth/registration-domain-rules/${encodeURIComponent(ruleId)}`,
+          undefined,
+          true
+        );
+      },
+      listEnterpriseAuthProviders: () =>
+        this.requestJson<EnterpriseAuthProvidersResponse>(
+          "GET",
+          "/api/v1/platform/auth/enterprise-providers",
+          undefined,
+          true
+        ),
+      upsertEnterpriseAuthProvider: (provider, input) =>
+        this.requestJson<EnterpriseAuthProviderConfig>(
+          "PUT",
+          `/api/v1/platform/auth/enterprise-providers/${encodeURIComponent(provider)}`,
+          input,
+          true
+        ),
+      listEnterpriseOrgRules: (provider) =>
+        this.requestJson<EnterpriseOrgRulesResponse>(
+          "GET",
+          provider
+            ? `/api/v1/platform/auth/enterprise-org-rules?provider=${encodeURIComponent(provider)}`
+            : "/api/v1/platform/auth/enterprise-org-rules",
+          undefined,
+          true
+        ),
+      createEnterpriseOrgRule: (input) =>
+        this.requestJson<EnterpriseOrgRule>(
+          "POST",
+          "/api/v1/platform/auth/enterprise-org-rules",
+          input,
+          true
+        ),
+      updateEnterpriseOrgRule: (ruleId, input) =>
+        this.requestJson<EnterpriseOrgRule>(
+          "PUT",
+          `/api/v1/platform/auth/enterprise-org-rules/${encodeURIComponent(ruleId)}`,
+          input,
+          true
+        ),
+      deleteEnterpriseOrgRule: async (ruleId) => {
+        await this.requestJson<unknown>(
+          "DELETE",
+          `/api/v1/platform/auth/enterprise-org-rules/${encodeURIComponent(ruleId)}`,
+          undefined,
+          true
+        );
+      },
+      listRegistrationRequests: (status, tenantId) => {
+        const params = new URLSearchParams();
+        if (status && status.trim()) params.set("status", status.trim());
+        if (tenantId && tenantId.trim()) params.set("tenantId", tenantId.trim());
+        const qs = params.toString();
+        return this.requestJson<RegistrationRequestsResponse>(
+          "GET",
+          qs ? `/api/v1/iam/registration-requests?${qs}` : "/api/v1/iam/registration-requests"
+        );
+      },
+      reviewRegistrationRequest: (id, input) =>
+        this.requestJson<RegistrationRequestRecord>(
+          "POST",
+          `/api/v1/iam/registration-requests/${encodeURIComponent(id)}/review`,
+          input
+        ),
+      listInvitations: (tenantId) => {
+        const qs =
+          tenantId && tenantId.trim()
+            ? `?tenantId=${encodeURIComponent(tenantId.trim())}`
+            : "";
+        return this.requestJson<ListResponse<InvitationRecord>>(
+          "GET",
+          `/api/v1/iam/invitations${qs}`
+        );
+      },
+      createInvitation: (input) =>
+        this.requestJson<InvitationCreateResponse>(
+          "POST",
+          "/api/v1/iam/invitations",
+          input
+        ),
+      revokeInvitation: (id) =>
+        this.requestJson<InvitationRecord>(
+          "POST",
+          `/api/v1/iam/invitations/${encodeURIComponent(id)}/revoke`
+        ),
+      listGuestMembers: (tenantId) => {
+        const qs =
+          tenantId && tenantId.trim()
+            ? `?tenantId=${encodeURIComponent(tenantId.trim())}`
+            : "";
+        return this.requestJson<TenantGuestMembersResponse>(
+          "GET",
+          `/api/v1/iam/guest-members${qs}`
+        );
+      },
+      revokeGuestMember: async (userId, tenantId) => {
+        const qs =
+          tenantId && tenantId.trim()
+            ? `?tenantId=${encodeURIComponent(tenantId.trim())}`
+            : "";
+        await this.requestJson<unknown>(
+          "DELETE",
+          `/api/v1/iam/guest-members/${encodeURIComponent(String(userId))}${qs}`
+        );
+      },
+      sendSmsLoginCode: (phone) =>
+        this.requestJson<SmsCodeAcceptedResponse>(
+          "POST",
+          "/api/v1/auth/sms/send",
+          { phone },
+          true
+        ),
+      loginWithSmsCode: (input) =>
+        this.requestJson<LoginResponse>(
+          "POST",
+          "/api/v1/auth/sms/login",
+          input,
+          true
+        ),
+      sendSmsPasswordResetCode: (input) =>
+        this.requestJson<SmsCodeAcceptedResponse>(
+          "POST",
+          "/api/v1/auth/password-reset/sms/send",
+          input,
+          true
+        ),
+      confirmSmsPasswordReset: (input) =>
+        this.requestJson<{ status: string; reauthenticationRequired: boolean }>(
+          "POST",
+          "/api/v1/auth/password-reset/sms/confirm",
+          input,
+          true
+        ),
+      getPlatformSmsConfig: () =>
+        this.requestJson<PlatformSmsConfigResponse>(
+          "GET",
+          "/api/v1/platform/auth/sms-config",
+          undefined,
+          true
+        ),
+      updatePlatformSmsConfig: (input) =>
+        this.requestJson<PlatformSmsConfigResponse>(
+          "PUT",
+          "/api/v1/platform/auth/sms-config",
+          input,
+          true
+        ),
+      testPlatformSmsConfig: (input) =>
+        this.requestJson<PlatformSmsTestResponse>(
+          "POST",
+          "/api/v1/platform/auth/sms-config/test",
+          input,
+          true
+        ),
+      getLoginMethods: () =>
+        this.requestJson<PlatformLoginMethodsResponse>(
+          "GET",
+          "/api/v1/platform/auth/login-methods?capabilities=phone-entry",
+          undefined,
+          true
+        ),
+      updateLoginMethods: (input) =>
+        this.requestJson<PlatformLoginMethodsResponse>(
+          "PUT",
+          "/api/v1/platform/auth/login-methods?capabilities=phone-entry",
+          input,
+          true
+        ),
+      getLoginSetup: () =>
+        this.requestJson<PlatformLoginSetupResponse>(
+          "GET",
+          "/api/v1/platform/auth/login-setup",
+          undefined,
+          true
+        ),
+      getPersonalLogtoBinding: () =>
+        this.requestJson<{ bound: boolean }>("GET", "/api/v1/auth/identities/logto", undefined, true),
+      startPersonalLogtoBinding: (input) =>
+        this.requestJson<{ authorizationUrl: string }>(
+          "POST",
+          "/api/v1/auth/identities/logto/start",
+          input,
+          true
+        ),
+      getPersonalEmailChangeOptions: () =>
+        this.requestJson<PersonalEmailChangeOptions>("GET", "/api/v1/auth/email-change", undefined, true),
+      sendPersonalEmailChangeCode: (input) =>
+        this.requestJson<{ status: string; expiresInSeconds: number; retryAfterSeconds: number }>(
+          "POST",
+          "/api/v1/auth/email-change/send",
+          input,
+          true
+        ),
+      confirmPersonalEmailChange: (input) =>
+        this.requestJson<{ status: string; reauthenticationRequired: boolean }>(
+          "POST",
+          "/api/v1/auth/email-change/confirm",
+          input,
+          true
+        ),
+      unbindPersonalEmail: (currentPassword) =>
+        this.requestJson<{ status: string; email: string }>(
+          "POST",
+          "/api/v1/auth/email/unbind",
+          { currentPassword },
+          true
+        ),
+      getPersonalPhoneChangeOptions: () =>
+        this.requestJson<PersonalPhoneChangeOptions>("GET", "/api/v1/auth/phone-change", undefined, true),
+      sendPersonalPhoneChangeCode: (input) =>
+        this.requestJson<{ status: string; expiresInSeconds: number; cooldownSeconds: number }>(
+          "POST",
+          "/api/v1/auth/phone-change/send",
+          input,
+          true
+        ),
+      confirmPersonalPhoneChange: (input) =>
+        this.requestJson<{ status: string; phone: string }>(
+          "POST",
+          "/api/v1/auth/phone-change/confirm",
+          input,
+          true
+        ),
+      unbindPersonalPhone: (currentPassword) =>
+        this.requestJson<{ status: string; phone: string }>(
+          "POST",
+          "/api/v1/auth/phone/unbind",
+          { currentPassword },
+          true
+        ),
+      listPersonalIdentities: () =>
+        this.requestJson<PersonalIdentitiesResponse>("GET", "/api/v1/auth/identities", undefined, true),
+      startPersonalEnterpriseBinding: (provider, input) =>
+        this.requestJson<{ authorizationUrl: string; provider: EnterpriseAuthProviderKey }>(
+          "POST",
+          `/api/v1/auth/identities/enterprise/${encodeURIComponent(provider)}/start`,
+          input,
+          true
+        ),
+      unbindPersonalIdentity: (identityId, currentPassword) =>
+        this.requestJson<{ status: string; id: number; provider: string }>(
+          "POST",
+          `/api/v1/auth/identities/${encodeURIComponent(String(identityId))}/unbind`,
+          { currentPassword },
+          true
+        ),
+    };
+
+    this.oauth2 = {
+      getDiscovery: () =>
+        this.requestJson<Record<string, unknown>>(
+          "GET",
+          "/api/v1/oauth2/.well-known/openid-configuration",
+          undefined,
+          true
+        ),
+      getJwks: () =>
+        this.requestJson<{ keys: Array<Record<string, unknown>> }>(
+          "GET",
+          "/api/v1/oauth2/jwks",
+          undefined,
+          true
+        ),
+      listClients: () =>
+        this.requestJson<ListResponse<OAuth2Client>>("GET", "/api/v1/oauth2/clients", undefined, true),
+      createClient: (input) =>
+        this.requestJson<OAuth2ClientWithSecret>("POST", "/api/v1/oauth2/clients", input, true),
+      getClient: (clientId) =>
+        this.requestJson<OAuth2Client>(
+          "GET",
+          `/api/v1/oauth2/clients/${encodeURIComponent(clientId)}`,
+          undefined,
+          true
+        ),
+      updateClient: (clientId, input) =>
+        this.requestJson<OAuth2Client>(
+          "PUT",
+          `/api/v1/oauth2/clients/${encodeURIComponent(clientId)}`,
+          input,
+          true
+        ),
+      deleteClient: async (clientId) => {
+        await this.requestJson<unknown>(
+          "DELETE",
+          `/api/v1/oauth2/clients/${encodeURIComponent(clientId)}`,
+          undefined,
+          true
+        );
+      },
+      rotateClientSecret: (clientId) =>
+        this.requestJson<OAuth2ClientWithSecret>(
+          "POST",
+          `/api/v1/oauth2/clients/${encodeURIComponent(clientId)}/rotate-secret`,
+          undefined,
+          true
+        ),
+      updateClientModules: (clientId, modules) =>
+        this.requestJson<OAuth2Client>(
+          "PUT",
+          `/api/v1/oauth2/clients/${encodeURIComponent(clientId)}/modules`,
+          { modules },
+          true
+        ),
+      sendTestNotification: (clientId, input = {}) =>
+        this.requestJson<ExternalNotificationItem>(
+          "POST",
+          `/api/v1/oauth2/clients/${encodeURIComponent(clientId)}/test-notification`,
+          input,
+          true
+        ),
+      issueEmbedTicket: (input) =>
+        this.requestJson<OAuth2EmbedTicketIssueResult>(
+          "POST",
+          "/api/v1/oauth2/embed-tickets",
+          input,
+          true
+        ),
+    };
+
+    this.portal = {
+      listExternalModules: () =>
+        this.requestJson<ListResponse<PortalExternalApp>>(
+          "GET",
+          "/api/v1/portal/external-modules",
+          undefined,
+          true
+        ),
+      listNotifications: (opts) => {
+        const params = new URLSearchParams();
+        if (opts?.unreadOnly) params.set("unreadOnly", "true");
+        if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
+        const qs = params.toString();
+        return this.requestJson<{ items: ExternalNotificationItem[]; unreadCount: number }>(
+          "GET",
+          qs ? `/api/v1/portal/notifications?${qs}` : "/api/v1/portal/notifications",
+          undefined,
+          true
+        );
+      },
+      markNotificationRead: (id) =>
+        this.requestJson<{ read: boolean }>(
+          "POST",
+          `/api/v1/portal/notifications/${encodeURIComponent(id)}/read`,
+          undefined,
+          true
+        ),
+      markAllNotificationsRead: () =>
+        this.requestJson<{ updated: number }>(
+          "POST",
+          "/api/v1/portal/notifications/read-all",
+          undefined,
+          true
+        ),
+    };
+
+    this.apps = {
+      listCurrentApps: async () => {
+        const res = await this.requestJson<ListResponse<ApplicationSummary>>(
+          "GET",
+          "/api/v1/apps/current"
+        );
+        return {
+          ...res,
+          items: Array.isArray(res.items)
+            ? res.items.map((item) => ({
+                ...item,
+                appKey: item.appKey || item.key || "",
+              }))
+            : [],
+        };
+      },
+      listRuntimeManifests: () =>
+        this.requestJson<ListResponse<Record<string, unknown>>>(
+          "GET",
+          "/api/v1/platform/apps/runtime-manifests",
+          undefined,
+          true
+        ),
+      getRuntimeManifest: (appKey) =>
+        this.requestJson<Record<string, unknown>>(
+          "GET",
+          `/api/v1/platform/apps/runtime-manifests/${encodeURIComponent(appKey)}`,
+          undefined,
+          true
+        ),
+      putRuntimeManifest: (appKey, input) => {
+        const idem =
+          input.idempotencyKey ||
+          (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `manifest-${appKey}-${Date.now()}`);
+        const body: Record<string, unknown> = input.manifest
+          ? {
+              manifest: input.manifest,
+              ...(input.status ? { status: input.status } : {}),
+              ...(input.source ? { source: input.source } : {}),
+              ...(input.expectedUpdatedAt ? { expectedUpdatedAt: input.expectedUpdatedAt } : {}),
+            }
+          : {
+              manifest: {
+                appKey,
+                displayName: input.name ?? appKey,
+                version: input.version ?? "1.0.0",
+                modules: input.modules ?? [],
+                ...(input.permissions ? { permissions: input.permissions } : {}),
+                ...(input.resourceDeclarations
+                  ? { resourceDeclarations: input.resourceDeclarations }
+                  : {}),
+              },
+              ...(input.status ? { status: input.status } : {}),
+              ...(input.source ? { source: input.source } : {}),
+              ...(input.expectedUpdatedAt ? { expectedUpdatedAt: input.expectedUpdatedAt } : {}),
+            };
+        return this.requestJson<Record<string, unknown>>(
+          "PUT",
+          `/api/v1/platform/apps/runtime-manifests/${encodeURIComponent(appKey)}`,
+          body,
+          true,
+          { "Idempotency-Key": idem }
+        );
+      },
+      enableWorkspaceApp: (workspaceId, appKey) =>
+        this.requestJson<Record<string, unknown>>(
+          "POST",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/apps`,
+          { appKey }
+        ),
+      getModuleConfiguration: (appKey, workspaceId) =>
+        this.requestJson<ModuleConfiguration>(
+          "GET",
+          workspaceId
+            ? `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/apps/${encodeURIComponent(appKey)}/module-configuration`
+            : `/api/v1/apps/${encodeURIComponent(appKey)}/module-configuration`
+        ),
+      updateModuleConfiguration: (appKey, input, workspaceId) =>
+        this.requestJson<ModuleConfiguration>(
+          "PUT",
+          workspaceId
+            ? `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/apps/${encodeURIComponent(appKey)}/module-configuration`
+            : `/api/v1/apps/${encodeURIComponent(appKey)}/module-configuration`,
+          input
+        ),
+      explainAuthorization: async (input) => {
+        const wireBody: Record<string, unknown> = {
+          appKey: input.appKey ?? "",
+          action: input.action ?? input.permission ?? "",
+        };
+        if (input.workspaceId) {
+          wireBody.workspaceId = input.workspaceId;
+        }
+        const res = await this.requestJson<AuthorizationDiagnosticResponse>(
+          "POST",
+          "/api/v1/diagnostics/authorization",
+          wireBody
+        );
+        return {
+          ...res,
+          reason: res.reason ?? res.message ?? res.reasonCode ?? (res.allowed ? "allowed" : "denied"),
+        };
+      },
+    };
+
+    this.ai = {
+      listProviderTypes: (platformScope = false) =>
+        this.requestJson<ListResponse<ProviderTypeItem>>(
+          "GET",
+          platformScope ? "/api/v1/platform/provider-types" : "/api/v1/provider-types",
+          undefined,
+          platformScope
+        ),
+      listProviderInstances: (platformScope = false) =>
+        this.requestJson<ListResponse<ProviderInstance>>(
+          "GET",
+          platformScope ? "/api/v1/platform/provider-instances" : "/api/v1/provider-instances",
+          undefined,
+          platformScope
+        ),
+      getProviderInstance: (id, platformScope = false) =>
+        this.requestJson<ProviderInstance>(
+          "GET",
+          `${platformScope ? "/api/v1/platform/provider-instances" : "/api/v1/provider-instances"}/${encodeURIComponent(id)}`,
+          undefined,
+          platformScope
+        ),
+      createProviderInstance: (input, platformScope = false) => {
+        const providerTypeKey = (input.providerTypeKey ?? input.typeKey ?? "").trim();
+        const cfg: Record<string, unknown> = { ...(input.config ?? {}) };
+        if (input.endpoint && !cfg.baseUrl && !cfg.endpoint && !cfg.host) {
+          if (providerTypeKey === "ai_model.openai-compatible") {
+            cfg.baseUrl = input.endpoint;
+          } else {
+            cfg.endpoint = input.endpoint;
+          }
+        }
+        const wireBody = {
+          providerTypeKey,
+          name: input.name,
+          status: input.status ?? "draft",
+          config: cfg,
+        };
+        return this.requestJson<ProviderInstance>(
+          "POST",
+          platformScope ? "/api/v1/platform/provider-instances" : "/api/v1/provider-instances",
+          wireBody,
+          platformScope
+        );
+      },
+      updateProviderInstance: (id, input, platformScope = false) =>
+        this.requestJson<ProviderInstance>(
+          "PUT",
+          `${platformScope ? "/api/v1/platform/provider-instances" : "/api/v1/provider-instances"}/${encodeURIComponent(id)}`,
+          input,
+          platformScope
+        ),
+      updateProviderSecretRefs: (id, secretRefs, expectedVersion, platformScope = false) =>
+        this.requestJson<ProviderInstance>(
+          "PUT",
+          `${platformScope ? "/api/v1/platform/provider-instances" : "/api/v1/provider-instances"}/${encodeURIComponent(id)}/secret-refs`,
+          { secretRefs, expectedVersion },
+          platformScope
+        ),
+      getProviderHealth: (id, platformScope = false) =>
+        this.requestJson<ProviderHealthReport>(
+          "GET",
+          `${platformScope ? "/api/v1/platform/provider-instances" : "/api/v1/provider-instances"}/${encodeURIComponent(id)}/health`,
+          undefined,
+          platformScope
+        ),
+      testProviderInstance: (id, platformScope = false) =>
+        this.requestJson<{
+          ok?: boolean;
+          success?: boolean;
+          latencyMs?: number;
+          message?: string;
+          health?: ProviderHealthReport;
+        }>(
+          "POST",
+          `${platformScope ? "/api/v1/platform/provider-instances" : "/api/v1/provider-instances"}/${encodeURIComponent(id)}/test`,
+          undefined,
+          platformScope
+        ),
+      activateProviderInstance: (id, expectedVersion = 1, platformScope = false) =>
+        this.requestJson<ProviderInstance>(
+          "POST",
+          `${platformScope ? "/api/v1/platform/provider-instances" : "/api/v1/provider-instances"}/${encodeURIComponent(id)}/activate`,
+          { expectedVersion },
+          platformScope
+        ),
+      disableProviderInstance: (id, expectedVersion = 1, platformScope = false) =>
+        this.requestJson<ProviderInstance>(
+          "POST",
+          `${platformScope ? "/api/v1/platform/provider-instances" : "/api/v1/provider-instances"}/${encodeURIComponent(id)}/disable`,
+          { expectedVersion },
+          platformScope
+        ),
+      listProviderBindings: (platformScope = false, tenantId?: string) => {
+        const suffix =
+          platformScope && tenantId && tenantId.trim()
+            ? `?tenantId=${encodeURIComponent(tenantId.trim())}`
+            : "";
+        return this.requestJson<ListResponse<ProviderBindingItem>>(
+          "GET",
+          `${platformScope ? "/api/v1/platform/provider-bindings" : "/api/v1/provider-bindings"}${suffix}`,
+          undefined,
+          platformScope
+        );
+      },
+      createProviderBinding: (input) => {
+        const wireBody: Record<string, unknown> = {
+          providerInstanceId: input.providerInstanceId,
+          capability: input.capability ?? input.declarationKey ?? "storage",
+          mode: input.mode ?? "enabled",
+        };
+        if (input.tenantId) {
+          wireBody.tenantId = input.tenantId;
+        }
+        return this.requestJson<ProviderBindingItem>("POST", "/api/v1/provider-bindings", wireBody);
+      },
+      updateProviderBinding: (id, input) =>
+        this.requestJson<ProviderBindingItem>(
+          "PUT",
+          `/api/v1/provider-bindings/${encodeURIComponent(id)}`,
+          input
+        ),
+      deleteProviderBinding: async (id, expectedVersion = 1) => {
+        await this.requestJson<unknown>(
+          "DELETE",
+          `/api/v1/provider-bindings/${encodeURIComponent(id)}`,
+          { expectedVersion }
+        );
+      },
+      getWorkspaceResourceBinding: (workspaceId, appKey, declarationKey) =>
+        this.requestJson<WorkspaceResourceBinding>(
+          "GET",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/apps/${encodeURIComponent(appKey)}/resources/${encodeURIComponent(declarationKey)}`
+        ),
+      replaceWorkspaceResourceBinding: (workspaceId, appKey, declarationKey, input) =>
+        this.requestJson<WorkspaceResourceBinding>(
+          "PUT",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/apps/${encodeURIComponent(appKey)}/resources/${encodeURIComponent(declarationKey)}`,
+          input
+        ),
+      getTenantAppResourcePolicy: (tenantCode, appKey) =>
+        this.requestJson<TenantAppResourceGovernanceSnapshot>(
+          "GET",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/apps/${encodeURIComponent(appKey)}/resource-policy`,
+          undefined,
+          true
+        ),
+      replaceTenantAppResourcePolicy: (tenantCode, appKey, input) =>
+        this.requestJson<TenantAppResourceGovernanceSnapshot>(
+          "PUT",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/apps/${encodeURIComponent(appKey)}/resource-policy`,
+          input,
+          true
+        ),
+      getTenantAppResourceManagementSummary: (tenantCode, appKey) =>
+        this.requestJson<TenantAppResourceManagementSummary>(
+          "GET",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/apps/${encodeURIComponent(appKey)}/resource-management-summary`,
+          undefined,
+          true
+        ),
+      listModelDeployments: (selector) => {
+        const params = new URLSearchParams();
+        const ws = selector?.workspace ?? this.workspaceId;
+        if (ws) params.set("workspace", ws);
+        if (selector?.declarationKey) params.set("declarationKey", selector.declarationKey);
+        const query = params.toString();
+        return this.requestJson<AIModelDeploymentsResponse>(
+          "GET",
+          query
+            ? `/api/v1/resources/ai-model-deployments?${query}`
+            : "/api/v1/resources/ai-model-deployments",
+          undefined,
+          true
+        );
+      },
+      listModelRoutes: async (selector) => {
+        const list = await this.ai.listModelDeployments(selector);
+        return (list.items ?? []).map((item) =>
+          toModelRoutePortV1(item, list.bindingRevision, {
+            supplyScope: list.supplyScope,
+            ownerScope: list.ownerScope,
+            billingClass: list.billingClass,
+            allowPersonalByok: list.allowPersonalByok,
+          })
+        );
+      },
+      getPlatformUsage: () => this.requestJson<UsageReport>("GET", "/api/v1/platform/usage"),
+      getTenantUsage: (tenantCode) => {
+        const code = tenantCode ?? this.tenantCode;
+        if (!code) {
+          throw new Error("tenantCode is required for getTenantUsage");
+        }
+        return this.requestJson<UsageReport>(
+          "GET",
+          `/api/v1/platform/tenants/${encodeURIComponent(code)}/usage`
+        );
+      },
+      streamInference: (input, signal) => this.streamInferenceInternal(input, signal),
+    };
+  }
+
+  private async buildHeaders(
+    accept: string,
+    hasBody: boolean,
+    omitWorkloadAuthorityHeaders = false
+  ): Promise<Record<string, string>> {
+    const headers: Record<string, string> = {
+      Accept: accept,
+      ...this.defaultHeaders,
+    };
+
+    if (hasBody) {
+      headers["Content-Type"] = "application/json";
+    }
+
+    const token = this.getToken ? await this.getToken() : this.token;
+    if (token) {
+      headers["Authorization"] = `Bearer ${token}`;
+    }
+    if (omitWorkloadAuthorityHeaders) {
+      for (const key of Object.keys(headers)) {
+        const lower = key.toLowerCase();
+        if (
+          lower.startsWith("x-tenant-") ||
+          lower.startsWith("x-workspace-") ||
+          lower.startsWith("x-app-") ||
+          lower.startsWith("x-provider-") ||
+          lower.startsWith("x-subject-") ||
+          lower.startsWith("x-credential-") ||
+          lower.startsWith("x-fyraxbase-")
+        ) {
+          delete headers[key];
+        }
+      }
+    } else {
+      if (this.tenantId) {
+        headers["X-Tenant-Id"] = this.tenantId;
+      }
+      if (this.workspaceId) {
+        headers["X-Workspace-Id"] = this.workspaceId;
+      }
+    }
+
+    return headers;
+  }
+
+  private async requestJson<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    omitWorkloadAuthorityHeaders = false,
+    extraHeaders?: Record<string, string>
+  ): Promise<T> {
+    const headers = await this.buildHeaders(
+      "application/json",
+      body !== undefined,
+      omitWorkloadAuthorityHeaders
+    );
+    if (extraHeaders) {
+      Object.assign(headers, extraHeaders);
+    }
+    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      ...(this.credentials ? { credentials: this.credentials } : {}),
+    });
+
+    if (!response.ok) {
+      throw await this.toApiError(response);
+    }
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+    const text = await response.text();
+    return (text ? JSON.parse(text) : undefined) as T;
+  }
+
+  private async *streamInferenceInternal(
+    input: AIInferenceRequest,
+    signal?: AbortSignal
+  ): AsyncGenerator<AIStreamEvent, void, unknown> {
+    const headers = await this.buildHeaders("text/event-stream", true, true);
+    headers["Idempotency-Key"] =
+      input.idempotencyKey ||
+      (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+
+    const wireBody: Record<string, unknown> = {
+      workspace: input.workspace ?? input.workspaceId ?? this.workspaceId,
+      declarationKey: input.declarationKey,
+      deploymentRef: input.deploymentRef ?? input.deploymentKey,
+      messages: input.messages,
+    };
+    if (input.expectedBindingRevision !== undefined) {
+      wireBody.expectedBindingRevision = input.expectedBindingRevision;
+    }
+    if (input.expectedDeploymentRevision !== undefined) {
+      wireBody.expectedDeploymentRevision = input.expectedDeploymentRevision;
+    }
+    if (input.tools !== undefined) {
+      wireBody.tools = input.tools;
+    }
+    const toolChoice = input.tool_choice ?? input.toolChoice;
+    if (toolChoice !== undefined) {
+      wireBody.tool_choice = toolChoice;
+    }
+    if (input.temperature !== undefined) {
+      wireBody.temperature = input.temperature;
+    }
+    if (input.maxOutputTokens !== undefined) {
+      wireBody.maxOutputTokens = input.maxOutputTokens;
+    }
+
+    const response = await this.fetchImpl(
+      `${this.baseUrl}/api/v1/resources/ai-model-inference:stream`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(wireBody),
+        signal,
+        ...(this.credentials ? { credentials: this.credentials } : {}),
+      }
+    );
+
+    if (!response.ok) {
+      throw await this.toApiError(response);
+    }
+
+    if (!response.body) {
+      throw new FyraxbaseApiError(500, "empty_stream", "AI Gateway returned an empty stream body");
+    }
+
+    yield* parseAIStream(response.body, signal);
+  }
+
+  private async toApiError(response: Response): Promise<FyraxbaseApiError> {
+    let code = `http_${response.status}`;
+    let message = response.statusText || `Request failed with status ${response.status}`;
+    let details: unknown;
+
+    try {
+      const payload = (await response.json()) as Record<string, unknown>;
+      if (typeof payload.code === "string") {
+        code = payload.code;
+      } else if (typeof payload.error === "string") {
+        code = payload.error;
+      }
+      if (typeof payload.message === "string") {
+        message = payload.message;
+      }
+      details = payload.details ?? payload;
+    } catch {
+      // Non-JSON error response
+    }
+
+    return new FyraxbaseApiError(response.status, code, message, details);
+  }
+}
+
+export function createFyraxbaseClient(options: FyraxbaseClientOptions): FyraxbaseClient {
+  return new FyraxbaseClient(options);
+}

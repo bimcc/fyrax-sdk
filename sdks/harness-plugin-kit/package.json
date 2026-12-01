@@ -1,0 +1,23 @@
+{
+  "name": "@fyraopen/harness-plugin-kit",
+  "version": "1.0.0",
+  "description": "Zero-dependency compliance verifier, manifest types, and MCP/Cordis plugin authoring kit for FyraHarness (DSH).",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "fyrax-verify-plugin": "./bin/verify-plugin.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/verify-plugin.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {}
+}

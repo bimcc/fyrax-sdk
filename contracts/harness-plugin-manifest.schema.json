@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bimcc/fyrax-sdk/contracts/harness-plugin-manifest.schema.json",
+  "title": "FyraHarness (DSH) Self-Contained Cordis Plugin Bundle Manifest Contract",
+  "description": "Required package.json contract for third-party FyraHarness plugins distributed via GitLab or npm registries.",
+  "type": "object",
+  "required": ["name", "version", "type", "engines", "exports", "dsh"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^(@[a-z0-9-]+/)?[a-z0-9-]+$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$"
+    },
+    "type": { "const": "module" },
+    "engines": {
+      "type": "object",
+      "required": ["dsh"],
+      "properties": {
+        "dsh": { "type": "string", "minLength": 1 }
+      }
+    },
+    "exports": {
+      "type": "object",
+      "required": ["."],
+      "properties": {
+        ".": { "type": "string", "description": "Host-side Cordis plugin entry" },
+        "./client": { "type": "string", "description": "Optional browser/Electron UI entry" },
+        "./icon": { "type": "string" }
+      }
+    },
+    "dsh": {
+      "type": "object",
+      "required": ["manifestVersion"],
+      "properties": {
+        "manifestVersion": { "const": 1 },
+        "bundle": {
+          "type": "object",
+          "required": ["patch"],
+          "properties": {
+            "patch": { "type": "string", "description": "Path to cordis.patch.yml" }
+          }
+        },
+        "client": {
+          "type": "object",
+          "properties": {
+            "platform": { "enum": ["web"] },
+            "immediately": { "type": "boolean" },
+            "inject": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

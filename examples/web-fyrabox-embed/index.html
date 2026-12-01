@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>FyraBox iframe Embed Demo (fyra.mfe.v1)</title>
+    <style>
+      :root { --bg: #ffffff; --fg: #0f172a; }
+      :root[data-theme="dark"] { --bg: #0f172a; --fg: #f8fafc; }
+      body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); padding: 24px; }
+    </style>
+  </head>
+  <body>
+    <h2>FyraBox iframe 免登与主题同步最小示例</h2>
+    <pre id="status">等待 FyraBox 宿主握手 (fyra.mfe.v1)...</pre>
+
+    <script type="module">
+      // In your Vite / TS project, import from "@fyraopen/fyrax-sdk/embed"
+      import { createFyraEmbedBridge } from "../../sdks/ts/dist/embed.js";
+
+      const statusEl = document.getElementById("status");
+
+      const bridge = createFyraEmbedBridge({
+        allowedHostOrigins: ["https://fyra.bimcc.com:8444"],
+        async onInitContext(ctx) {
+          document.documentElement.dataset.theme = ctx.theme;
+          statusEl.textContent = JSON.stringify(
+            {
+              connected: true,
+              tenantCode: ctx.tenantCode,
+              workspaceId: ctx.workspaceId,
+              moduleKey: ctx.moduleKey,
+              theme: ctx.theme,
+              nextStep: "POST ctx.ticket to YOUR backend /api/auth/embed-exchange",
+            },
+            null,
+            2
+          );
+          // Exchange 30s one-shot ticket with your own backend (never put client_secret in browser!)
+          // await fetch("/api/auth/embed-exchange", {
+          //   method: "POST",
+          //   headers: { "Content-Type": "application/json" },
+          //   body: JSON.stringify({ ticket: ctx.ticket }),
+          // });
+        },
+        onThemeChange(theme) {
+          document.documentElement.dataset.theme = theme;
+        },
+        onTimeout() {
+          statusEl.textContent = "未检测到 FyraBox 宿主，按独立模式展示标准登录入口。";
+        },
+      });
+
+      window.addEventListener("beforeunload", () => bridge.destroy());
+    </script>
+  </body>
+</html>

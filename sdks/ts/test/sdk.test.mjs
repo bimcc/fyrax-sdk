@@ -1,0 +1,1802 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  createFyraxbaseClient,
+  createFyraxbaseExternalAppClient,
+  createRafterGovernedModelBridge,
+  FyraxbaseApiError,
+  OPENAPI_V2_CORE_PATH_COUNT,
+  toRafterConsumerContextV3,
+} from "../dist/index.js";
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function sseResponse(chunks, status = 200) {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+  return new Response(stream, {
+    status,
+    headers: { "Content-Type": "text/event-stream" },
+  });
+}
+
+test("IAM Core: sends headers to real /api/v1/* endpoints and projects rafter.ai.auth-context.v1", async () => {
+  const calls = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local/",
+    token: "tok_v2_secret",
+    tenantCode: "acme",
+    tenantId: "ten_01",
+    workspaceId: "ws_01",
+    fetch: async (url, init) => {
+      calls.push({ url: String(url), init });
+      if (String(url).endsWith("/api/v1/tenant/current")) {
+        return jsonResponse({
+          deploymentMode: "saas",
+          tenantMode: "saas_multi_tenant",
+          scope: "tenant",
+          orgMode: "simple",
+          platformConsoleEnabled: true,
+          tenant: { id: "ten_01", code: "acme", name: "Acme Corp", status: "active" },
+          actor: {
+            id: "123",
+            username: "alice",
+            roles: ["tenant_admin"],
+            permissions: ["iam:read", "ai:infer"],
+          },
+        });
+      }
+      if (String(url).endsWith("/api/v1/platform/tenants")) {
+        return jsonResponse({
+          items: [{ id: "ten_01", code: "acme", name: "Acme Corp", status: "active" }],
+        });
+      }
+      if (String(url).endsWith("/api/v1/identity/users")) {
+        return jsonResponse({
+          items: [{ id: "123", username: "alice", displayName: "Alice", roles: ["tenant_admin"] }],
+        });
+      }
+      return jsonResponse({ code: "not_found", message: "Not found" }, 404);
+    },
+  });
+
+  const ctx = await client.iam.getAuthContext();
+  assert.equal(ctx.schema_version, "rafter.ai.auth-context.v1");
+  assert.equal(ctx.subject_id, "123");
+  assert.equal(ctx.tenant_id, "ten_01");
+  assert.equal(ctx.workspace_id, "ws_01");
+  assert.equal(calls[0].init.headers["Authorization"], "Bearer tok_v2_secret");
+  assert.equal(calls[0].init.headers["X-Tenant-Id"], "ten_01");
+  assert.equal(calls[0].init.headers["X-Workspace-Id"], "ws_01");
+
+  const tenants = await client.iam.listTenants();
+  assert.equal(tenants.items.length, 1);
+  assert.equal(tenants.items[0].code, "acme");
+
+  const users = await client.iam.listUsers();
+  assert.equal(users.items[0].displayName, "Alice");
+});
+
+test("App & Action Registry: current apps, module configuration, and authorization diagnostics", async () => {
+  const calls = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    token: "tok_app",
+    tenantCode: "acme",
+    fetch: async (url, init) => {
+      calls.push({
+        url: String(url),
+        method: init.method,
+        body: init.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      if (String(url).endsWith("/api/v1/apps/current")) {
+        return jsonResponse({
+          items: [{ appKey: "rafter-pro", name: "Rafter Pro", status: "active", modules: ["ai"] }],
+        });
+      }
+      if (String(url).endsWith("/api/v1/apps/rafter-pro/module-configuration")) {
+        return jsonResponse({
+          appKey: "rafter-pro",
+          modules: { ai: { enabled: true } },
+        });
+      }
+      if (String(url).endsWith("/api/v1/diagnostics/authorization")) {
+        return jsonResponse({
+          allowed: true,
+          reason: "matched_role_policy",
+        });
+      }
+      return jsonResponse({ code: "not_found", message: "Not found" }, 404);
+    },
+  });
+
+  const apps = await client.apps.listCurrentApps();
+  assert.equal(apps.items[0].appKey, "rafter-pro");
+
+  const cfg = await client.apps.updateModuleConfiguration("rafter-pro", {
+    modules: { ai: { enabled: true } },
+  });
+  assert.equal(cfg.modules.ai.enabled, true);
+
+  const decision = await client.apps.explainAuthorization({
+    appKey: "rafter-pro",
+    permission: "ai:inference:run",
+    workspaceId: "ws_01",
+  });
+  assert.equal(decision.allowed, true);
+  assert.equal(calls[2].body.action, "ai:inference:run");
+  assert.equal(calls[2].body.permission, undefined);
+});
+
+test("Resource & AI Gateway: model routes (rafter.ai.model-route.v1) and F2 SSE streaming with keepalive & tools", async () => {
+  let capturedInferenceBody;
+  let capturedIdempotencyKey;
+  let capturedCatalogHeaders;
+  let capturedStreamHeaders;
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    token: "tok_ai",
+    tenantId: "ten_01",
+    tenantCode: "acme",
+    workspaceId: "ws_01",
+    fetch: async (url, init) => {
+      if (String(url).includes("/api/v1/resources/ai-model-deployments")) {
+        capturedCatalogHeaders = init.headers;
+        return jsonResponse({
+          bindingRevision: "bind-rev-1",
+          items: [
+            {
+              deploymentRef: "deepseek-chat-prod",
+              deploymentRevision: "dep-rev-2",
+              model: "deepseek-chat",
+              capabilities: ["chat_completion", "function_tools"],
+            },
+          ],
+        });
+      }
+      if (String(url).endsWith("/api/v1/resources/ai-model-inference:stream")) {
+        capturedStreamHeaders = init.headers;
+        capturedInferenceBody = JSON.parse(String(init.body));
+        capturedIdempotencyKey = init.headers["Idempotency-Key"];
+        return sseResponse([
+          'event: accepted\ndata: {"type":"accepted","deploymentRef":"deepseek-chat-prod","deploymentRevision":"dep-rev-2"}\n\n',
+          ": keepalive\n\n",
+          'event: delta\ndata: {"sequence":1,"content":"Hello "}\n\n',
+          'event: delta\ndata: {"sequence":2,"tool_calls":[{"index":0,"id":"tc_1","type":"function","function":{"name":"get_weather","arguments":"{\\"city\\":\\"Shanghai\\"}"}}]}\n\n',
+          ": keepalive\n",
+          'event: completed\ndata: {"deploymentRef":"deepseek-chat-prod","finishReason":"tool_calls","usage":{"inputTokens":12,"outputTokens":8,"totalTokens":20}}\n\n',
+        ]);
+      }
+      return jsonResponse({ code: "bad_request", message: "Unexpected endpoint" }, 400);
+    },
+  });
+
+  const routes = await client.ai.listModelRoutes({ workspace: "ws_01", declarationKey: "ai-chat" });
+  assert.equal(routes.length, 1);
+  assert.equal(routes[0].schema_version, "rafter.ai.model-route.v1");
+  assert.equal(routes[0].deployment_key, "deepseek-chat-prod");
+  assert.equal(routes[0].binding_revision, "bind-rev-1");
+
+  const events = [];
+  for await (const evt of client.ai.streamInference({
+    workspace: "ws_01",
+    declarationKey: "ai-chat",
+    deploymentRef: "deepseek-chat-prod",
+    expectedBindingRevision: "bind-rev-1",
+    expectedDeploymentRevision: "dep-rev-2",
+    idempotencyKey: "idem-test-001",
+    toolChoice: "auto",
+    messages: [{ role: "user", content: "Weather in Shanghai?" }],
+    tools: [
+      {
+        type: "function",
+        function: {
+          name: "get_weather",
+          description: "Get weather for a city",
+          parameters: {
+            type: "object",
+            properties: { city: { type: "string" } },
+            required: ["city"],
+          },
+        },
+      },
+    ],
+  })) {
+    events.push(evt);
+  }
+
+  assert.equal(capturedCatalogHeaders["X-Tenant-Id"], undefined);
+  assert.equal(capturedCatalogHeaders["X-Workspace-Id"], undefined);
+  assert.equal(capturedStreamHeaders["X-Tenant-Id"], undefined);
+  assert.equal(capturedStreamHeaders["X-Workspace-Id"], undefined);
+  assert.equal(capturedIdempotencyKey, "idem-test-001");
+  assert.equal(capturedInferenceBody.workspace, "ws_01");
+  assert.equal(capturedInferenceBody.deploymentRef, "deepseek-chat-prod");
+  assert.equal(capturedInferenceBody.tool_choice, "auto");
+  assert.equal(capturedInferenceBody.tools[0].function.name, "get_weather");
+  assert.equal(events.length, 4);
+  assert.equal(events[0].type, "accepted");
+  assert.equal(events[1].type, "delta");
+  assert.equal(events[2].tool_calls[0].function.name, "get_weather");
+  assert.equal(events[3].type, "completed");
+  assert.equal(events[3].usage.totalTokens, 20);
+});
+
+test("API error handling throws FyraxbaseApiError", async () => {
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    fetch: async () =>
+      jsonResponse({ code: "permission_denied", message: "Action denied by policy" }, 403),
+  });
+
+  await assert.rejects(
+    () => client.iam.listTenants(),
+    (err) => {
+      assert.ok(err instanceof FyraxbaseApiError);
+      assert.equal(err.status, 403);
+      assert.equal(err.code, "permission_denied");
+      return true;
+    }
+  );
+});
+
+test("Full onboarding flows: login, providers/bindings, manifests, workspace app enable, roles, and audit", async () => {
+  const seen = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    token: "tok_admin",
+    fetch: async (url, init) => {
+      seen.push(`${init.method} ${new URL(String(url)).pathname}`);
+      return jsonResponse({ ok: true, id: "res_1", items: [], permissions: ["a:b"] });
+    },
+  });
+
+  await client.iam.login({ username: "admin", password: "secret" });
+  await client.iam.authorizeDesktopPKCE({
+    clientId: "rafter-desktop",
+    redirectUri: "http://127.0.0.1:49200/callback",
+    codeChallenge: "a".repeat(43),
+  });
+  await client.iam.exchangeDesktopPKCEToken({
+    clientId: "rafter-desktop",
+    code: "code_1",
+    codeVerifier: "b".repeat(43),
+    redirectUri: "http://127.0.0.1:49200/callback",
+  });
+  await client.iam.listDesktopSessions();
+  await client.iam.revokeDesktopSession("dsk_1");
+  await client.iam.updateRolePermissions("role_1", ["platform.tenants.read"]);
+  await client.iam.listAuditEvents(true);
+  await client.apps.putRuntimeManifest("rafter-pro", { name: "Rafter Pro", version: "2.0.0", modules: ["ai"] });
+  await client.apps.enableWorkspaceApp("ws_1", "rafter-pro");
+  await client.apps.getModuleConfiguration("rafter-pro", "ws_1");
+  await client.ai.createProviderInstance({ typeKey: "storage.s3-compatible", name: "MinIO Prod" });
+  await client.ai.testProviderInstance("prov_1");
+  await client.ai.createProviderBinding({
+    providerInstanceId: "prov_1",
+    scopeType: "workspace",
+    scopeId: "ws_1",
+    declarationKey: "object-storage",
+  });
+
+  assert.deepEqual(seen, [
+    "POST /api/v1/auth/login",
+    "POST /api/v1/auth/desktop/authorize",
+    "POST /api/v1/auth/desktop/token",
+    "GET /api/v1/auth/desktop/sessions",
+    "POST /api/v1/auth/desktop/sessions/dsk_1:revoke",
+    "PUT /api/v1/identity/roles/role_1/permissions",
+    "GET /api/v1/platform/audit-events",
+    "PUT /api/v1/platform/apps/runtime-manifests/rafter-pro",
+    "POST /api/v1/workspaces/ws_1/apps",
+    "GET /api/v1/workspaces/ws_1/apps/rafter-pro/module-configuration",
+    "POST /api/v1/provider-instances",
+    "POST /api/v1/provider-instances/prov_1/test",
+    "POST /api/v1/provider-bindings",
+  ]);
+});
+
+test("Rafter Pro AI Seam Bridges: toRafterConsumerContextV3 & createRafterGovernedModelBridge", async () => {
+  const v3 = toRafterConsumerContextV3(
+    {
+      deploymentMode: "saas",
+      tenantMode: "saas_multi_tenant",
+      scope: "tenant",
+      orgMode: "simple",
+      platformConsoleEnabled: true,
+      tenant: { id: "ten-01", code: "acme", name: "Acme", status: "active" },
+      actor: {
+        id: "usr-42",
+        username: "alice",
+        roles: ["tenant_admin"],
+        permissions: ["ai.infer", "ai.infer", "workspace.read"],
+      },
+    },
+    {
+      workspaceId: "ws-01",
+      sessionEpoch: "epoch-7",
+      issuedAt: "2026-11-26T10:00:00.000Z",
+      ttlSeconds: 1800,
+    }
+  );
+  assert.equal(v3.version, "fyraxbase.consumer-context.v3");
+  assert.equal(v3.source, "fyraxbase-v3");
+  assert.deepEqual(v3.subject, { id: "usr-42" });
+  assert.deepEqual(v3.tenant, { id: "ten-01" });
+  assert.deepEqual(v3.workspace, { id: "ws-01" });
+  assert.deepEqual(v3.session, { epoch: "epoch-7" });
+  assert.deepEqual(v3.permissions, ["ai.infer", "workspace.read"]);
+  assert.equal(v3.expiresAt, "2026-11-26T10:30:00.000Z");
+
+  let capturedBody;
+  let capturedIdemKey;
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    token: "tok_workload",
+    tenantId: "ten-01",
+    workspaceId: "ws-01",
+    fetch: async (url, init) => {
+      if (String(url).includes("/api/v1/resources/ai-model-deployments")) {
+        return jsonResponse({
+          workspace: "ws-01",
+          declarationKey: "assistant",
+          bindingRevision: "sha256:bind",
+          items: [
+            {
+              deploymentRef: "chat",
+              deploymentRevision: "sha256:dep",
+              displayName: "DeepSeek Chat",
+              status: "active",
+              capabilities: ["chat_completion", "function_tools"],
+              maxOutputTokens: 256,
+            },
+          ],
+        });
+      }
+      capturedBody = JSON.parse(String(init.body));
+      capturedIdemKey = init.headers["Idempotency-Key"];
+      return sseResponse([
+        'event: accepted\ndata: {"deploymentRef":"chat","deploymentRevision":"sha256:dep"}\n\n',
+        'event: delta\ndata: {"sequence":1,"content":"OK"}\n\n',
+        'event: completed\ndata: {"deploymentRef":"chat","deploymentRevision":"sha256:dep","finishReason":"stop","usage":{"inputTokens":5,"outputTokens":2,"totalTokens":7}}\n\n',
+      ]);
+    },
+  });
+
+  const bridge = createRafterGovernedModelBridge(client, {
+    declarationKey: "assistant",
+    idempotencyKeyFactory: () => "bridge-idem-1",
+  });
+  const catalog = await bridge.fetchCatalog({ workspaceId: "ws-01" });
+  assert.equal(catalog.items[0].deploymentRef, "chat");
+
+  const events = [];
+  for await (const evt of bridge.streamInference({
+    workspaceId: "ws-01",
+    deploymentRef: "chat",
+    expectedBindingRevision: "sha256:bind",
+    expectedDeploymentRevision: "sha256:dep",
+    toolChoice: "auto",
+    tools: [
+      {
+        type: "function",
+        function: {
+          name: "lookup",
+          description: "Lookup",
+          parameters: { type: "object" },
+          strict: true,
+        },
+      },
+    ],
+    messages: [
+      { role: "user", content: "hi" },
+      {
+        role: "assistant",
+        content: "",
+        tool_calls: [
+          {
+            index: 0,
+            id: "tc_1",
+            type: "function",
+            function: { name: "old_tool", arguments: "{}" },
+          },
+        ],
+      },
+      { role: "tool", tool_call_id: "tc_1", content: "done" },
+    ],
+  })) {
+    events.push(evt);
+  }
+  assert.equal(capturedIdemKey, "bridge-idem-1");
+  assert.equal(capturedBody.tool_choice, "auto");
+  assert.equal(capturedBody.tools[0].function.strict, undefined);
+  assert.equal(capturedBody.messages[1].tool_calls[0].index, undefined);
+  assert.equal(events[events.length - 1].type, "completed");
+});
+
+test("IAM & Workspace Deep Governance: user/role lifecycle, workspace members/roles/resource bindings, sessions, org units, audit filters, and 204 responses", async () => {
+  const requests = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    token: "tok_gov",
+    fetch: async (url, init) => {
+      const path = String(url).replace("https://api.fyraxbase.local", "");
+      requests.push({
+        method: init.method,
+        path,
+        headers: init.headers,
+        body: init.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      if (init.method === "DELETE" && path === "/api/v1/provider-bindings/bind-99") {
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({ ok: true, status: "ok", members: [], roles: [], permissions: [], units: [], items: [] });
+    },
+  });
+
+  await client.iam.updateUser("42", { displayName: "Bob", roles: ["vms_ops"], disabled: false });
+  await client.iam.resetUserPassword("42", "NewPass!2026");
+  await client.iam.deleteUser("42");
+  await client.iam.updateRole("7", { name: "vms-ops", description: "Ops" });
+  await client.iam.copyRole("7", { name: "vms-ops-night" });
+  await client.iam.deleteRole("7");
+  await client.iam.listWorkspaceMembers("ws-1");
+  await client.iam.addWorkspaceMember("ws-1", "42");
+  await client.iam.listWorkspaceRoles("ws-1");
+  await client.iam.createWorkspaceRole("ws-1", { key: "viewer", name: "Viewer", permissions: ["channels.read"] });
+  await client.iam.listWorkspacePermissions("ws-1", "fyravms");
+  await client.iam.assignWorkspaceMemberRole("ws-1", "42", "viewer");
+  await client.iam.revokeWorkspaceMemberRole("ws-1", { userId: "42", roleKey: "viewer", assignmentId: "asg-1" });
+  await client.iam.updateWorkspace("ws-1", { name: "HQ VMS", expectedUpdatedAt: "2026-11-27T00:00:00Z" });
+  await client.iam.archiveWorkspace("ws-1", "2026-11-27T00:00:00Z");
+  await client.iam.listPersonalSessions();
+  await client.iam.revokeOtherPersonalSessions("CurrentPass!2026");
+  await client.iam.createOrgStructure({ code: "ops", name: "Operations" });
+  await client.iam.listOrgUnits("ops");
+  await client.iam.createOrgUnit("ops", { code: "sec", name: "Security", unitType: "department" });
+  await client.iam.listAuditEvents(false, { action: "tenant.user.update", outcome: "success", limit: 20 });
+  await client.iam.createTenant({ code: "beta", name: "Beta Corp", idempotencyKey: "idem-beta-1" });
+  await client.iam.suspendTenant("beta", "2026-11-27T00:00:00Z");
+  await client.iam.resumeTenant("beta", "2026-11-27T00:00:00Z");
+  await client.iam.listTenantGrants("beta");
+  await client.iam.replaceTenantGrant("beta", "app.fyravms", { expectedVersion: 1, enabled: true });
+  await client.ai.getWorkspaceResourceBinding("ws-1", "fyravms", "recordings");
+  await client.ai.replaceWorkspaceResourceBinding("ws-1", "fyravms", "recordings", {
+    providerBindingId: "bind-1",
+    enabled: true,
+    expectedVersion: 0,
+  });
+  await client.ai.deleteProviderBinding("bind-99", 3);
+
+  assert.equal(requests[0].method, "PUT");
+  assert.equal(requests[0].path, "/api/v1/identity/users/42");
+  assert.deepEqual(requests[0].body, { displayName: "Bob", roles: ["vms_ops"], disabled: false });
+  assert.equal(requests[1].path, "/api/v1/identity/users/42/reset-password");
+  assert.equal(requests[4].path, "/api/v1/identity/roles/7/copy");
+  assert.equal(requests[10].path, "/api/v1/workspaces/ws-1/permissions?appKey=fyravms");
+  assert.equal(requests[12].method, "DELETE");
+  assert.equal(requests[12].path, "/api/v1/workspaces/ws-1/members/roles");
+  assert.equal(requests[12].body.assignmentId, "asg-1");
+  assert.equal(requests[17].path, "/api/v1/org-structures");
+  assert.deepEqual(requests[17].body, { key: "ops", name: "Operations", structureType: "management" });
+  assert.equal(requests[20].path, "/api/v1/audit/events?action=tenant.user.update&outcome=success&limit=20");
+  assert.equal(requests[21].headers["Idempotency-Key"], "idem-beta-1");
+  assert.equal(requests[27].path, "/api/v1/workspaces/ws-1/apps/fyravms/resources/recordings");
+  assert.deepEqual(requests[28].body, { expectedVersion: 3 });
+});
+
+test("R6 Go Wire Parity: Provider CAS lifecycle, SecretRefs, Health, Bindings, Manifest Idempotency, Personal Account, Org Archive & Platform Governance", async () => {
+  const requests = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    token: "tok_r6",
+    tenantId: "ten-01",
+    workspaceId: "ws-01",
+    fetch: async (url, init) => {
+      const path = String(url).replace("https://api.fyraxbase.local", "");
+      requests.push({
+        method: init.method,
+        path,
+        headers: init.headers,
+        body: init.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      return jsonResponse({ id: "prov-1", status: "draft", version: 2, reauthenticationRequired: true });
+    },
+  });
+
+  // 1. Personal profile & password self-service
+  await client.iam.updatePersonalProfile({ displayName: "Alice Pro" });
+  await client.iam.changePersonalPassword({ currentPassword: "Old!1", newPassword: "New!2" });
+
+  // 2. Provider create/update/secret-refs/health/activate/disable (tenant + platform scopes)
+  await client.ai.createProviderInstance({
+    providerTypeKey: "storage.s3-compatible",
+    name: "RustFS Main",
+    config: { endpoint: "https://s3.internal", bucket: "vms-rec", useSsl: true, pathStyle: true },
+  });
+  await client.ai.updateProviderInstance("prov-1", {
+    name: "RustFS Main v2",
+    status: "draft",
+    config: { endpoint: "https://s3.internal", bucket: "vms-rec" },
+    expectedVersion: 1,
+  });
+  await client.ai.updateProviderSecretRefs(
+    "prov-1",
+    { access_key: "vault:sec/s3#ak", secret_key: "vault:sec/s3#sk" },
+    2
+  );
+  await client.ai.getProviderHealth("prov-1");
+  await client.ai.activateProviderInstance("prov-1", 3);
+  await client.ai.disableProviderInstance("prov-1", 4);
+  await client.ai.listProviderInstances(true);
+
+  // 3. Provider binding create + update with CAS
+  await client.ai.createProviderBinding({
+    providerInstanceId: "prov-1",
+    capability: "storage",
+    mode: "enabled",
+  });
+  await client.ai.updateProviderBinding("bind-1", {
+    providerInstanceId: "prov-1",
+    capability: "storage",
+    mode: "disabled",
+    expectedVersion: 2,
+  });
+
+  // 4. Platform runtime manifest admission strips tenant/workspace headers & sets Idempotency-Key
+  await client.apps.putRuntimeManifest("fyravms", {
+    manifest: { appKey: "fyravms", displayName: "Fyra VMS", version: "2.1.0" },
+    status: "active",
+    idempotencyKey: "idem-manifest-1",
+  });
+
+  // 5. Org update/archive & unit update/archive
+  await client.iam.updateOrgStructure("ops", {
+    name: "Ops v2",
+    structureType: "management",
+    expectedUpdatedAt: "2026-11-27T00:00:00Z",
+  });
+  await client.iam.archiveOrgStructure("ops", "2026-11-27T00:00:00Z");
+  await client.iam.updateOrgUnit("ops", "u-1", {
+    name: "SOC",
+    unitType: "department",
+    expectedUpdatedAt: "2026-11-27T00:00:00Z",
+  });
+  await client.iam.archiveOrgUnit("ops", "u-1", "2026-11-27T00:00:00Z");
+
+  // 6. Platform operator accounts & roles
+  await client.iam.listPlatformAccounts();
+  await client.iam.listPlatformRoles();
+  await client.iam.updatePlatformRolePermissions("role-1", ["platform.tenants.read"]);
+
+  assert.equal(requests[0].method, "PATCH");
+  assert.equal(requests[0].path, "/api/v1/auth/profile");
+  assert.equal(requests[1].path, "/api/v1/auth/password");
+  assert.deepEqual(requests[2].body, {
+    providerTypeKey: "storage.s3-compatible",
+    name: "RustFS Main",
+    status: "draft",
+    config: { endpoint: "https://s3.internal", bucket: "vms-rec", useSsl: true, pathStyle: true },
+  });
+  assert.deepEqual(requests[4].body, {
+    secretRefs: { access_key: "vault:sec/s3#ak", secret_key: "vault:sec/s3#sk" },
+    expectedVersion: 2,
+  });
+  assert.equal(requests[5].path, "/api/v1/provider-instances/prov-1/health");
+  assert.deepEqual(requests[6].body, { expectedVersion: 3 });
+  assert.deepEqual(requests[7].body, { expectedVersion: 4 });
+  assert.equal(requests[8].path, "/api/v1/platform/provider-instances");
+  assert.equal(requests[8].headers["X-Tenant-Id"], undefined);
+  assert.deepEqual(requests[9].body, {
+    providerInstanceId: "prov-1",
+    capability: "storage",
+    mode: "enabled",
+  });
+  assert.equal(requests[10].method, "PUT");
+  assert.equal(requests[10].body.expectedVersion, 2);
+  assert.equal(requests[11].headers["Idempotency-Key"], "idem-manifest-1");
+  assert.equal(requests[11].headers["X-Workspace-Id"], undefined);
+  assert.equal(requests[11].body.manifest.appKey, "fyravms");
+  assert.equal(requests[12].method, "PUT");
+  assert.equal(requests[13].path, "/api/v1/org-structures/ops/archive");
+  assert.equal(requests[14].path, "/api/v1/org-structures/ops/units/u-1");
+  assert.equal(requests[15].path, "/api/v1/org-structures/ops/units/u-1/archive");
+  assert.equal(requests[16].path, "/api/v1/platform/accounts");
+  assert.equal(requests[17].path, "/api/v1/platform/roles");
+  assert.equal(requests[18].path, "/api/v1/platform/roles/role-1/permissions");
+});
+
+test("App Registry listCurrentApps normalizes Go wire `key` into `appKey` while preserving metadata", async () => {
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    token: "tok_apps",
+    fetch: async () =>
+      jsonResponse({
+        items: [
+          {
+            key: "fyravms",
+            name: "视频管理",
+            description: "视频监控与云端录像",
+            entry: { type: "url", path: "/vms", url: "http://127.0.0.1:5180/", urlConfigKey: "FYRAVMS_URL" },
+          },
+          {
+            appKey: "rafter-pro",
+            name: "Rafter Pro",
+            status: "active",
+            modules: ["ai"],
+          },
+        ],
+      }),
+  });
+
+  const apps = await client.apps.listCurrentApps();
+  assert.equal(apps.items.length, 2);
+  assert.equal(apps.items[0].appKey, "fyravms");
+  assert.equal(apps.items[0].key, "fyravms");
+  assert.equal(apps.items[0].name, "视频管理");
+  assert.equal(apps.items[0].description, "视频监控与云端录像");
+  assert.equal(apps.items[0].entry?.url, "http://127.0.0.1:5180/");
+  assert.equal(apps.items[0].entry?.path, "/vms");
+  assert.equal(apps.items[1].appKey, "rafter-pro");
+  assert.equal(apps.items[1].status, "active");
+});
+
+test("R7 Hybrid Resource Supply & Billing Attribution: platform resource-policy, management summary, header stripping, and route attribution", async () => {
+  const requests = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    token: "tok_platform",
+    tenantId: "ten-01",
+    tenantCode: "acme",
+    workspaceId: "ws-01",
+    headers: {
+      "X-Fyraxbase-Tenant-Code": "spoofed-tenant",
+      "X-Tenant-Code": "spoofed-code",
+    },
+    fetch: async (url, init) => {
+      const path = String(url).replace("https://api.fyraxbase.local", "");
+      requests.push({
+        method: init.method,
+        path,
+        headers: init.headers,
+        body: init.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      if (path === "/api/v1/platform/tenants/acme/apps/rafter-pro/resource-policy" && init.method === "GET") {
+        return jsonResponse({
+          tenantId: "ten-01",
+          tenantCode: "acme",
+          appKey: "rafter-pro",
+          policyVersion: "sha256:v1",
+          declaration: {
+            layer: "application_declaration",
+            status: "available",
+            sourceAuthority: "fyraxbase_runtime_app_manifests.manifest_json.resourceRequirements",
+            items: [{ declarationKey: "ai_model", resourceType: "ai_model", mode: "required" }],
+          },
+          tenantPolicy: {
+            layer: "tenant_policy",
+            status: "available",
+            sourceAuthority: "fyraxbase_tenant_app_resource_policies",
+            items: [
+              {
+                resourceType: "ai_model",
+                declarationKey: "ai_model",
+                enabled: true,
+                supplyScope: "platform_provided",
+                allowPersonalByok: false,
+                allowedCapabilities: ["chat_completion"],
+                allowedSupplyIds: [],
+              },
+            ],
+          },
+          notComposedLayers: [],
+          diagnostics: [],
+        });
+      }
+      if (path === "/api/v1/platform/tenants/acme/apps/rafter-pro/resource-policy" && init.method === "PUT") {
+        return jsonResponse({
+          tenantId: "ten-01",
+          tenantCode: "acme",
+          appKey: "rafter-pro",
+          policyVersion: "sha256:v2",
+          declaration: {
+            layer: "application_declaration",
+            status: "available",
+            sourceAuthority: "fyraxbase_runtime_app_manifests.manifest_json.resourceRequirements",
+            items: [{ declarationKey: "ai_model", resourceType: "ai_model", mode: "required" }],
+          },
+          tenantPolicy: {
+            layer: "tenant_policy",
+            status: "available",
+            sourceAuthority: "fyraxbase_tenant_app_resource_policies",
+            items: [
+              {
+                resourceType: "ai_model",
+                declarationKey: "ai_model",
+                enabled: true,
+                supplyScope: "platform_or_tenant",
+                allowPersonalByok: true,
+                allowedCapabilities: ["chat_completion", "function_tools"],
+                allowedSupplyIds: [],
+              },
+            ],
+          },
+          notComposedLayers: [],
+          diagnostics: [],
+        });
+      }
+      if (path === "/api/v1/platform/tenants/acme/apps/rafter-pro/resource-management-summary") {
+        return jsonResponse({
+          contractVersion: "resource-management-summary/v1",
+          tenantId: "ten-01",
+          tenantCode: "acme",
+          appKey: "rafter-pro",
+          observedAt: "2026-12-01T00:00:00Z",
+          declaration: { layer: "application_declaration", status: "available", sourceAuthority: "manifest", itemCount: 1, enabledCount: 1 },
+          tenantPolicy: { layer: "tenant_policy", status: "available", sourceAuthority: "policy", itemCount: 1, enabledCount: 1 },
+          items: [],
+          diagnostics: [],
+        });
+      }
+      if (path.startsWith("/api/v1/resources/ai-model-deployments")) {
+        return jsonResponse({
+          workspace: "ws-01",
+          declarationKey: "ai_model",
+          bindingRevision: "bind-rev-r7",
+          supplyScope: "platform_or_tenant",
+          ownerScope: "tenant",
+          billingClass: "byoc_tenant",
+          allowPersonalByok: true,
+          items: [
+            {
+              deploymentRef: "byoc-deepseek",
+              deploymentRevision: "dep-r7-1",
+              model: "deepseek-chat",
+              capabilities: ["chat_completion"],
+            },
+            {
+              deploymentRef: "platform-deepseek",
+              deploymentRevision: "dep-r7-2",
+              model: "deepseek-reasoner",
+              ownerScope: "platform",
+              billingClass: "platform_billable",
+              capabilities: ["chat_completion", "reasoning_stream"],
+            },
+          ],
+        });
+      }
+      return jsonResponse({ code: "not_found", message: "Unexpected path" }, 404);
+    },
+  });
+
+  const snapshot = await client.ai.getTenantAppResourcePolicy("acme", "rafter-pro");
+  assert.equal(snapshot.policyVersion, "sha256:v1");
+  assert.equal(snapshot.tenantPolicy.items[0].supplyScope, "platform_provided");
+
+  const updated = await client.ai.replaceTenantAppResourcePolicy("acme", "rafter-pro", {
+    expectedVersion: "sha256:v1",
+    policies: [
+      {
+        resourceType: "ai_model",
+        declarationKey: "ai_model",
+        enabled: true,
+        supplyScope: "platform_or_tenant",
+        allowPersonalByok: true,
+        allowedCapabilities: ["chat_completion", "function_tools"],
+        allowedSupplyIds: [],
+      },
+    ],
+  });
+  assert.equal(updated.policyVersion, "sha256:v2");
+  assert.equal(updated.tenantPolicy.items[0].supplyScope, "platform_or_tenant");
+  assert.equal(updated.tenantPolicy.items[0].allowPersonalByok, true);
+
+  const summary = await client.ai.getTenantAppResourceManagementSummary("acme", "rafter-pro");
+  assert.equal(summary.contractVersion, "resource-management-summary/v1");
+
+  const routes = await client.ai.listModelRoutes({ workspace: "ws-01", declarationKey: "ai_model" });
+  assert.equal(routes.length, 2);
+  assert.equal(routes[0].supplyScope, "platform_or_tenant");
+  assert.equal(routes[0].ownerScope, "tenant");
+  assert.equal(routes[0].billingClass, "byoc_tenant");
+  assert.equal(routes[0].allowPersonalByok, true);
+  assert.equal(routes[1].ownerScope, "platform");
+  assert.equal(routes[1].billingClass, "platform_billable");
+
+  // Platform resource governance endpoints MUST strip all tenant/workspace target headers
+  for (const idx of [0, 1, 2]) {
+    assert.equal(requests[idx].headers["X-Tenant-Id"], undefined);
+    assert.equal(requests[idx].headers["X-Workspace-Id"], undefined);
+    assert.equal(requests[idx].headers["X-Tenant-Code"], undefined);
+    assert.equal(requests[idx].headers["X-Fyraxbase-Tenant-Code"], undefined);
+    assert.equal(requests[idx].headers["Authorization"], "Bearer tok_platform");
+  }
+  assert.equal(requests[0].method, "GET");
+  assert.equal(requests[0].path, "/api/v1/platform/tenants/acme/apps/rafter-pro/resource-policy");
+  assert.equal(requests[1].method, "PUT");
+  assert.equal(requests[1].body.expectedVersion, "sha256:v1");
+  assert.equal(requests[1].body.policies[0].supplyScope, "platform_or_tenant");
+  assert.equal(requests[1].body.policies[0].allowPersonalByok, true);
+  assert.equal(requests[2].method, "GET");
+  assert.equal(requests[2].path, "/api/v1/platform/tenants/acme/apps/rafter-pro/resource-management-summary");
+});
+
+test("ADR-002 OIDC/OAuth2 IdP, External App Integration SDK, Login Methods & Portal APIs", async () => {
+  const requests = [];
+  const mockFetch = async (url, init = {}) => {
+    const parsed = new URL(url);
+    requests.push({
+      method: init.method ?? "GET",
+      path: parsed.pathname + parsed.search,
+      headers: init.headers ?? {},
+      body: init.body,
+    });
+    if (parsed.pathname === "/api/v1/oauth2/token") {
+      return jsonResponse({
+        access_token: "eyJ.machine.tok",
+        token_type: "Bearer",
+        expires_in: 1800,
+        id_token: "eyJ.id.tok",
+      });
+    }
+    if (parsed.pathname === "/api/v1/oauth2/embed-tickets:verify") {
+      return jsonResponse({ active: true, clientId: "erp-1", sub: "42", username: "alice", roles: ["admin"], permissions: [] });
+    }
+    if (parsed.pathname === "/api/v1/integrations/modules") {
+      return jsonResponse({ clientId: "erp-1", modules: [{ moduleKey: "finance", name: "财务", path: "/finance" }], version: 2 });
+    }
+    if (parsed.pathname === "/api/v1/integrations/notifications") {
+      return jsonResponse({ id: "note-1", title: "待审批", severity: "urgent", unread: true }, 201);
+    }
+    if (parsed.pathname === "/api/v1/oauth2/jwks") {
+      return jsonResponse({ keys: [{ kty: "RSA", alg: "RS256", kid: "fyra-oidc-1" }] });
+    }
+    if (parsed.pathname === "/api/v1/oauth2/clients/erp-1/test-notification") {
+      return jsonResponse({ id: "test-note-1", title: "Bench Ping", severity: "info", unread: true }, 201);
+    }
+    if (parsed.pathname === "/api/v1/portal/notifications") {
+      return jsonResponse({ items: [{ id: "note-1", title: "待审批", unread: true }], unreadCount: 1 });
+    }
+    return jsonResponse({ items: [] });
+  };
+
+  const ext = createFyraxbaseExternalAppClient({
+    baseUrl: "https://fyra.bimcc.com:8444",
+    clientId: "erp-1",
+    clientSecret: "sec-1",
+    redirectUri: "https://erp.example.com/cb",
+    fetch: mockFetch,
+  });
+
+  const pkce = await ext.generatePkce();
+  assert.equal(pkce.codeChallengeMethod, "S256");
+  assert.ok(pkce.codeVerifier.length >= 40);
+  const authUrl = ext.buildAuthorizeUrl({ state: "st-1", nonce: "nn-1", codeChallenge: pkce.codeChallenge });
+  assert.ok(authUrl.includes("/api/v1/oauth2/authorize?"));
+  assert.ok(authUrl.includes("code_challenge_method=S256"));
+
+  const verified = await ext.verifyEmbedTicket("fyra_tkt_abc");
+  assert.equal(verified.active, true);
+  assert.equal(verified.username, "alice");
+
+  const synced = await ext.syncModules([{ moduleKey: "finance", name: "财务", path: "/finance" }]);
+  assert.equal(synced.version, 2);
+
+  const pushed = await ext.pushNotification({ title: "待审批", severity: "urgent" });
+  assert.equal(pushed.id, "note-1");
+
+  const client = createFyraxbaseClient({
+    baseUrl: "https://fyra.bimcc.com:8444",
+    token: "tok_user",
+    fetch: mockFetch,
+  });
+  await client.iam.getLoginMethods();
+  await client.iam.getLoginSetup();
+  await client.oauth2.listClients();
+  const jwks = await client.oauth2.getJwks();
+  assert.equal(jwks.keys[0].alg, "RS256");
+  const testNote = await client.oauth2.sendTestNotification("erp-1", { title: "Bench Ping" });
+  assert.equal(testNote.id, "test-note-1");
+  await client.portal.listExternalModules();
+  const inbox = await client.portal.listNotifications();
+  assert.equal(inbox.unreadCount, 1);
+
+  assert.ok(requests.some((r) => r.path === "/api/v1/platform/auth/login-methods?capabilities=phone-entry"));
+  assert.ok(requests.some((r) => r.path === "/api/v1/platform/auth/login-setup"));
+  assert.ok(requests.some((r) => r.path === "/api/v1/oauth2/clients"));
+  assert.ok(requests.some((r) => r.path === "/api/v1/oauth2/jwks"));
+  assert.ok(requests.some((r) => r.path === "/api/v1/oauth2/clients/erp-1/test-notification"));
+  assert.ok(requests.some((r) => r.path === "/api/v1/portal/external-modules"));
+});
+
+test("Native SMS auth & platform SMS config SDK endpoints", async () => {
+  const seen = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://fyra.bimcc.com:8444",
+    token: "tok_platform",
+    fetch: async (url, init) => {
+      const u = new URL(String(url));
+      seen.push(`${init.method} ${u.pathname}${u.search}`);
+      return jsonResponse({
+        status: "accepted",
+        expiresInSeconds: 300,
+        cooldownSeconds: 60,
+        reauthenticationRequired: true,
+        config: { revision: 1, smsProviderMode: "native" },
+        readiness: { available: true, loginAvailable: true, passwordResetAvailable: true, reasonCode: "available" },
+        availableProviders: [],
+      });
+    },
+  });
+
+  await client.iam.getAuthOptions();
+  await client.iam.sendSmsLoginCode("13800138000");
+  await client.iam.loginWithSmsCode({ phone: "13800138000", code: "123456" });
+  await client.iam.sendSmsPasswordResetCode({ phone: "13800138000" });
+  await client.iam.confirmSmsPasswordReset({ phone: "13800138000", code: "123456", newPassword: "NewStrongPass2026!" });
+  await client.iam.getPlatformSmsConfig();
+  await client.iam.updatePlatformSmsConfig({
+    revision: 1,
+    smsProviderMode: "native",
+    providerInstanceId: "prov-sms-1",
+    loginEnabled: true,
+    passwordResetEnabled: true,
+    loginTemplateRef: "SMS_145555875",
+    passwordResetTemplateRef: "SMS_145555875",
+    codeParamName: "code",
+    ttlParamName: "",
+    loginMessageTemplate: "【Fyraxbase】您的登录验证码为：{code}",
+    passwordResetMessageTemplate: "【Fyraxbase】您的重置验证码为：{code}",
+  });
+  await client.iam.testPlatformSmsConfig({ phone: "13800138000", purpose: "login" });
+
+  assert.deepEqual(seen, [
+    "GET /api/v1/auth/options?capabilities=email-recovery,login-methods,phone-entry,native-sms,registration",
+    "POST /api/v1/auth/sms/send",
+    "POST /api/v1/auth/sms/login",
+    "POST /api/v1/auth/password-reset/sms/send",
+    "POST /api/v1/auth/password-reset/sms/confirm",
+    "GET /api/v1/platform/auth/sms-config",
+    "PUT /api/v1/platform/auth/sms-config",
+    "POST /api/v1/platform/auth/sms-config/test",
+  ]);
+});
+
+test("ADR-003 Native Registration Governance, Invitations & Cross-Tenant Collaboration SDK endpoints", async () => {
+  assert.ok(OPENAPI_V2_CORE_PATH_COUNT >= 135);
+
+  const requests = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://fyra.bimcc.com:8444",
+    token: "tok_adr003",
+    tenantId: "ten-home",
+    workspaceId: "ws-home",
+    headers: {
+      "X-Fyraxbase-Tenant-Code": "home-corp",
+    },
+    fetch: async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      const method = init.method ?? "GET";
+      const pathWithQuery = `${parsed.pathname}${parsed.search}`;
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({ method, path: pathWithQuery, headers: init.headers ?? {}, body });
+
+      if (method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      if (parsed.pathname === "/api/v1/auth/options") {
+        return jsonResponse({
+          mode: "local",
+          passwordLoginEnabled: true,
+          registration: {
+            enabled: true,
+            mode: "domain_restricted",
+            emailOnly: true,
+            allowedEmailDomains: ["bimcc.com"],
+            requireEmailVerification: true,
+            requireAdminApproval: false,
+            landingMode: "domain_mapping",
+            logtoUnlinkedPolicy: "deny",
+            emailDeliveryReady: true,
+            scopeType: "oauth2_client",
+            scopeKey: "fyrabox-web",
+            codeLength: 6,
+            cooldownSeconds: 60,
+            expiresInSeconds: 300,
+          },
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/register/email/send") {
+        return jsonResponse({ status: "accepted", expiresInSeconds: 300, cooldownSeconds: 60 }, 202);
+      }
+      if (parsed.pathname === "/api/v1/auth/register") {
+        if (body?.email === "pending@bimcc.com") {
+          return jsonResponse(
+            { status: "pending_approval", requestId: "req-1", message: "Awaiting admin approval" },
+            202
+          );
+        }
+        return jsonResponse(
+          {
+            status: "active",
+            authenticated: true,
+            user: {
+              id: 101,
+              username: "alice",
+              displayName: "Alice",
+              email: "alice@bimcc.com",
+              tenantId: "ten-home",
+              tenantCode: "bimcc",
+              homeTenantId: "ten-home",
+              membershipType: "home",
+              scope: "tenant",
+              roles: ["member"],
+              permissions: ["workspaces.read"],
+            },
+            session: { expiresAt: "2026-12-02T00:00:00Z", scope: "tenant" },
+          },
+          201
+        );
+      }
+      if (parsed.pathname === "/api/v1/auth/invitations/inv_secret_123") {
+        return jsonResponse({
+          valid: true,
+          status: "active",
+          inviteType: "cross_tenant_workspace",
+          tenantId: "ten-partner",
+          tenantCode: "partner",
+          tenantName: "Partner Corp",
+          workspaceId: "ws-collab",
+          workspaceName: "Joint Design",
+          targetEmailMasked: "al***@bimcc.com",
+          requiresEmailMatch: true,
+          allowedEmailDomains: ["bimcc.com"],
+          tenantRoleName: "member",
+          workspaceRoleKey: "editor",
+          expiresAt: "2026-12-08T00:00:00Z",
+          remainingUses: 1,
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/invitations/inv_secret_123/accept") {
+        if (body?.email) {
+          return jsonResponse(
+            {
+              status: "accepted",
+              authenticated: true,
+              membershipType: "home",
+              tenantId: "ten-partner",
+              tenantCode: "partner",
+              tenantName: "Partner Corp",
+              workspaceId: "ws-collab",
+              invitationId: "inv-1",
+              user: {
+                id: 102,
+                username: "bob",
+                displayName: "Bob",
+                tenantId: "ten-partner",
+                homeTenantId: "ten-partner",
+                membershipType: "home",
+                scope: "tenant",
+                roles: ["member"],
+                permissions: [],
+              },
+              session: { expiresAt: "2026-12-02T00:00:00Z", scope: "tenant" },
+            },
+            201
+          );
+        }
+        return jsonResponse({
+          status: "accepted",
+          membershipType: "guest",
+          tenantId: "ten-partner",
+          tenantCode: "partner",
+          tenantName: "Partner Corp",
+          workspaceId: "ws-collab",
+          workspaceName: "Joint Design",
+          invitationId: "inv-1",
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/tenants") {
+        return jsonResponse({
+          activeTenantId: "ten-home",
+          homeTenantId: "ten-home",
+          items: [
+            {
+              tenantId: "ten-home",
+              tenantCode: "bimcc",
+              tenantName: "BIMCC",
+              membershipType: "home",
+              status: "active",
+              workspaceCount: 3,
+              active: true,
+            },
+            {
+              tenantId: "ten-partner",
+              tenantCode: "partner",
+              tenantName: "Partner Corp",
+              membershipType: "guest",
+              status: "active",
+              workspaceCount: 1,
+              active: false,
+            },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/switch-tenant") {
+        return jsonResponse({
+          authenticated: true,
+          activeTenantId: "ten-partner",
+          homeTenantId: "ten-home",
+          membershipType: "guest",
+          user: {
+            id: 101,
+            username: "alice",
+            displayName: "Alice",
+            tenantId: "ten-partner",
+            tenantCode: "partner",
+            homeTenantId: "ten-home",
+            membershipType: "guest",
+            scope: "tenant",
+            roles: [],
+            permissions: ["workspaces.read"],
+          },
+          session: { expiresAt: "2026-12-02T00:00:00Z", scope: "tenant" },
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/me") {
+        return jsonResponse({
+          authenticated: true,
+          user: {
+            id: 101,
+            username: "alice",
+            displayName: "Alice",
+            tenantId: "ten-partner",
+            tenantCode: "partner",
+            homeTenantId: "ten-home",
+            membershipType: "guest",
+            scope: "tenant",
+            roles: [],
+            permissions: ["workspaces.read"],
+          },
+        });
+      }
+      if (parsed.pathname === "/api/v1/platform/auth/registration-policies" && method === "GET") {
+        return jsonResponse({
+          emailDeliveryReady: true,
+          items: [
+            {
+              id: "pol-default",
+              scopeType: "platform_default",
+              scopeKey: "default",
+              registrationMode: "closed",
+              allowedIdentifiers: ["email"],
+              allowedEmailDomains: [],
+              blockedEmailDomains: [],
+              allowPlusAddressing: false,
+              requireEmailVerification: true,
+              requireAdminApproval: false,
+              landingMode: "domain_mapping",
+              defaultRoleName: "member",
+              defaultWorkspaceRoleKey: "member",
+              logtoUnlinkedPolicy: "deny",
+              enabled: true,
+              revision: 1,
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/platform/auth/registration-policies" && method === "PUT") {
+        return jsonResponse({
+          id: "pol-app-1",
+          scopeType: body.scopeType,
+          scopeKey: body.scopeKey,
+          registrationMode: body.registrationMode,
+          allowedIdentifiers: ["email"],
+          allowedEmailDomains: body.allowedEmailDomains ?? [],
+          blockedEmailDomains: [],
+          allowPlusAddressing: false,
+          requireEmailVerification: true,
+          requireAdminApproval: false,
+          landingMode: body.landingMode ?? "domain_mapping",
+          defaultRoleName: "member",
+          defaultWorkspaceRoleKey: "member",
+          logtoUnlinkedPolicy: "deny",
+          enabled: body.enabled,
+          revision: 1,
+          updatedAt: "2026-12-01T00:00:00Z",
+        });
+      }
+      if (parsed.pathname === "/api/v1/platform/auth/registration-domain-rules" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "rule-1",
+              emailDomain: "bimcc.com",
+              targetTenantId: "ten-home",
+              targetTenantCode: "bimcc",
+              targetTenantName: "BIMCC",
+              targetRoleName: "member",
+              targetWorkspaceRoleKey: "member",
+              autoApprove: true,
+              enabled: true,
+              createdAt: "2026-12-01T00:00:00Z",
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/platform/auth/registration-domain-rules" && method === "POST") {
+        return jsonResponse(
+          {
+            id: "rule-2",
+            emailDomain: body.emailDomain,
+            targetTenantId: body.targetTenantId,
+            targetRoleName: body.targetRoleName ?? "member",
+            targetWorkspaceRoleKey: body.targetWorkspaceRoleKey ?? "member",
+            autoApprove: body.autoApprove ?? true,
+            enabled: body.enabled ?? true,
+            createdAt: "2026-12-01T00:00:00Z",
+            updatedAt: "2026-12-01T00:00:00Z",
+          },
+          201
+        );
+      }
+      if (parsed.pathname === "/api/v1/iam/registration-requests") {
+        return jsonResponse({
+          items: [
+            {
+              id: "req-1",
+              email: "pending@bimcc.com",
+              username: "pending",
+              displayName: "Pending User",
+              scopeType: "app",
+              scopeKey: "fyrabox",
+              targetTenantId: "ten-home",
+              targetRoleName: "member",
+              targetWorkspaceRoleKey: "member",
+              landingMode: "domain_mapping",
+              status: "pending",
+              createdAt: "2026-12-01T00:00:00Z",
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/iam/registration-requests/req-1/review") {
+        return jsonResponse({
+          id: "req-1",
+          email: "pending@bimcc.com",
+          username: "pending",
+          displayName: "Pending User",
+          scopeType: "app",
+          scopeKey: "fyrabox",
+          targetRoleName: "member",
+          targetWorkspaceRoleKey: "member",
+          landingMode: "domain_mapping",
+          status: "approved",
+          reviewNote: body.reviewNote,
+          createdUserId: 109,
+          createdAt: "2026-12-01T00:00:00Z",
+          updatedAt: "2026-12-01T00:01:00Z",
+        });
+      }
+      if (parsed.pathname === "/api/v1/iam/invitations" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "inv-1",
+              tenantId: "ten-partner",
+              inviteType: "cross_tenant_workspace",
+              allowedEmailDomains: ["bimcc.com"],
+              tenantRoleName: "member",
+              workspaceRoleKey: "editor",
+              tokenPrefix: "inv_secret_1",
+              maxUses: 1,
+              usedCount: 0,
+              status: "active",
+              expiresAt: "2026-12-08T00:00:00Z",
+              createdAt: "2026-12-01T00:00:00Z",
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/iam/invitations" && method === "POST") {
+        return jsonResponse(
+          {
+            invitation: {
+              id: "inv-2",
+              tenantId: "ten-partner",
+              workspaceId: body.workspaceId,
+              inviteType: body.inviteType,
+              allowedEmailDomains: body.allowedEmailDomains ?? [],
+              tenantRoleName: "member",
+              workspaceRoleKey: body.workspaceRoleKey ?? "member",
+              tokenPrefix: "inv_new_tok1",
+              maxUses: body.maxUses ?? 1,
+              usedCount: 0,
+              status: "active",
+              expiresAt: "2026-12-08T00:00:00Z",
+              createdAt: "2026-12-01T00:00:00Z",
+              updatedAt: "2026-12-01T00:00:00Z",
+            },
+            inviteToken: "inv_new_tok123456",
+            invitePath: "/invite/inv_new_tok123456",
+          },
+          201
+        );
+      }
+      if (parsed.pathname === "/api/v1/iam/invitations/inv-2/revoke") {
+        return jsonResponse({
+          id: "inv-2",
+          tenantId: "ten-partner",
+          inviteType: "cross_tenant_workspace",
+          allowedEmailDomains: [],
+          tenantRoleName: "member",
+          workspaceRoleKey: "editor",
+          tokenPrefix: "inv_new_tok1",
+          maxUses: 1,
+          usedCount: 0,
+          status: "revoked",
+          expiresAt: "2026-12-08T00:00:00Z",
+          revokedAt: "2026-12-01T01:00:00Z",
+          createdAt: "2026-12-01T00:00:00Z",
+          updatedAt: "2026-12-01T01:00:00Z",
+        });
+      }
+      if (parsed.pathname === "/api/v1/iam/guest-members") {
+        return jsonResponse({
+          items: [
+            {
+              userId: 101,
+              username: "alice",
+              displayName: "Alice",
+              email: "alice@bimcc.com",
+              homeTenantId: "ten-home",
+              homeTenantCode: "bimcc",
+              homeTenantName: "BIMCC",
+              status: "active",
+              workspaces: ["Joint Design"],
+              joinedAt: "2026-12-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+      return jsonResponse({ code: "not_found", message: `Unexpected ${method} ${pathWithQuery}` }, 404);
+    },
+  });
+
+  // 1. Scoped auth options with registration capability
+  const options = await client.iam.getAuthOptions({ clientId: "fyrabox-web", appKey: "fyrabox" });
+  assert.equal(options.registration?.mode, "domain_restricted");
+  assert.deepEqual(options.registration?.allowedEmailDomains, ["bimcc.com"]);
+
+  // 2. Public registration email OTP + active & pending registration
+  const otp = await client.iam.sendRegistrationEmailCode({
+    email: "alice@bimcc.com",
+    clientId: "fyrabox-web",
+  });
+  assert.equal(otp.status, "accepted");
+  assert.equal(otp.cooldownSeconds, 60);
+
+  const activeReg = await client.iam.register({
+    email: "alice@bimcc.com",
+    code: "123456",
+    username: "alice",
+    displayName: "Alice",
+    password: "StrongPassword2026!",
+    clientId: "fyrabox-web",
+  });
+  assert.equal(activeReg.status, "active");
+  assert.equal(activeReg.user?.homeTenantId, "ten-home");
+  assert.equal(activeReg.user?.membershipType, "home");
+
+  const pendingReg = await client.iam.register({
+    email: "pending@bimcc.com",
+    code: "654321",
+    password: "StrongPassword2026!",
+    appKey: "fyrabox",
+  });
+  assert.equal(pendingReg.status, "pending_approval");
+  assert.equal(pendingReg.requestId, "req-1");
+
+  // 3. Invitations public preview + dual-mode accept (existing user & new user)
+  const preview = await client.iam.previewInvitation("inv_secret_123");
+  assert.equal(preview.valid, true);
+  assert.equal(preview.inviteType, "cross_tenant_workspace");
+  assert.equal(preview.tenantCode, "partner");
+
+  const acceptedExisting = await client.iam.acceptInvitation("inv_secret_123");
+  assert.equal(acceptedExisting.membershipType, "guest");
+  assert.equal(acceptedExisting.workspaceName, "Joint Design");
+
+  const acceptedNew = await client.iam.acceptInvitation("inv_secret_123", {
+    email: "bob@bimcc.com",
+    code: "112233",
+    password: "StrongPassword2026!",
+  });
+  assert.equal(acceptedNew.authenticated, true);
+  assert.equal(acceptedNew.user?.username, "bob");
+
+  // 4. Cross-tenant memberships listing + active tenant switching + /auth/me fields
+  const myTenants = await client.iam.listMyTenants();
+  assert.equal(myTenants.activeTenantId, "ten-home");
+  assert.equal(myTenants.items.length, 2);
+  assert.equal(myTenants.items[1].membershipType, "guest");
+
+  const switched = await client.iam.switchTenant("ten-partner");
+  assert.equal(switched.activeTenantId, "ten-partner");
+  assert.equal(switched.homeTenantId, "ten-home");
+  assert.equal(switched.membershipType, "guest");
+  assert.equal(switched.user.homeTenantId, "ten-home");
+
+  const me = await client.iam.getCurrentAuth();
+  assert.equal(me.user.homeTenantId, "ten-home");
+  assert.equal(me.user.membershipType, "guest");
+
+  // 5. Platform registration policies & domain rules CRUD
+  const policies = await client.iam.getRegistrationPolicies();
+  assert.equal(policies.emailDeliveryReady, true);
+  assert.equal(policies.items[0].scopeType, "platform_default");
+
+  const upsertedPolicy = await client.iam.upsertRegistrationPolicy({
+    scopeType: "app",
+    scopeKey: "fyrabox",
+    registrationMode: "domain_restricted",
+    allowedEmailDomains: ["bimcc.com"],
+    landingMode: "domain_mapping",
+    enabled: true,
+  });
+  assert.equal(upsertedPolicy.id, "pol-app-1");
+
+  await client.iam.deleteRegistrationPolicy("pol-app-1");
+
+  const rules = await client.iam.listRegistrationDomainRules();
+  assert.equal(rules.items[0].emailDomain, "bimcc.com");
+
+  const createdRule = await client.iam.createRegistrationDomainRule({
+    emailDomain: "partner.com",
+    targetTenantId: "ten-partner",
+    autoApprove: false,
+    enabled: true,
+  });
+  assert.equal(createdRule.id, "rule-2");
+
+  await client.iam.deleteRegistrationDomainRule("rule-2");
+
+  // 6. Registration approval queue, invitations admin & guest member management
+  const pendingReqs = await client.iam.listRegistrationRequests("pending");
+  assert.equal(pendingReqs.items[0].status, "pending");
+
+  const reviewed = await client.iam.reviewRegistrationRequest("req-1", {
+    decision: "approve",
+    reviewNote: "Verified employee",
+  });
+  assert.equal(reviewed.status, "approved");
+  assert.equal(reviewed.createdUserId, 109);
+
+  const invitations = await client.iam.listInvitations();
+  assert.equal(invitations.items[0].id, "inv-1");
+
+  const createdInvite = await client.iam.createInvitation({
+    inviteType: "cross_tenant_workspace",
+    workspaceId: "ws-collab",
+    workspaceRoleKey: "editor",
+    allowedEmailDomains: ["bimcc.com"],
+    maxUses: 5,
+    expiresInHours: 168,
+  });
+  assert.equal(createdInvite.inviteToken, "inv_new_tok123456");
+  assert.equal(createdInvite.invitePath, "/invite/inv_new_tok123456");
+
+  const revokedInvite = await client.iam.revokeInvitation("inv-2");
+  assert.equal(revokedInvite.status, "revoked");
+
+  const guests = await client.iam.listGuestMembers();
+  assert.equal(guests.items[0].homeTenantCode, "bimcc");
+
+  await client.iam.revokeGuestMember(101);
+  await client.iam.revokeGuestMember("102");
+
+  // Verify exact paths and HTTP methods
+  assert.deepEqual(
+    requests.map((r) => `${r.method} ${r.path}`),
+    [
+      "GET /api/v1/auth/options?capabilities=email-recovery,login-methods,phone-entry,native-sms,registration&client_id=fyrabox-web&app_key=fyrabox",
+      "POST /api/v1/auth/register/email/send",
+      "POST /api/v1/auth/register",
+      "POST /api/v1/auth/register",
+      "GET /api/v1/auth/invitations/inv_secret_123",
+      "POST /api/v1/auth/invitations/inv_secret_123/accept",
+      "POST /api/v1/auth/invitations/inv_secret_123/accept",
+      "GET /api/v1/auth/tenants",
+      "POST /api/v1/auth/switch-tenant",
+      "GET /api/v1/auth/me",
+      "GET /api/v1/platform/auth/registration-policies",
+      "PUT /api/v1/platform/auth/registration-policies",
+      "DELETE /api/v1/platform/auth/registration-policies/pol-app-1",
+      "GET /api/v1/platform/auth/registration-domain-rules",
+      "POST /api/v1/platform/auth/registration-domain-rules",
+      "DELETE /api/v1/platform/auth/registration-domain-rules/rule-2",
+      "GET /api/v1/iam/registration-requests?status=pending",
+      "POST /api/v1/iam/registration-requests/req-1/review",
+      "GET /api/v1/iam/invitations",
+      "POST /api/v1/iam/invitations",
+      "POST /api/v1/iam/invitations/inv-2/revoke",
+      "GET /api/v1/iam/guest-members",
+      "DELETE /api/v1/iam/guest-members/101",
+      "DELETE /api/v1/iam/guest-members/102",
+    ]
+  );
+
+  // Verify platform registration governance & public auth routes strip tenant/workspace headers
+  for (const idx of [0, 1, 2, 4, 5, 7, 8, 10, 11, 12, 13, 14, 15]) {
+    assert.equal(requests[idx].headers["X-Tenant-Id"], undefined, `index ${idx} leaked X-Tenant-Id`);
+    assert.equal(requests[idx].headers["X-Workspace-Id"], undefined, `index ${idx} leaked X-Workspace-Id`);
+    assert.equal(requests[idx].headers["X-Fyraxbase-Tenant-Code"], undefined, `index ${idx} leaked X-Fyraxbase-Tenant-Code`);
+  }
+  // Verify switch-tenant body shape
+  assert.deepEqual(requests[8].body, { tenantId: "ten-partner" });
+});
+
+test("Enterprise WeCom & Feishu multi-org auth governance SDK endpoints", async () => {
+  const requests = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://cp.example.com",
+    token: "plat-tok",
+    tenantId: "ten-should-strip",
+    workspaceId: "ws-should-strip",
+    fetch: async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      const method = init.method ?? "GET";
+      const pathWithQuery = `${parsed.pathname}${parsed.search}`;
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({ method, path: pathWithQuery, headers: init.headers ?? {}, body });
+      if (method === "DELETE") return new Response(null, { status: 204 });
+      if (parsed.pathname === "/api/v1/platform/auth/enterprise-providers") {
+        return jsonResponse({
+          items: [
+            { provider: "feishu", enabled: true, appId: "cli_123", hasAppSecret: true, callbackPath: "/api/v1/auth/enterprise/feishu/callback", revision: 2, updatedAt: "2026-12-01T16:00:00Z" },
+            { provider: "wecom", enabled: true, hasAppSecret: false, callbackPath: "/api/v1/auth/enterprise/wecom/callback", revision: 1, updatedAt: "2026-12-01T16:00:00Z" },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/platform/auth/enterprise-providers/feishu") {
+        return jsonResponse({
+          provider: "feishu",
+          enabled: true,
+          appId: body.appId,
+          hasAppSecret: true,
+          callbackPath: "/api/v1/auth/enterprise/feishu/callback",
+          revision: 3,
+          updatedAt: "2026-12-01T16:01:00Z",
+        });
+      }
+      if (parsed.pathname === "/api/v1/platform/auth/enterprise-org-rules" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "org-1",
+              provider: "wecom",
+              externalOrgId: "ww_corp_a",
+              orgDisplayName: "企微集团甲",
+              agentId: "1000001",
+              hasCorpSecret: true,
+              allowLogin: true,
+              allowAutoRegister: true,
+              targetTenantId: "ten-1",
+              targetRoleName: "member",
+              targetWorkspaceRoleKey: "member",
+              autoApprove: true,
+              enabled: true,
+              createdAt: "2026-12-01T16:00:00Z",
+              updatedAt: "2026-12-01T16:00:00Z",
+            },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/platform/auth/enterprise-org-rules" && method === "POST") {
+        return jsonResponse({ id: "org-2", ...body, hasCorpSecret: Boolean(body.corpSecret), createdAt: "2026-12-01T16:02:00Z", updatedAt: "2026-12-01T16:02:00Z" }, 201);
+      }
+      if (parsed.pathname === "/api/v1/platform/auth/enterprise-org-rules/org-2" && method === "PUT") {
+        return jsonResponse({ id: "org-2", ...body, hasCorpSecret: false, createdAt: "2026-12-01T16:02:00Z", updatedAt: "2026-12-01T16:03:00Z" });
+      }
+      return jsonResponse({});
+    },
+  });
+
+  const providers = await client.iam.listEnterpriseAuthProviders();
+  assert.equal(providers.items.length, 2);
+  const savedFeishu = await client.iam.upsertEnterpriseAuthProvider("feishu", {
+    enabled: true,
+    appId: "cli_multi_01",
+    appSecret: "sec-123",
+  });
+  assert.equal(savedFeishu.appId, "cli_multi_01");
+
+  const rules = await client.iam.listEnterpriseOrgRules("wecom");
+  assert.equal(rules.items[0].externalOrgId, "ww_corp_a");
+
+  const created = await client.iam.createEnterpriseOrgRule({
+    provider: "feishu",
+    externalOrgId: "tk_east_design",
+    orgDisplayName: "华东设计院",
+    allowLogin: true,
+    allowAutoRegister: true,
+    targetTenantId: "ten-1",
+    autoApprove: false,
+    enabled: true,
+  });
+  assert.equal(created.id, "org-2");
+
+  const updated = await client.iam.updateEnterpriseOrgRule("org-2", {
+    provider: "feishu",
+    externalOrgId: "tk_east_design",
+    orgDisplayName: "华东设计院(已启用)",
+    allowLogin: true,
+    allowAutoRegister: true,
+    targetTenantId: "ten-1",
+    autoApprove: true,
+    enabled: true,
+  });
+  assert.equal(updated.autoApprove, true);
+  await client.iam.deleteEnterpriseOrgRule("org-2");
+
+  assert.deepEqual(
+    requests.map((r) => `${r.method} ${r.path}`),
+    [
+      "GET /api/v1/platform/auth/enterprise-providers",
+      "PUT /api/v1/platform/auth/enterprise-providers/feishu",
+      "GET /api/v1/platform/auth/enterprise-org-rules?provider=wecom",
+      "POST /api/v1/platform/auth/enterprise-org-rules",
+      "PUT /api/v1/platform/auth/enterprise-org-rules/org-2",
+      "DELETE /api/v1/platform/auth/enterprise-org-rules/org-2",
+    ]
+  );
+  for (const r of requests) {
+    assert.equal(r.headers["X-Tenant-Id"], undefined);
+    assert.equal(r.headers["X-Workspace-Id"], undefined);
+  }
+});
+
+test("Personal account self-service SDK endpoints (email, phone, identities bind/unbind)", async () => {
+  const requests = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://cp.example.com",
+    token: "usr-tok",
+    tenantId: "ten-strip",
+    workspaceId: "ws-strip",
+    fetch: async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      const method = init.method ?? "GET";
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({ method, path: parsed.pathname, headers: init.headers ?? {}, body });
+      if (parsed.pathname === "/api/v1/auth/email-change") return jsonResponse({ enabled: true });
+      if (parsed.pathname === "/api/v1/auth/email-change/send") return jsonResponse({ status: "accepted", expiresInSeconds: 600, retryAfterSeconds: 60 }, 202);
+      if (parsed.pathname === "/api/v1/auth/email-change/confirm") return jsonResponse({ status: "email_changed", reauthenticationRequired: true });
+      if (parsed.pathname === "/api/v1/auth/email/unbind") return jsonResponse({ status: "email_unbound", email: "" });
+      if (parsed.pathname === "/api/v1/auth/phone-change") return jsonResponse({ enabled: true, smsVerificationAvailable: true, reasonCode: "available", codeLength: 6, cooldownSeconds: 60, expiresInSeconds: 300 });
+      if (parsed.pathname === "/api/v1/auth/phone-change/send") return jsonResponse({ status: "accepted", expiresInSeconds: 300, cooldownSeconds: 60 }, 202);
+      if (parsed.pathname === "/api/v1/auth/phone-change/confirm") return jsonResponse({ status: "phone_changed", phone: "13911112222" });
+      if (parsed.pathname === "/api/v1/auth/phone/unbind") return jsonResponse({ status: "phone_unbound", phone: "" });
+      if (parsed.pathname === "/api/v1/auth/identities") {
+        return jsonResponse({
+          items: [{ id: 12, provider: "logto", providerSubject: "sub-1", linkedAt: "2026-12-01T16:00:00Z" }],
+          canUnbind: true,
+          channels: {
+            logto: { available: true, bound: true, methods: ["wechat", "wecom"] },
+            feishu: { available: true, boundCount: 0 },
+            wecom: { available: true, boundCount: 0, orgs: [{ orgId: "ww_1", displayName: "Org 1", allowLogin: true, allowRegister: true }] },
+          },
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/identities/enterprise/wecom/start") return jsonResponse({ authorizationUrl: "https://login.work.weixin.qq.com/...", provider: "wecom" });
+      if (parsed.pathname === "/api/v1/auth/identities/12/unbind") return jsonResponse({ status: "identity_unbound", id: 12, provider: "logto" });
+      return jsonResponse({});
+    },
+  });
+
+  assert.equal((await client.iam.getPersonalEmailChangeOptions()).enabled, true);
+  await client.iam.sendPersonalEmailChangeCode({ email: "new@bimcc.com", currentPassword: "Pwd!" });
+  await client.iam.confirmPersonalEmailChange({ email: "new@bimcc.com", code: "123456" });
+  await client.iam.unbindPersonalEmail("Pwd!");
+  assert.equal((await client.iam.getPersonalPhoneChangeOptions()).smsVerificationAvailable, true);
+  await client.iam.sendPersonalPhoneChangeCode({ phone: "13911112222", currentPassword: "Pwd!" });
+  assert.equal((await client.iam.confirmPersonalPhoneChange({ phone: "13911112222", code: "654321" })).phone, "13911112222");
+  await client.iam.unbindPersonalPhone("Pwd!");
+  const idList = await client.iam.listPersonalIdentities();
+  assert.equal(idList.items.length, 1);
+  assert.equal((await client.iam.startPersonalEnterpriseBinding("wecom", { currentPassword: "Pwd!", orgId: "ww_1" })).provider, "wecom");
+  assert.equal((await client.iam.unbindPersonalIdentity(12, "Pwd!")).status, "identity_unbound");
+  for (const r of requests) {
+    assert.equal(r.headers["X-Tenant-Id"], undefined);
+    assert.equal(r.headers["X-Workspace-Id"], undefined);
+  }
+});
+
+test("FyraBox embed bridge rejects wildcard origins and handles fyra.mfe.v1 handshake + theme sync", async () => {
+  const { createFyraEmbedBridge, FYRA_MFE_PROTOCOL } = await import("../dist/embed.js");
+  assert.throws(() => createFyraEmbedBridge({ allowedHostOrigins: ["*"], onInitContext: () => {} }));
+
+  const listeners = [];
+  const posted = [];
+  const fakeParent = { postMessage: (msg, origin) => posted.push({ msg, origin }) };
+  const fakeWin = {
+    self: {},
+    top: fakeParent,
+    parent: fakeParent,
+    location: { search: "?embed=fyrabox" },
+    addEventListener: (evt, fn) => { if (evt === "message") listeners.push(fn); },
+    removeEventListener: (evt, fn) => {
+      const idx = listeners.indexOf(fn);
+      if (idx >= 0) listeners.splice(idx, 1);
+    },
+  };
+  const prevWin = globalThis.window;
+  globalThis.window = fakeWin;
+  try {
+    let receivedCtx = null;
+    let receivedTheme = null;
+    const handle = createFyraEmbedBridge({
+      allowedHostOrigins: ["https://fyra.bimcc.com:8444"],
+      onInitContext: (ctx) => { receivedCtx = ctx; },
+      onThemeChange: (t) => { receivedTheme = t; },
+    });
+    assert.equal(handle.isEmbedded, true);
+    assert.equal(posted.length, 1);
+    assert.equal(posted[0].origin, "https://fyra.bimcc.com:8444");
+    assert.equal(posted[0].msg.protocol, FYRA_MFE_PROTOCOL);
+    assert.equal(posted[0].msg.type, "MFE_READY");
+
+    listeners[0]({
+      origin: "https://evil.example.com",
+      data: { protocol: FYRA_MFE_PROTOCOL, type: "MFE_INIT_CONTEXT", payload: { ticket: "bad" } },
+    });
+    assert.equal(receivedCtx, null);
+
+    listeners[0]({
+      origin: "https://fyra.bimcc.com:8444",
+      data: {
+        protocol: FYRA_MFE_PROTOCOL,
+        type: "MFE_INIT_CONTEXT",
+        payload: {
+          ticket: "tkt_one_shot_123",
+          clientId: "erp-client",
+          moduleKey: "orders",
+          tenantId: "ten-1",
+          tenantCode: "acme",
+          workspaceId: "ws-1",
+          theme: "dark",
+          locale: "zh-CN",
+          verifyEndpoint: "https://fyra.bimcc.com:8444/api/v1/oauth2/embed-tickets:verify",
+        },
+      },
+    });
+    assert.equal(receivedCtx?.ticket, "tkt_one_shot_123");
+    assert.equal(receivedCtx?.theme, "dark");
+
+    listeners[0]({
+      origin: "https://fyra.bimcc.com:8444",
+      data: { protocol: FYRA_MFE_PROTOCOL, type: "MFE_THEME_CHANGE", theme: "light" },
+    });
+    assert.equal(receivedTheme, "light");
+    handle.destroy();
+    assert.equal(listeners.length, 0);
+  } finally {
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
+});

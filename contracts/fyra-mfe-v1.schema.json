@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bimcc/fyrax-sdk/contracts/fyra-mfe-v1.schema.json",
+  "title": "FyraBox / FyraXCode Studio iframe Embed Bridge Protocol (fyra.mfe.v1)",
+  "description": "Strict origin-checked postMessage protocol between FyraBox host shell and embedded third-party web applications.",
+  "oneOf": [
+    {
+      "title": "Guest -> Host: MFE_READY",
+      "type": "object",
+      "required": ["protocol", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "protocol": { "const": "fyra.mfe.v1" },
+        "type": { "const": "MFE_READY" }
+      }
+    },
+    {
+      "title": "Host -> Guest: MFE_INIT_CONTEXT",
+      "type": "object",
+      "required": ["protocol", "type", "payload"],
+      "additionalProperties": false,
+      "properties": {
+        "protocol": { "const": "fyra.mfe.v1" },
+        "type": { "const": "MFE_INIT_CONTEXT" },
+        "payload": {
+          "type": "object",
+          "required": ["ticket", "clientId", "tenantId", "theme", "verifyEndpoint"],
+          "properties": {
+            "ticket": {
+              "type": "string",
+              "minLength": 16,
+              "description": "30-second single-use ticket verified server-side via POST /api/v1/oauth2/embed-tickets:verify"
+            },
+            "clientId": { "type": "string" },
+            "moduleKey": { "type": "string" },
+            "tenantId": { "type": "string" },
+            "tenantCode": { "type": "string" },
+            "workspaceId": { "type": "string" },
+            "theme": { "enum": ["light", "dark"] },
+            "locale": { "type": "string" },
+            "verifyEndpoint": { "type": "string", "format": "uri" }
+          }
+        }
+      }
+    },
+    {
+      "title": "Host -> Guest: MFE_THEME_CHANGE",
+      "type": "object",
+      "required": ["protocol", "type", "theme"],
+      "additionalProperties": false,
+      "properties": {
+        "protocol": { "const": "fyra.mfe.v1" },
+        "type": { "const": "MFE_THEME_CHANGE" },
+        "theme": { "enum": ["light", "dark"] }
+      }
+    }
+  ]
+}
