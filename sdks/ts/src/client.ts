@@ -1,6 +1,7 @@
 import { parseAIStream } from "./ai-stream.js";
 import {
   FyraxbaseApiError,
+  type AddOrgUnitMemberInput,
   type AIInferenceMessage,
   type AIInferenceRequest,
   type AIModelDeploymentItem,
@@ -9,6 +10,7 @@ import {
   type AIStreamEvent,
   type ApplicationSummary,
   type AuditEventItem,
+  type AuditEventsResponse,
   type AuditListFilter,
   type AuthContextPortV1,
   type AuthMeResponse,
@@ -56,6 +58,8 @@ import {
   type OAuth2EmbedTicketIssueResult,
   type OrgStructure,
   type OrgUnit,
+  type OrgUnitMembership,
+  type OrgUnitMembershipPage,
   type PersonalSessionItem,
   type PlatformLoginMethodsResponse,
   type PlatformLoginSetupResponse,
@@ -63,6 +67,7 @@ import {
   type PlatformSmsAuthConfigUpdateInput,
   type PlatformSmsConfigResponse,
   type PlatformSmsTestResponse,
+  type PlatformTenantUserQuery,
   type PortalExternalApp,
   type ProviderBindingItem,
   type ProviderHealthReport,
@@ -111,6 +116,9 @@ import {
   type UpdateOAuth2ClientInput,
   type UpdateOrgStructureInput,
   type UpdateOrgUnitInput,
+  type UpdateOrgUnitMemberInput,
+  type UpdatePlatformTenantInput,
+  type UserSessionRevocationResult,
   type UpdatePersonalProfileInput,
   type UpdateProviderBindingInput,
   type UpdateProviderInstanceInput,
@@ -307,8 +315,32 @@ export class FyraxbaseClient {
     issueConsumerContext: (input: ConsumerContextRequest) => Promise<ConsumerContextResponse>;
     listTenants: () => Promise<ListResponse<Tenant>>;
     createTenant: (input: CreateTenantInput) => Promise<Tenant>;
+    updateTenant: (tenantCode: string, input: UpdatePlatformTenantInput) => Promise<Tenant>;
     suspendTenant: (tenantCode: string, expectedUpdatedAt: string) => Promise<Record<string, unknown>>;
     resumeTenant: (tenantCode: string, expectedUpdatedAt: string) => Promise<Record<string, unknown>>;
+    listPlatformTenantUsers: (
+      tenantCode: string,
+      query?: PlatformTenantUserQuery
+    ) => Promise<ListResponse<IdentityUser>>;
+    listPlatformTenantRoles: (tenantCode: string) => Promise<ListResponse<RoleSummary>>;
+    createPlatformTenantUser: (
+      tenantCode: string,
+      input: CreateIdentityUserInput
+    ) => Promise<IdentityUser>;
+    updatePlatformTenantUser: (
+      tenantCode: string,
+      userId: string,
+      input: UpdateIdentityUserInput
+    ) => Promise<IdentityUser>;
+    resetPlatformTenantUserPassword: (
+      tenantCode: string,
+      userId: string,
+      password: string
+    ) => Promise<{ status: string }>;
+    revokePlatformTenantUserSessions: (
+      tenantCode: string,
+      userId: string
+    ) => Promise<UserSessionRevocationResult>;
     listTenantGrants: (tenantCode: string) => Promise<ListResponse<TenantCapabilityGrant>>;
     replaceTenantGrant: (
       tenantCode: string,
@@ -333,6 +365,7 @@ export class FyraxbaseClient {
     updateUser: (userId: string, input: UpdateIdentityUserInput) => Promise<IdentityUser>;
     deleteUser: (userId: string) => Promise<{ status: string }>;
     resetUserPassword: (userId: string, password: string) => Promise<{ status: string }>;
+    revokeUserSessions: (userId: string) => Promise<UserSessionRevocationResult>;
     listRoles: () => Promise<ListResponse<RoleSummary>>;
     createRole: (input: CreateRoleInput) => Promise<RoleSummary>;
     updateRole: (roleId: string, input: UpdateRoleInput) => Promise<RoleSummary>;
@@ -383,10 +416,38 @@ export class FyraxbaseClient {
       unitId: string,
       expectedUpdatedAt: string
     ) => Promise<OrgUnit>;
+    listOrgUnitMembers: (
+      structureId: string,
+      unitId: string,
+      options?: { includeInactive?: boolean; afterId?: string; limit?: number }
+    ) => Promise<OrgUnitMembershipPage>;
+    addOrgUnitMember: (
+      structureId: string,
+      unitId: string,
+      input: AddOrgUnitMemberInput
+    ) => Promise<OrgUnitMembership>;
+    updateOrgUnitMember: (
+      structureId: string,
+      unitId: string,
+      membershipId: string,
+      input: UpdateOrgUnitMemberInput
+    ) => Promise<OrgUnitMembership>;
+    archiveOrgUnitMember: (
+      structureId: string,
+      unitId: string,
+      membershipId: string,
+      expectedUpdatedAt: string
+    ) => Promise<OrgUnitMembership>;
+    rejoinOrgUnitMember: (
+      structureId: string,
+      unitId: string,
+      membershipId: string,
+      input: UpdateOrgUnitMemberInput
+    ) => Promise<OrgUnitMembership>;
     listAuditEvents: (
       platformScope?: boolean,
       filter?: AuditListFilter
-    ) => Promise<ListResponse<AuditEventItem>>;
+    ) => Promise<AuditEventsResponse>;
     listPersonalSessions: () => Promise<Record<string, unknown> & { sessions?: PersonalSessionItem[]; items?: PersonalSessionItem[] }>;
     revokeOtherPersonalSessions: (currentPassword: string) => Promise<Record<string, unknown>>;
     authorizeDesktopPKCE: (input: DesktopAuthorizeInput) => Promise<DesktopAuthorizeResult>;
@@ -691,6 +752,12 @@ export class FyraxbaseClient {
           "Idempotency-Key": idem,
         });
       },
+      updateTenant: (tenantCode, input) =>
+        this.requestJson<Tenant>(
+          "PUT",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}`,
+          input
+        ),
       suspendTenant: (tenantCode, expectedUpdatedAt) =>
         this.requestJson<Record<string, unknown>>(
           "POST",
@@ -702,6 +769,45 @@ export class FyraxbaseClient {
           "POST",
           `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/resume`,
           { expectedUpdatedAt }
+        ),
+      listPlatformTenantUsers: (tenantCode, query) => {
+        const params = new URLSearchParams();
+        if (query?.search) params.set("search", query.search);
+        if (query?.status) params.set("status", query.status);
+        if (query?.role) params.set("role", query.role);
+        if (query?.limit !== undefined) params.set("limit", String(query.limit));
+        if (query?.offset !== undefined) params.set("offset", String(query.offset));
+        const qs = params.toString();
+        const base = `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/users`;
+        return this.requestJson<ListResponse<IdentityUser>>("GET", qs ? `${base}?${qs}` : base);
+      },
+      listPlatformTenantRoles: (tenantCode) =>
+        this.requestJson<ListResponse<RoleSummary>>(
+          "GET",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/roles`
+        ),
+      createPlatformTenantUser: (tenantCode, input) =>
+        this.requestJson<IdentityUser>(
+          "POST",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/users`,
+          input
+        ),
+      updatePlatformTenantUser: (tenantCode, userId, input) =>
+        this.requestJson<IdentityUser>(
+          "PUT",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/users/${encodeURIComponent(userId)}`,
+          input
+        ),
+      resetPlatformTenantUserPassword: (tenantCode, userId, password) =>
+        this.requestJson<{ status: string }>(
+          "POST",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/users/${encodeURIComponent(userId)}/reset-password`,
+          { password }
+        ),
+      revokePlatformTenantUserSessions: (tenantCode, userId) =>
+        this.requestJson<UserSessionRevocationResult>(
+          "POST",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/users/${encodeURIComponent(userId)}/revoke-sessions`
         ),
       listTenantGrants: (tenantCode) =>
         this.requestJson<ListResponse<TenantCapabilityGrant>>(
@@ -775,6 +881,11 @@ export class FyraxbaseClient {
           "POST",
           `/api/v1/identity/users/${encodeURIComponent(userId)}/reset-password`,
           { password }
+        ),
+      revokeUserSessions: (userId) =>
+        this.requestJson<UserSessionRevocationResult>(
+          "POST",
+          `/api/v1/identity/users/${encodeURIComponent(userId)}/revoke-sessions`
         ),
       listRoles: () =>
         this.requestJson<ListResponse<RoleSummary>>("GET", "/api/v1/identity/roles"),
@@ -922,20 +1033,107 @@ export class FyraxbaseClient {
           `/api/v1/org-structures/${encodeURIComponent(structureId)}/units/${encodeURIComponent(unitId)}/archive`,
           { expectedUpdatedAt }
         ),
+      listOrgUnitMembers: (structureId, unitId, options) => {
+        const params = new URLSearchParams();
+        if (options?.includeInactive !== undefined) {
+          params.set("include_inactive", options.includeInactive ? "true" : "false");
+        }
+        if (options?.afterId) params.set("after_id", options.afterId);
+        if (options?.limit !== undefined) params.set("limit", String(options.limit));
+        const qs = params.toString();
+        const base = `/api/v1/org-structures/${encodeURIComponent(structureId)}/units/${encodeURIComponent(unitId)}/members`;
+        return this.requestJson<OrgUnitMembershipPage>("GET", qs ? `${base}?${qs}` : base);
+      },
+      addOrgUnitMember: (structureId, unitId, input) =>
+        this.requestJson<OrgUnitMembership>(
+          "POST",
+          `/api/v1/org-structures/${encodeURIComponent(structureId)}/units/${encodeURIComponent(unitId)}/members`,
+          {
+            userId: input.userId,
+            isPrimary: input.isPrimary,
+            startsAt: input.startsAt,
+            ...(input.title ? { title: input.title } : {}),
+            ...(input.roleLabel ? { roleLabel: input.roleLabel } : {}),
+            ...(input.endsAt ? { endsAt: input.endsAt } : {}),
+          }
+        ),
+      updateOrgUnitMember: (structureId, unitId, membershipId, input) =>
+        this.requestJson<OrgUnitMembership>(
+          "PUT",
+          `/api/v1/org-structures/${encodeURIComponent(structureId)}/units/${encodeURIComponent(unitId)}/members/${encodeURIComponent(membershipId)}`,
+          {
+            expectedUpdatedAt: input.expectedUpdatedAt,
+            isPrimary: input.isPrimary,
+            startsAt: input.startsAt,
+            ...(input.title !== undefined ? { title: input.title } : {}),
+            ...(input.roleLabel !== undefined ? { roleLabel: input.roleLabel } : {}),
+            ...(input.endsAt ? { endsAt: input.endsAt } : {}),
+          }
+        ),
+      archiveOrgUnitMember: (structureId, unitId, membershipId, expectedUpdatedAt) =>
+        this.requestJson<OrgUnitMembership>(
+          "POST",
+          `/api/v1/org-structures/${encodeURIComponent(structureId)}/units/${encodeURIComponent(unitId)}/members/${encodeURIComponent(membershipId)}/archive`,
+          { expectedUpdatedAt }
+        ),
+      rejoinOrgUnitMember: (structureId, unitId, membershipId, input) =>
+        this.requestJson<OrgUnitMembership>(
+          "POST",
+          `/api/v1/org-structures/${encodeURIComponent(structureId)}/units/${encodeURIComponent(unitId)}/members/${encodeURIComponent(membershipId)}/rejoin`,
+          {
+            expectedUpdatedAt: input.expectedUpdatedAt,
+            isPrimary: input.isPrimary,
+            startsAt: input.startsAt,
+            ...(input.title !== undefined ? { title: input.title } : {}),
+            ...(input.roleLabel !== undefined ? { roleLabel: input.roleLabel } : {}),
+            ...(input.endsAt ? { endsAt: input.endsAt } : {}),
+          }
+        ),
       listAuditEvents: (platformScope = false, filter) => {
         const params = new URLSearchParams();
-        if (filter?.action) params.set("action", filter.action);
-        if (filter?.outcome) params.set("outcome", filter.outcome);
-        if (filter?.severity) params.set("severity", filter.severity);
-        if (filter?.actorId) params.set("actorId", filter.actorId);
-        if (filter?.workspaceId) params.set("workspaceId", filter.workspaceId);
-        if (filter?.appKey) params.set("appKey", filter.appKey);
-        if (filter?.resourceType) params.set("resourceType", filter.resourceType);
-        if (filter?.limit !== undefined) params.set("limit", String(filter.limit));
-        if (filter?.offset !== undefined) params.set("offset", String(filter.offset));
+        if (platformScope) {
+          const actionPrefix = filter?.actionPrefix || filter?.action;
+          if (actionPrefix) params.set("actionPrefix", actionPrefix);
+          if (filter?.tenantCode) params.set("tenantCode", filter.tenantCode);
+          if (filter?.actorScope) params.set("actorScope", filter.actorScope);
+          if (filter?.actorId) params.set("actorId", filter.actorId);
+          if (filter?.correlationId) params.set("correlationId", filter.correlationId);
+          if (filter?.requestId) params.set("requestId", filter.requestId);
+          if (filter?.outcome) params.set("outcome", filter.outcome);
+          if (filter?.severity) params.set("severity", filter.severity);
+          const from = filter?.from || filter?.occurredAfter;
+          const to = filter?.to || filter?.occurredBefore;
+          if (from) params.set("from", from);
+          if (to) params.set("to", to);
+          const pageSize = filter?.pageSize ?? filter?.limit;
+          if (pageSize !== undefined) params.set("pageSize", String(pageSize));
+          const page =
+            filter?.page ??
+            (filter?.offset !== undefined && pageSize
+              ? Math.floor(filter.offset / pageSize) + 1
+              : undefined);
+          if (page !== undefined && page > 0) params.set("page", String(page));
+        } else {
+          const action = filter?.action || filter?.actionPrefix;
+          if (action) params.set("action", action);
+          if (filter?.outcome) params.set("outcome", filter.outcome);
+          if (filter?.severity) params.set("severity", filter.severity);
+          if (filter?.actorId) params.set("actorId", filter.actorId);
+          if (filter?.workspaceId) params.set("workspaceId", filter.workspaceId);
+          if (filter?.appKey) params.set("appKey", filter.appKey);
+          if (filter?.resourceType) params.set("resourceType", filter.resourceType);
+          if (filter?.resourceId) params.set("resourceId", filter.resourceId);
+          if (filter?.correlationId) params.set("correlationId", filter.correlationId);
+          const after = filter?.occurredAfter || filter?.from;
+          const before = filter?.occurredBefore || filter?.to;
+          if (after) params.set("occurredAfter", after);
+          if (before) params.set("occurredBefore", before);
+          if (filter?.limit !== undefined) params.set("limit", String(filter.limit));
+          if (filter?.offset !== undefined) params.set("offset", String(filter.offset));
+        }
         const qs = params.toString();
         const base = platformScope ? "/api/v1/platform/audit-events" : "/api/v1/audit/events";
-        return this.requestJson<ListResponse<AuditEventItem>>("GET", qs ? `${base}?${qs}` : base);
+        return this.requestJson<AuditEventsResponse>("GET", qs ? `${base}?${qs}` : base);
       },
       listPersonalSessions: () =>
         this.requestJson<

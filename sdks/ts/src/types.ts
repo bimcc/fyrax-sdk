@@ -101,6 +101,30 @@ export interface CreateTenantInput {
   idempotencyKey?: string;
 }
 
+export interface UpdatePlatformTenantInput {
+  expectedUpdatedAt: string;
+  name?: string;
+  planCode?: string;
+  description?: string;
+}
+
+export interface PlatformTenantUserQuery {
+  search?: string;
+  status?: "active" | "disabled" | string;
+  role?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface UserSessionRevocationResult {
+  userId: string;
+  username: string;
+  browserSessionsRevoked: number;
+  desktopSessionsRevoked: number;
+  oidcRefreshTokensRevoked: number;
+  totalRevoked: number;
+}
+
 export interface TenantCapabilityGrant {
   capabilityKey: string;
   enabled: boolean;
@@ -305,6 +329,46 @@ export interface UpdateOrgUnitInput {
   expectedUpdatedAt: string;
 }
 
+export interface OrgUnitMembership {
+  id: string;
+  tenantId: string;
+  structureId: string;
+  unitId: string;
+  userId: string;
+  title?: string;
+  roleLabel?: string;
+  isPrimary: boolean;
+  startsAt: string;
+  endsAt?: string;
+  status: string;
+  updatedAt: string;
+  effectiveState: "scheduled" | "effective" | "expired" | "inactive" | "archived" | string;
+}
+
+export interface OrgUnitMembershipPage {
+  memberships: OrgUnitMembership[];
+  evaluatedAt: string;
+  nextAfterId?: string;
+}
+
+export interface AddOrgUnitMemberInput {
+  userId: string;
+  title?: string;
+  roleLabel?: string;
+  isPrimary: boolean;
+  startsAt: string;
+  endsAt?: string;
+}
+
+export interface UpdateOrgUnitMemberInput {
+  expectedUpdatedAt: string;
+  title?: string;
+  roleLabel?: string;
+  isPrimary: boolean;
+  startsAt: string;
+  endsAt?: string;
+}
+
 // --- App & Action Registry (maps to /api/v1/apps/*, /api/v1/platform/apps/*, /api/v1/diagnostics/authorization) ---
 
 export interface ApplicationEntrySummary {
@@ -432,23 +496,37 @@ export interface CopyRoleInput {
 
 export interface AuditListFilter {
   action?: string;
+  actionPrefix?: string;
   outcome?: "success" | "denied" | "failure" | "unknown" | string;
   severity?: "info" | "warning" | "error" | string;
+  tenantCode?: string;
+  actorScope?: "tenant" | "platform" | string;
   actorId?: string;
   workspaceId?: string;
   appKey?: string;
   resourceType?: string;
+  resourceId?: string;
+  correlationId?: string;
+  requestId?: string;
+  from?: string;
+  to?: string;
+  occurredAfter?: string;
+  occurredBefore?: string;
   limit?: number;
   offset?: number;
+  page?: number;
+  pageSize?: number;
 }
 
 export interface AuditEventItem {
   id: string;
   eventId?: string;
   eventType?: string;
+  tenantCode?: string;
   action: string;
   actor?: string;
   actorId?: string;
+  actorDisplayName?: string;
   actorType?: string;
   actorScope?: string;
   targetType?: string;
@@ -458,11 +536,21 @@ export interface AuditEventItem {
   outcome: string;
   severity?: string;
   message?: string;
+  reasonCode?: string;
+  requiredAction?: string;
   requestId?: string;
   correlationId?: string;
   metadata?: Record<string, unknown>;
   createdAt: string;
   occurredAt?: string;
+}
+
+export interface AuditEventsResponse extends ListResponse<AuditEventItem> {
+  page?: number;
+  pageSize?: number;
+  outcomeSummary?: Record<string, number>;
+  severitySummary?: Record<string, number>;
+  resultWindowTruncated?: boolean;
 }
 
 export interface ProviderTypeItem {

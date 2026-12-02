@@ -243,6 +243,150 @@ paths:
         "201":
           description: Tenant created
 
+  /api/v1/platform/tenants/{tenantCode}:
+    put:
+      tags: [IAM Core]
+      operationId: updatePlatformTenant
+      summary: Update tenant metadata (name, planCode, description) with optimistic concurrency control
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePlatformTenantRequest"
+      responses:
+        "200":
+          description: Tenant updated
+
+  /api/v1/platform/tenants/{tenantCode}/users:
+    get:
+      tags: [IAM Core]
+      operationId: listPlatformTenantUsers
+      summary: List users belonging to a target tenant from Platform scope
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Tenant user directory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListResponse"
+    post:
+      tags: [IAM Core]
+      operationId: createPlatformTenantUser
+      summary: Create a user inside a target tenant from Platform scope
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+      responses:
+        "201":
+          description: Tenant user created
+
+  /api/v1/platform/tenants/{tenantCode}/roles:
+    get:
+      tags: [IAM Core]
+      operationId: listPlatformTenantRoles
+      summary: List roles belonging to a target tenant from Platform scope
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Tenant role directory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListResponse"
+
+  /api/v1/platform/tenants/{tenantCode}/users/{userID}:
+    put:
+      tags: [IAM Core]
+      operationId: updatePlatformTenantUser
+      summary: Update a user inside a target tenant from Platform scope
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+        - name: userID
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserRequest"
+      responses:
+        "200":
+          description: Tenant user updated
+
+  /api/v1/platform/tenants/{tenantCode}/users/{userID}/reset-password:
+    post:
+      tags: [IAM Core]
+      operationId: resetPlatformTenantUserPassword
+      summary: Reset password of a user inside a target tenant from Platform scope
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+        - name: userID
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetUserPasswordRequest"
+      responses:
+        "200":
+          description: Password reset
+
+  /api/v1/platform/tenants/{tenantCode}/users/{userID}/revoke-sessions:
+    post:
+      tags: [IAM Core]
+      operationId: revokePlatformTenantUserSessions
+      summary: Force-revoke all active browser SSO, desktop PKCE, and OIDC refresh sessions for a tenant user from Platform scope
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string }
+        - name: userID
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: User sessions revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSessionRevocationResponse"
+
   /api/v1/platform/tenants/{tenantCode}/suspend:
     post:
       tags: [IAM Core]
@@ -548,6 +692,24 @@ paths:
       responses:
         "200":
           description: Password reset
+
+  /api/v1/identity/users/{userID}/revoke-sessions:
+    post:
+      tags: [IAM Core]
+      operationId: revokeIdentityUserSessions
+      summary: Force-revoke all active browser SSO, desktop PKCE, and OIDC refresh sessions for a tenant user
+      parameters:
+        - name: userID
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: User sessions revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserSessionRevocationResponse"
 
   /api/v1/identity/roles:
     get:
@@ -1041,6 +1203,150 @@ paths:
       responses:
         "200":
           description: Organization unit archived
+
+  /api/v1/org-structures/{id}/units/{unitId}/members:
+    get:
+      tags: [IAM Core]
+      operationId: listOrgUnitMembers
+      summary: List member affiliations assigned to an organization unit
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: unitId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Organization unit membership page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrgUnitMembershipPage"
+    post:
+      tags: [IAM Core]
+      operationId: addOrgUnitMember
+      summary: Add a tenant user to an organization unit
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: unitId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddOrgUnitMemberRequest"
+      responses:
+        "201":
+          description: Organization unit membership created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrgUnitMembership"
+
+  /api/v1/org-structures/{id}/units/{unitId}/members/{membershipId}:
+    put:
+      tags: [IAM Core]
+      operationId: updateOrgUnitMember
+      summary: Update an organization unit membership with optimistic concurrency control
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: unitId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: membershipId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateOrgUnitMemberRequest"
+      responses:
+        "200":
+          description: Organization unit membership updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrgUnitMembership"
+
+  /api/v1/org-structures/{id}/units/{unitId}/members/{membershipId}/archive:
+    post:
+      tags: [IAM Core]
+      operationId: archiveOrgUnitMember
+      summary: Archive an active organization unit membership
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: unitId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: membershipId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ArchiveOrgStructureRequest"
+      responses:
+        "200":
+          description: Organization unit membership archived
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrgUnitMembership"
+
+  /api/v1/org-structures/{id}/units/{unitId}/members/{membershipId}/rejoin:
+    post:
+      tags: [IAM Core]
+      operationId: rejoinOrgUnitMember
+      summary: Rejoin a previously archived organization unit membership
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: unitId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: membershipId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateOrgUnitMemberRequest"
+      responses:
+        "200":
+          description: Organization unit membership rejoined
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrgUnitMembership"
 
   /api/v1/apps/current:
     get:
@@ -4104,3 +4410,84 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/TenantGuestMember"
+    UpdatePlatformTenantRequest:
+      type: object
+      required: [expectedUpdatedAt]
+      properties:
+        expectedUpdatedAt: { type: string, format: date-time }
+        name: { type: string }
+        planCode: { type: string }
+        description: { type: string }
+    UserSessionRevocationResponse:
+      type: object
+      required:
+        - userId
+        - username
+        - browserSessionsRevoked
+        - desktopSessionsRevoked
+        - oidcRefreshTokensRevoked
+        - totalRevoked
+      properties:
+        userId: { type: string }
+        username: { type: string }
+        browserSessionsRevoked: { type: integer }
+        desktopSessionsRevoked: { type: integer }
+        oidcRefreshTokensRevoked: { type: integer }
+        totalRevoked: { type: integer }
+    OrgUnitMembership:
+      type: object
+      required:
+        - id
+        - tenantId
+        - structureId
+        - unitId
+        - userId
+        - isPrimary
+        - startsAt
+        - status
+        - updatedAt
+        - effectiveState
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        structureId: { type: string }
+        unitId: { type: string }
+        userId: { type: string }
+        title: { type: string }
+        roleLabel: { type: string }
+        isPrimary: { type: boolean }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        status: { type: string }
+        updatedAt: { type: string, format: date-time }
+        effectiveState: { type: string }
+    OrgUnitMembershipPage:
+      type: object
+      required: [memberships, evaluatedAt]
+      properties:
+        memberships:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrgUnitMembership"
+        evaluatedAt: { type: string, format: date-time }
+        nextAfterId: { type: string }
+    AddOrgUnitMemberRequest:
+      type: object
+      required: [userId, isPrimary, startsAt]
+      properties:
+        userId: { type: string }
+        title: { type: string }
+        roleLabel: { type: string }
+        isPrimary: { type: boolean }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+    UpdateOrgUnitMemberRequest:
+      type: object
+      required: [expectedUpdatedAt, isPrimary, startsAt]
+      properties:
+        expectedUpdatedAt: { type: string, format: date-time }
+        title: { type: string }
+        roleLabel: { type: string }
+        isPrimary: { type: boolean }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }

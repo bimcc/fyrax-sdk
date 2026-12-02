@@ -1800,3 +1800,66 @@ test("FyraBox embed bridge rejects wildcard origins and handles fyra.mfe.v1 hand
     else globalThis.window = prevWin;
   }
 });
+
+test("R14 platform cross-tenant users, session force-revoke, org unit memberships, and platform/tenant audit filter mapping", async () => {
+  const requests = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://fyra.example.com",
+    token: "tok",
+    fetch: async (url, init) => {
+      requests.push({ url: String(url), method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      return new Response(JSON.stringify({ status: "ok", items: [], memberships: [], totalRevoked: 3 }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+  });
+
+  await client.iam.updateTenant("acme", { expectedUpdatedAt: "2026-12-01T00:00:00Z", name: "Acme Corp", planCode: "enterprise" });
+  await client.iam.listPlatformTenantUsers("acme", { search: "alice", status: "active", limit: 20, offset: 0 });
+  await client.iam.listPlatformTenantRoles("acme");
+  await client.iam.createPlatformTenantUser("acme", { username: "alice", password: "Password123!", roles: ["tenant_admin"] });
+  await client.iam.updatePlatformTenantUser("acme", "42", { disabled: true });
+  await client.iam.resetPlatformTenantUserPassword("acme", "42", "NewPass123!");
+  const platRevoke = await client.iam.revokePlatformTenantUserSessions("acme", "42");
+  assert.equal(platRevoke.totalRevoked, 3);
+  const tenantRevoke = await client.iam.revokeUserSessions("42");
+  assert.equal(tenantRevoke.totalRevoked, 3);
+
+  await client.iam.listOrgUnitMembers("s1", "u1", { includeInactive: true, limit: 50 });
+  await client.iam.addOrgUnitMember("s1", "u1", { userId: "42", title: "Lead", isPrimary: true, startsAt: "2026-12-01T00:00:00Z" });
+  await client.iam.updateOrgUnitMember("s1", "u1", "m1", { expectedUpdatedAt: "2026-12-01T00:00:00Z", title: "Director", isPrimary: true, startsAt: "2026-12-01T00:00:00Z" });
+  await client.iam.archiveOrgUnitMember("s1", "u1", "m1", "2026-12-01T00:00:00Z");
+  await client.iam.rejoinOrgUnitMember("s1", "u1", "m1", { expectedUpdatedAt: "2026-12-01T00:00:00Z", isPrimary: false, startsAt: "2026-12-02T00:00:00Z" });
+
+  await client.iam.listAuditEvents(true, {
+    action: "tenant_user",
+    tenantCode: "acme",
+    actorScope: "platform",
+    correlationId: "corr-99",
+    from: "2026-12-01T00:00:00Z",
+    limit: 50,
+    offset: 50,
+  });
+  await client.iam.listAuditEvents(false, {
+    action: "tenant_user.update",
+    correlationId: "corr-99",
+    from: "2026-12-01T00:00:00Z",
+    limit: 50,
+    offset: 100,
+  });
+
+  const platAuditReq = requests[requests.length - 2];
+  assert.ok(platAuditReq.url.includes("/api/v1/platform/audit-events?"));
+  assert.ok(platAuditReq.url.includes("actionPrefix=tenant_user"));
+  assert.ok(platAuditReq.url.includes("tenantCode=acme"));
+  assert.ok(platAuditReq.url.includes("pageSize=50"));
+  assert.ok(platAuditReq.url.includes("page=2"));
+  assert.ok(platAuditReq.url.includes("correlationId=corr-99"));
+
+  const tenantAuditReq = requests[requests.length - 1];
+  assert.ok(tenantAuditReq.url.includes("/api/v1/audit/events?"));
+  assert.ok(tenantAuditReq.url.includes("action=tenant_user.update"));
+  assert.ok(tenantAuditReq.url.includes("occurredAfter=2026-12-01T00%3A00%3A00Z"));
+  assert.ok(tenantAuditReq.url.includes("offset=100"));
+});
