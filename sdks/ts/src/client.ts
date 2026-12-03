@@ -48,6 +48,7 @@ import {
   type DesktopTokenExchangeResponse,
   type ExternalModule,
   type ExternalNotificationItem,
+  type ExternalOrg,
   type FetchLike,
   type FunctionToolDefinition,
   type FyraxbaseClientOptions,
@@ -136,6 +137,7 @@ import {
   type UpdatePlatformTenantInput,
   type UpdateTenantGovernanceProfileInput,
   type UpsertAppAdminInput,
+  type UpsertExternalOrgInput,
   type UserSessionRevocationResult,
   type UpdatePersonalProfileInput,
   type UpdateProviderBindingInput,
@@ -146,6 +148,7 @@ import {
   type UserTenantMembershipsResponse,
   type Workspace,
   type WorkspaceAppPublishingEntry,
+  type WorkspaceExternalOrgBindingResult,
   type WorkspaceMember,
   type WorkspacePermissionDefinition,
   type WorkspaceResourceBinding,
@@ -606,6 +609,14 @@ export class FyraxbaseClient {
     listAppAdmins: (appKey?: string) => Promise<ListResponse<AppAdminDelegation>>;
     upsertAppAdmin: (input: UpsertAppAdminInput) => Promise<AppAdminDelegation>;
     deleteAppAdmin: (id: string) => Promise<DeleteAppAdminResult>;
+    listExternalOrgs: () => Promise<ListResponse<ExternalOrg>>;
+    upsertExternalOrg: (input: UpsertExternalOrgInput) => Promise<ExternalOrg>;
+    deleteExternalOrg: (externalOrgId: string) => Promise<{ deleted: boolean; id: string }>;
+    setWorkspaceExternalOrg: (
+      workspaceId: string,
+      externalOrgId: string,
+      enabled: boolean
+    ) => Promise<WorkspaceExternalOrgBindingResult>;
   };
 
   readonly oauth2: {
@@ -1630,6 +1641,21 @@ export class FyraxbaseClient {
         this.requestJson<DeleteAppAdminResult>(
           "DELETE",
           `/api/v1/tenant/app-admins/${encodeURIComponent(id)}`
+        ),
+      listExternalOrgs: () =>
+        this.requestJson<ListResponse<ExternalOrg>>("GET", "/api/v1/tenant/external-orgs"),
+      upsertExternalOrg: (input) =>
+        this.requestJson<ExternalOrg>("POST", "/api/v1/tenant/external-orgs", input),
+      deleteExternalOrg: (externalOrgId) =>
+        this.requestJson<{ deleted: boolean; id: string }>(
+          "DELETE",
+          `/api/v1/tenant/external-orgs/${encodeURIComponent(externalOrgId)}`
+        ),
+      setWorkspaceExternalOrg: (workspaceId, externalOrgId, enabled) =>
+        this.requestJson<WorkspaceExternalOrgBindingResult>(
+          "PUT",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/external-orgs/${encodeURIComponent(externalOrgId)}`,
+          { enabled }
         ),
     };
 

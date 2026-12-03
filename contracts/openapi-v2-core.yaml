@@ -3278,6 +3278,88 @@ paths:
               schema:
                 $ref: "#/components/schemas/DeleteAppAdminResponse"
 
+  /api/v1/tenant/external-orgs:
+    get:
+      tags: [IAM Core]
+      operationId: listTenantExternalOrgs
+      summary: List external collaborating organizations configured for the current tenant
+      responses:
+        "200":
+          description: External collaborating organizations
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalOrgListResponse"
+    post:
+      tags: [IAM Core]
+      operationId: upsertTenantExternalOrg
+      summary: Create or update an external collaborating organization for B2B cross-tenant collaboration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertExternalOrgRequest"
+      responses:
+        "200":
+          description: External collaborating organization updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalOrg"
+        "201":
+          description: External collaborating organization created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExternalOrg"
+
+  /api/v1/tenant/external-orgs/{id}:
+    delete:
+      tags: [IAM Core]
+      operationId: deleteTenantExternalOrg
+      summary: Delete an external collaborating organization from the current tenant
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: External collaborating organization deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteExternalOrgResponse"
+
+  /api/v1/workspaces/{id}/external-orgs/{externalOrgId}:
+    put:
+      tags: [IAM Core]
+      operationId: setWorkspaceExternalOrg
+      summary: Enable or disable an external collaborating organization binding on a workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: externalOrgId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetWorkspaceExternalOrgRequest"
+      responses:
+        "200":
+          description: Workspace external organization binding updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceExternalOrgBindingResult"
+
   /api/v1/app-admin/my-apps:
     get:
       tags: [App & Action Registry]
@@ -5196,6 +5278,22 @@ components:
         publishedWorkspaceCount: { type: integer }
         roleCount: { type: integer }
         memberCount: { type: integer }
+    AppAdminScopedWorkspace:
+      type: object
+      required:
+        - id
+        - code
+        - name
+        - workspaceType
+        - published
+      properties:
+        id: { type: string }
+        code: { type: string }
+        name: { type: string }
+        workspaceType: { type: string }
+        ownerOrgUnitId: { type: string }
+        parentWorkspaceId: { type: string }
+        published: { type: boolean }
     AppAdminOverview:
       type: object
       required:
@@ -5218,6 +5316,10 @@ components:
         scopedOrgUnitIds:
           type: array
           items: { type: string }
+        scopedWorkspaces:
+          type: array
+          items:
+            $ref: "#/components/schemas/AppAdminScopedWorkspace"
         canManageModules: { type: boolean }
         canManageRoles: { type: boolean }
         canManagePublishing: { type: boolean }
@@ -5319,3 +5421,73 @@ components:
         roleNames:
           type: array
           items: { type: string }
+    ExternalOrg:
+      type: object
+      required:
+        - id
+        - tenantId
+        - code
+        - name
+        - orgType
+        - status
+        - workspaceIds
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        code: { type: string }
+        name: { type: string }
+        orgType: { type: string }
+        linkedTenantId: { type: string }
+        linkedTenantCode: { type: string }
+        linkedTenantName: { type: string }
+        contactName: { type: string }
+        contactPhone: { type: string }
+        contactEmail: { type: string }
+        status: { type: string }
+        workspaceIds:
+          type: array
+          items: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ExternalOrgListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExternalOrg"
+    UpsertExternalOrgRequest:
+      type: object
+      required: [name]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        orgType: { type: string }
+        linkedTenantCode: { type: string }
+        linkedTenantId: { type: string }
+        contactName: { type: string }
+        contactPhone: { type: string }
+        contactEmail: { type: string }
+        workspaceIds:
+          type: array
+          items: { type: string }
+    DeleteExternalOrgResponse:
+      type: object
+      required: [deleted, id]
+      properties:
+        deleted: { type: boolean }
+        id: { type: string }
+    SetWorkspaceExternalOrgRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+    WorkspaceExternalOrgBindingResult:
+      type: object
+      required: [workspaceId, externalOrgId, enabled]
+      properties:
+        workspaceId: { type: string }
+        externalOrgId: { type: string }
+        enabled: { type: boolean }
+        updatedAt: { type: string, format: date-time }

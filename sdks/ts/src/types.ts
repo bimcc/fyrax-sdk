@@ -1952,6 +1952,16 @@ export interface AppAdminOverviewStats {
   memberCount: number;
 }
 
+export interface AppAdminScopedWorkspace {
+  id: string;
+  code: string;
+  name: string;
+  workspaceType: string;
+  ownerOrgUnitId?: string;
+  parentWorkspaceId?: string;
+  published: boolean;
+}
+
 export interface AppAdminOverview {
   appKey: string;
   displayName?: string;
@@ -1959,6 +1969,7 @@ export interface AppAdminOverview {
   status?: string;
   scopeMode: AppAdminScopeMode | string;
   scopedOrgUnitIds: string[];
+  scopedWorkspaces?: AppAdminScopedWorkspace[];
   canManageModules: boolean;
   canManageRoles: boolean;
   canManagePublishing: boolean;
@@ -2009,4 +2020,41 @@ export interface SetAppAdminMemberRolesResult {
   appKey: string;
   roleIds: string[];
   roleNames: string[];
+}
+
+export interface ExternalOrg {
+  id: string;
+  tenantId: string;
+  code: string;
+  name: string;
+  orgType: string;
+  linkedTenantId?: string;
+  linkedTenantCode?: string;
+  linkedTenantName?: string;
+  contactName?: string;
+  contactPhone?: string;
+  contactEmail?: string;
+  status: string;
+  workspaceIds: string[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface UpsertExternalOrgInput {
+  code?: string;
+  name: string;
+  orgType?: string;
+  linkedTenantCode?: string;
+  linkedTenantId?: string;
+  contactName?: string;
+  contactPhone?: string;
+  contactEmail?: string;
+  workspaceIds?: string[];
+}
+
+export interface WorkspaceExternalOrgBindingResult {
+  workspaceId: string;
+  externalOrgId: string;
+  enabled: boolean;
+  updatedAt?: string;
 }

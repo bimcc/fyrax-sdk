@@ -2604,3 +2604,210 @@ test("Dual-Mode SaaS: tenantKind filtering, self-service createTeamTenant, perso
     externalCollabEnabled: true,
   });
 });
+
+test("R19 Governance & B2B Collaboration APIs: AppAdminOverview scopedWorkspaces and ExternalOrg lifecycle & workspace binding", async () => {
+  assert.ok(OPENAPI_V2_CORE_PATH_COUNT >= 176);
+
+  const requests = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    token: "tok_b2b_admin",
+    tenantId: "ten-host-1",
+    workspaceId: "ws-proj-a",
+    fetch: async (url, init) => {
+      const parsed = new URL(String(url));
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({
+        method,
+        path: `${parsed.pathname}${parsed.search}`,
+        headers: init?.headers,
+        body,
+      });
+
+      if (parsed.pathname === "/api/v1/app-admin/fyravms/overview" && method === "GET") {
+        return jsonResponse({
+          appKey: "fyravms",
+          displayName: "FyraVMS",
+          version: "1.2.0",
+          status: "active",
+          scopeMode: "selected_orgs",
+          scopedOrgUnitIds: ["ou-east"],
+          scopedWorkspaces: [
+            {
+              id: "ws-proj-a",
+              code: "proj-a",
+              name: "Project A",
+              workspaceType: "project",
+              ownerOrgUnitId: "ou-east",
+              published: true,
+            },
+            {
+              id: "ws-proj-a-sub",
+              code: "proj-a-sub",
+              name: "Project A Subsite",
+              workspaceType: "sub_project",
+              ownerOrgUnitId: "ou-east",
+              parentWorkspaceId: "ws-proj-a",
+              published: false,
+            },
+          ],
+          canManageModules: true,
+          canManageRoles: true,
+          canManagePublishing: true,
+          availablePermissions: [{ key: "vms.devices.read", scope: "tenant" }],
+          stats: {
+            orgUnitCount: 1,
+            workspaceCount: 2,
+            publishedOrgUnitCount: 1,
+            publishedWorkspaceCount: 1,
+            roleCount: 2,
+            memberCount: 5,
+          },
+          resourceReadiness: [
+            { resourceType: "storage", mode: "required", status: "ready", source: "tenant_default" },
+          ],
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/tenant/external-orgs" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "ext-org-1",
+              tenantId: "ten-host-1",
+              code: "partner-alpha",
+              name: "Alpha Engineering Ltd.",
+              orgType: "contractor",
+              linkedTenantId: "ten-alpha-9",
+              linkedTenantCode: "alpha-corp",
+              linkedTenantName: "Alpha Corp",
+              contactName: "Bob Li",
+              contactPhone: "+8613800138000",
+              contactEmail: "bob@alpha.example",
+              status: "active",
+              workspaceIds: ["ws-proj-a"],
+              createdAt: "2026-12-03T10:00:00Z",
+              updatedAt: "2026-12-03T10:05:00Z",
+            },
+          ],
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/tenant/external-orgs" && method === "POST") {
+        const isUpdate = body.code === "partner-alpha";
+        return jsonResponse(
+          {
+            id: isUpdate ? "ext-org-1" : "ext-org-2",
+            tenantId: "ten-host-1",
+            code: body.code ?? "partner-beta",
+            name: body.name,
+            orgType: body.orgType ?? "supplier",
+            linkedTenantId: body.linkedTenantId ?? "ten-beta-2",
+            linkedTenantCode: body.linkedTenantCode,
+            linkedTenantName: "Beta Co.",
+            contactName: body.contactName,
+            contactPhone: body.contactPhone,
+            contactEmail: body.contactEmail,
+            status: "active",
+            workspaceIds: body.workspaceIds ?? [],
+            createdAt: "2026-12-03T11:00:00Z",
+            updatedAt: "2026-12-03T11:00:00Z",
+          },
+          isUpdate ? 200 : 201
+        );
+      }
+
+      if (
+        parsed.pathname === "/api/v1/workspaces/ws-proj-a/external-orgs/ext-org-2" &&
+        method === "PUT"
+      ) {
+        return jsonResponse({
+          workspaceId: "ws-proj-a",
+          externalOrgId: "ext-org-2",
+          enabled: Boolean(body.enabled),
+          updatedAt: "2026-12-03T11:10:00Z",
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/tenant/external-orgs/ext-org-2" && method === "DELETE") {
+        return jsonResponse({
+          deleted: true,
+          id: "ext-org-2",
+        });
+      }
+
+      return jsonResponse({ code: "not_found", message: `Unexpected ${method} ${parsed.pathname}` }, 404);
+    },
+  });
+
+  // 1. AppAdminOverview includes scopedWorkspaces
+  const overview = await client.appAdmin.getOverview("fyravms");
+  assert.equal(overview.scopedWorkspaces?.length, 2);
+  assert.equal(overview.scopedWorkspaces?.[0].id, "ws-proj-a");
+  assert.equal(overview.scopedWorkspaces?.[0].published, true);
+  assert.equal(overview.scopedWorkspaces?.[1].parentWorkspaceId, "ws-proj-a");
+  assert.equal(overview.scopedWorkspaces?.[1].published, false);
+
+  // 2. List external orgs
+  const listRes = await client.iam.listExternalOrgs();
+  assert.equal(listRes.items.length, 1);
+  assert.equal(listRes.items[0].code, "partner-alpha");
+  assert.equal(listRes.items[0].linkedTenantCode, "alpha-corp");
+  assert.deepEqual(listRes.items[0].workspaceIds, ["ws-proj-a"]);
+
+  // 3. Upsert external org (create 201 & update 200)
+  const created = await client.iam.upsertExternalOrg({
+    code: "partner-beta",
+    name: "Beta Construction",
+    orgType: "supplier",
+    linkedTenantCode: "beta-corp",
+    contactName: "Carol Zhang",
+    contactPhone: "+8613900139000",
+    contactEmail: "carol@beta.example",
+    workspaceIds: ["ws-proj-a"],
+  });
+  assert.equal(created.id, "ext-org-2");
+  assert.equal(created.name, "Beta Construction");
+  assert.equal(created.orgType, "supplier");
+  assert.deepEqual(created.workspaceIds, ["ws-proj-a"]);
+
+  const updated = await client.iam.upsertExternalOrg({
+    code: "partner-alpha",
+    name: "Alpha Engineering Group",
+    linkedTenantId: "ten-alpha-9",
+  });
+  assert.equal(updated.id, "ext-org-1");
+  assert.equal(updated.name, "Alpha Engineering Group");
+
+  // 4. Workspace <-> ExternalOrg binding toggle
+  const bound = await client.iam.setWorkspaceExternalOrg("ws-proj-a", "ext-org-2", true);
+  assert.equal(bound.workspaceId, "ws-proj-a");
+  assert.equal(bound.externalOrgId, "ext-org-2");
+  assert.equal(bound.enabled, true);
+  assert.equal(bound.updatedAt, "2026-12-03T11:10:00Z");
+
+  const unbound = await client.iam.setWorkspaceExternalOrg("ws-proj-a", "ext-org-2", false);
+  assert.equal(unbound.enabled, false);
+
+  // 5. Delete external org
+  const deleted = await client.iam.deleteExternalOrg("ext-org-2");
+  assert.deepEqual(deleted, { deleted: true, id: "ext-org-2" });
+
+  assert.deepEqual(
+    requests.map((r) => `${r.method} ${r.path}`),
+    [
+      "GET /api/v1/app-admin/fyravms/overview",
+      "GET /api/v1/tenant/external-orgs",
+      "POST /api/v1/tenant/external-orgs",
+      "POST /api/v1/tenant/external-orgs",
+      "PUT /api/v1/workspaces/ws-proj-a/external-orgs/ext-org-2",
+      "PUT /api/v1/workspaces/ws-proj-a/external-orgs/ext-org-2",
+      "DELETE /api/v1/tenant/external-orgs/ext-org-2",
+    ]
+  );
+  assert.equal(requests[1].headers["Authorization"], "Bearer tok_b2b_admin");
+  assert.equal(requests[1].headers["X-Tenant-Id"], "ten-host-1");
+  assert.deepEqual(requests[4].body, { enabled: true });
+  assert.deepEqual(requests[5].body, { enabled: false });
+});
