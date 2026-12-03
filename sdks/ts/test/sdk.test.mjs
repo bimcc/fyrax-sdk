@@ -1815,6 +1815,9 @@ test("R14 platform cross-tenant users, session force-revoke, org unit membership
     },
   });
 
+  await client.iam.listTenants({ search: "fyra", status: "active", limit: 20, offset: 0 });
+  assert.ok(requests[requests.length - 1].url.includes("/api/v1/platform/tenants?search=fyra&status=active&limit=20&offset=0"));
+
   await client.iam.updateTenant("acme", { expectedUpdatedAt: "2026-12-01T00:00:00Z", name: "Acme Corp", planCode: "enterprise" });
   await client.iam.listPlatformTenantUsers("acme", { search: "alice", status: "active", limit: 20, offset: 0 });
   await client.iam.listPlatformTenantRoles("acme");

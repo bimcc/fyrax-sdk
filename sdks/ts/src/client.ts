@@ -313,7 +313,12 @@ export class FyraxbaseClient {
     getCurrentTenant: () => Promise<CurrentTenantResponse>;
     getAuthContext: () => Promise<AuthContextPortV1>;
     issueConsumerContext: (input: ConsumerContextRequest) => Promise<ConsumerContextResponse>;
-    listTenants: () => Promise<ListResponse<Tenant>>;
+    listTenants: (query?: {
+      search?: string;
+      status?: string;
+      limit?: number;
+      offset?: number;
+    }) => Promise<ListResponse<Tenant>>;
     createTenant: (input: CreateTenantInput) => Promise<Tenant>;
     updateTenant: (tenantCode: string, input: UpdatePlatformTenantInput) => Promise<Tenant>;
     suspendTenant: (tenantCode: string, expectedUpdatedAt: string) => Promise<Record<string, unknown>>;
@@ -740,7 +745,15 @@ export class FyraxbaseClient {
       },
       issueConsumerContext: (input) =>
         this.requestJson<ConsumerContextResponse>("POST", "/api/v1/auth/consumer-context", input),
-      listTenants: () => this.requestJson<ListResponse<Tenant>>("GET", "/api/v1/platform/tenants"),
+      listTenants: (query) => {
+        const qs = new URLSearchParams();
+        if (query?.search) qs.set("search", query.search);
+        if (query?.status) qs.set("status", query.status);
+        if (query?.limit !== undefined) qs.set("limit", String(query.limit));
+        if (query?.offset !== undefined) qs.set("offset", String(query.offset));
+        const suffix = qs.toString() ? `?${qs.toString()}` : "";
+        return this.requestJson<ListResponse<Tenant>>("GET", `/api/v1/platform/tenants${suffix}`);
+      },
       createTenant: (input) => {
         const { idempotencyKey, ...body } = input;
         const idem =
