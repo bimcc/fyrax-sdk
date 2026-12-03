@@ -1,7 +1,7 @@
 {
-  "syncedAt": "2026-12-03T05:15:34.984Z",
+  "syncedAt": "2026-12-03T08:53:34.065Z",
   "sourceRepo": "fyraxbase",
-  "sourceCommit": "e9c74ce4",
+  "sourceCommit": "fd4d2bb2",
   "publicMirrors": {
     "gitlab": "https://git.bimcc.com/fyraopen/fyrax-sdk",
     "github": "https://github.com/bimcc/fyrax-sdk"

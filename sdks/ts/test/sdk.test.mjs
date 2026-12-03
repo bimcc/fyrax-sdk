@@ -1866,3 +1866,508 @@ test("R14 platform cross-tenant users, session force-revoke, org unit membership
   assert.ok(tenantAuditReq.url.includes("occurredAfter=2026-12-01T00%3A00%3A00Z"));
   assert.ok(tenantAuditReq.url.includes("offset=100"));
 });
+
+test("Cookie session 401 auto-refresh: single-flight deduplication across concurrent requests, scope header propagation, and no-loop failure semantics", async () => {
+  // 1. Concurrent 3 requests hitting 401 trigger exactly ONE /api/v1/auth/refresh and retry once to 200
+  let cookieRenewed = false;
+  let refreshCount = 0;
+  let refreshInitCaptured = null;
+  const endpointAttempts = new Map();
+
+  const concurrentFetch = async (url, init = {}) => {
+    const pathname = new URL(String(url)).pathname;
+    if (pathname === "/api/v1/auth/refresh") {
+      refreshCount++;
+      refreshInitCaptured = init;
+      // Delay slightly so all 3 concurrent 401 callers join the same single-flight promise
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      cookieRenewed = true;
+      return jsonResponse({ authenticated: true, user: { id: 1, username: "admin", scope: "platform" } });
+    }
+
+    const attempt = (endpointAttempts.get(pathname) ?? 0) + 1;
+    endpointAttempts.set(pathname, attempt);
+    if (!cookieRenewed) {
+      return jsonResponse({ code: "session_expired", message: "Cookie session expired" }, 401);
+    }
+    return jsonResponse({ items: [{ endpoint: pathname, attempt }] });
+  };
+
+  const client = createFyraxbaseClient({
+    baseUrl: "https://cp.example.com",
+    credentials: "include",
+    headers: { "X-Fyraxbase-Session-Scope": "platform" },
+    fetch: concurrentFetch,
+  });
+
+  // Also create a second client sharing the same fetch/baseUrl/scope (mirrors consoleStore.getSdkClient())
+  const siblingClient = createFyraxbaseClient({
+    baseUrl: "https://cp.example.com",
+    credentials: "include",
+    headers: { "X-Fyraxbase-Session-Scope": "platform" },
+    fetch: concurrentFetch,
+  });
+
+  const [usersRes, rolesRes, workspacesRes] = await Promise.all([
+    client.iam.listUsers(),
+    client.iam.listRoles(),
+    siblingClient.iam.listWorkspaces(),
+  ]);
+
+  assert.equal(refreshCount, 1, "concurrent 401 requests must deduplicate to a single /api/v1/auth/refresh");
+  assert.equal(refreshInitCaptured?.method, "POST");
+  assert.equal(refreshInitCaptured?.credentials, "include");
+  assert.equal(refreshInitCaptured?.headers?.["X-Fyraxbase-Session-Scope"], "platform");
+  assert.equal(usersRes.items[0].endpoint, "/api/v1/identity/users");
+  assert.equal(rolesRes.items[0].endpoint, "/api/v1/identity/roles");
+  assert.equal(workspacesRes.items[0].endpoint, "/api/v1/workspaces");
+  assert.equal(endpointAttempts.get("/api/v1/identity/users"), 2);
+  assert.equal(endpointAttempts.get("/api/v1/identity/roles"), 2);
+  assert.equal(endpointAttempts.get("/api/v1/workspaces"), 2);
+
+  // 2. Refresh failure throws the ORIGINAL 401 FyraxbaseApiError without retrying original endpoint
+  let failedRefreshCalls = 0;
+  let failedEndpointCalls = 0;
+  const failRefreshClient = createFyraxbaseClient({
+    baseUrl: "https://cp.example.com",
+    credentials: "include",
+    headers: { "X-Fyraxbase-Session-Scope": "tenant" },
+    fetch: async (url) => {
+      const pathname = new URL(String(url)).pathname;
+      if (pathname === "/api/v1/auth/refresh") {
+        failedRefreshCalls++;
+        return jsonResponse({ code: "session_refresh_denied", message: "Refresh denied" }, 401);
+      }
+      failedEndpointCalls++;
+      return jsonResponse({ code: "original_expired", message: "Original 401 error" }, 401);
+    },
+  });
+
+  await assert.rejects(
+    () => failRefreshClient.iam.listUsers(),
+    (err) => {
+      assert.ok(err instanceof FyraxbaseApiError);
+      assert.equal(err.status, 401);
+      assert.equal(err.code, "original_expired");
+      assert.equal(err.message, "Original 401 error");
+      return true;
+    }
+  );
+  assert.equal(failedRefreshCalls, 1);
+  assert.equal(failedEndpointCalls, 1);
+
+  // 3. Refresh succeeds (200) but retried request still returns 401 -> stops after 1 retry (never infinite loop)
+  let loopRefreshCalls = 0;
+  let loopEndpointCalls = 0;
+  const persistent401Client = createFyraxbaseClient({
+    baseUrl: "https://cp.example.com",
+    credentials: "include",
+    fetch: async (url) => {
+      const pathname = new URL(String(url)).pathname;
+      if (pathname === "/api/v1/auth/refresh") {
+        loopRefreshCalls++;
+        return jsonResponse({ authenticated: true });
+      }
+      loopEndpointCalls++;
+      return jsonResponse({ code: "still_unauthorized", message: "Still unauthorized" }, 401);
+    },
+  });
+
+  await assert.rejects(
+    () => persistent401Client.iam.listRoles(),
+    (err) => err instanceof FyraxbaseApiError && err.status === 401 && err.code === "still_unauthorized"
+  );
+  assert.equal(loopRefreshCalls, 1);
+  assert.equal(loopEndpointCalls, 2);
+
+  // 4. Excluded auth endpoints (/login, /refresh, /logout) and Bearer-token / non-cookie clients must NOT trigger auto-refresh
+  let unexpectedRefreshCalls = 0;
+  const exclusionFetch = async (url) => {
+    const pathname = new URL(String(url)).pathname;
+    if (pathname === "/api/v1/auth/refresh") {
+      unexpectedRefreshCalls++;
+    }
+    return jsonResponse({ code: "unauthorized", message: "Unauthorized" }, 401);
+  };
+
+  const cookieAuthClient = createFyraxbaseClient({
+    baseUrl: "https://cp.example.com",
+    credentials: "include",
+    fetch: exclusionFetch,
+  });
+  await assert.rejects(() => cookieAuthClient.iam.login({ username: "u", password: "bad" }));
+  await assert.rejects(() => cookieAuthClient.iam.logout());
+  assert.equal(unexpectedRefreshCalls, 0);
+
+  // Direct refreshSession hits /api/v1/auth/refresh once and never recursively calls refresh again
+  await assert.rejects(() => cookieAuthClient.iam.refreshSession());
+  assert.equal(unexpectedRefreshCalls, 1);
+
+  const bearerClient = createFyraxbaseClient({
+    baseUrl: "https://cp.example.com",
+    credentials: "include",
+    token: "manual_bearer_tok",
+    fetch: exclusionFetch,
+  });
+  await assert.rejects(() => bearerClient.iam.listUsers());
+  assert.equal(unexpectedRefreshCalls, 1);
+
+  const nonCookieClient = createFyraxbaseClient({
+    baseUrl: "https://cp.example.com",
+    credentials: "omit",
+    fetch: exclusionFetch,
+  });
+  await assert.rejects(() => nonCookieClient.iam.listUsers());
+  assert.equal(unexpectedRefreshCalls, 1);
+});
+
+test("Final Governance APIs: Workspace hierarchy/disable, dual-axis app publishing, tenant governance profile, and Level 3 appAdmin delegation & workbench", async () => {
+  assert.ok(OPENAPI_V2_CORE_PATH_COUNT >= 170);
+
+  const requests = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://cp.example.com",
+    token: "tok_gov_v2",
+    fetch: async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      const method = init.method ?? "GET";
+      const pathWithQuery = `${parsed.pathname}${parsed.search}`;
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({ method, path: pathWithQuery, body });
+
+      if (parsed.pathname === "/api/v1/workspaces" && method === "POST") {
+        return jsonResponse(
+          {
+            id: "ws-child-1",
+            code: body.code,
+            name: body.name,
+            ownerOrgUnitId: body.ownerOrgUnitId,
+            parentWorkspaceId: body.parentWorkspaceId,
+            updatedAt: "2026-12-03T08:00:00Z",
+          },
+          201
+        );
+      }
+      if (parsed.pathname === "/api/v1/workspaces/ws-child-1" && method === "PUT") {
+        return jsonResponse({
+          id: "ws-child-1",
+          code: "branch-ws",
+          name: body.name,
+          updatedAt: "2026-12-03T08:01:00Z",
+        });
+      }
+      if (parsed.pathname === "/api/v1/workspaces/ws-child-1/apps/fyravms" && method === "DELETE") {
+        return jsonResponse({ workspaceId: "ws-child-1", appKey: "fyravms", enabled: false });
+      }
+      if (parsed.pathname === "/api/v1/tenant/app-publishing" && method === "GET") {
+        return jsonResponse({
+          workspaceApps: [
+            { workspaceId: "ws-child-1", appKey: "fyravms", enabled: true, updatedAt: "2026-12-03T08:00:00Z" },
+          ],
+          orgUnitApps: [
+            { orgUnitId: "ou-1", appKey: "fyravms", enabled: true, updatedAt: "2026-12-03T08:00:00Z" },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/org-units/ou-1/apps/fyravms" && method === "PUT") {
+        return jsonResponse({ orgUnitId: "ou-1", appKey: "fyravms", enabled: body.enabled, updatedAt: "2026-12-03T08:02:00Z" });
+      }
+      if (parsed.pathname === "/api/v1/tenant/governance-profile") {
+        return jsonResponse({
+          tenantId: "ten-1",
+          workspacesEnabled: body?.workspacesEnabled ?? true,
+          organizationsEnabled: body?.organizationsEnabled ?? true,
+          customAppPoolEnabled: body?.customAppPoolEnabled ?? false,
+          externalCollabEnabled: body?.externalCollabEnabled ?? true,
+          defaultResources: body?.defaultResources ?? { ai_model: "prov-ai-1", storage: "prov-s3-1", mail: "", sms: "" },
+          appResourceOverrides: body?.appResourceOverrides ?? { fyravms: { storage: "prov-s3-vms" } },
+          byocCapabilities: { ai_model: true, storage: true, mail: false, sms: false },
+          authOverrideAllowed: false,
+          updatedAt: "2026-12-03T08:03:00Z",
+        });
+      }
+      if (parsed.pathname === "/api/v1/tenant/app-admins" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "adm-1",
+              tenantId: "ten-1",
+              appKey: "fyravms",
+              userId: "42",
+              username: "alice",
+              displayName: "Alice",
+              scopeMode: "selected_orgs",
+              scopedOrgUnitIds: ["ou-1"],
+              orgStructureKey: "management",
+              canManageModules: true,
+              canManageRoles: true,
+              canManagePublishing: true,
+              status: "active",
+            },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/tenant/app-admins" && method === "PUT") {
+        return jsonResponse({
+          id: "adm-1",
+          tenantId: "ten-1",
+          ...body,
+          status: body.status ?? "active",
+        });
+      }
+      if (parsed.pathname === "/api/v1/tenant/app-admins/adm-1" && method === "DELETE") {
+        return jsonResponse({ id: "adm-1", status: "revoked" });
+      }
+      if (parsed.pathname === "/api/v1/app-admin/my-apps" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "adm-1",
+              tenantId: "ten-1",
+              appKey: "fyravms",
+              userId: "42",
+              scopeMode: "all_orgs",
+              scopedOrgUnitIds: [],
+              canManageModules: true,
+              canManageRoles: true,
+              canManagePublishing: true,
+              status: "active",
+            },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/app-admin/fyravms/overview" && method === "GET") {
+        return jsonResponse({
+          appKey: "fyravms",
+          displayName: "FyraVMS",
+          version: "1.0.0",
+          status: "active",
+          scopeMode: "all_orgs",
+          scopedOrgUnitIds: [],
+          canManageModules: true,
+          canManageRoles: true,
+          canManagePublishing: true,
+          availablePermissions: [{ key: "vms.devices.read", scope: "tenant", description: "Read devices" }],
+          stats: {
+            orgUnitCount: 3,
+            workspaceCount: 2,
+            publishedOrgUnitCount: 1,
+            publishedWorkspaceCount: 2,
+            roleCount: 2,
+            memberCount: 10,
+          },
+          resourceReadiness: [
+            { resourceType: "storage", mode: "required", status: "ready", source: "app_override" },
+            { resourceType: "ai_model", mode: "optional", status: "unconfigured", source: "none" },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/app-admin/fyravms/roles" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "101",
+              name: "app:fyravms:operator",
+              displayName: "operator",
+              permissions: ["vms.devices.read"],
+              memberCount: 3,
+            },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/app-admin/fyravms/roles" && method === "POST") {
+        return jsonResponse(
+          {
+            id: "102",
+            name: `app:fyravms:${body.name}`,
+            displayName: body.name,
+            description: body.description,
+            permissions: body.permissions,
+          },
+          201
+        );
+      }
+      if (parsed.pathname === "/api/v1/app-admin/fyravms/roles/102" && method === "PUT") {
+        return jsonResponse({
+          id: "102",
+          name: `app:fyravms:${body.name}`,
+          displayName: body.name,
+          description: body.description,
+          permissions: body.permissions,
+        });
+      }
+      if (parsed.pathname === "/api/v1/app-admin/fyravms/roles/102" && method === "DELETE") {
+        return jsonResponse({ id: "102", deleted: true });
+      }
+      if (parsed.pathname === "/api/v1/app-admin/fyravms/members" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              userId: "42",
+              username: "alice",
+              displayName: "Alice",
+              orgUnitIds: ["ou-1"],
+              roleIds: ["101"],
+              roleNames: ["app:fyravms:operator"],
+            },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/app-admin/fyravms/members/42/roles" && method === "PUT") {
+        return jsonResponse({
+          userId: "42",
+          appKey: "fyravms",
+          roleIds: body.roleIds,
+          roleNames: ["app:fyravms:operator"],
+        });
+      }
+      if (parsed.pathname === "/api/v1/app-admin/fyravms/publishing/workspace/ws-child-1" && method === "PUT") {
+        return jsonResponse({ workspaceId: "ws-child-1", appKey: "fyravms", enabled: body.enabled });
+      }
+      if (parsed.pathname === "/api/v1/app-admin/fyravms/publishing/org-unit/ou-1" && method === "PUT") {
+        return jsonResponse({ orgUnitId: "ou-1", appKey: "fyravms", enabled: body.enabled });
+      }
+      return jsonResponse({ code: "not_found", message: `Unexpected ${method} ${pathWithQuery}` }, 404);
+    },
+  });
+
+  // 1. Workspace hierarchy & disable app
+  const createdWs = await client.iam.createWorkspace({
+    code: "branch-ws",
+    name: "Branch Workspace",
+    ownerOrgUnitId: "ou-1",
+    parentWorkspaceId: "ws-root",
+  });
+  assert.equal(createdWs.ownerOrgUnitId, "ou-1");
+  assert.equal(createdWs.parentWorkspaceId, "ws-root");
+
+  await client.iam.updateWorkspace("ws-child-1", {
+    name: "Branch Workspace Updated",
+    expectedUpdatedAt: "2026-12-03T08:00:00Z",
+    clearOwnerOrgUnit: true,
+    clearParentWorkspace: true,
+  });
+
+  const disabledWsApp = await client.apps.disableWorkspaceApp("ws-child-1", "fyravms");
+  assert.equal(disabledWsApp.enabled, false);
+
+  // 2. Dual-axis app publishing (Single Source of Truth)
+  const pubSnap = await client.iam.getTenantAppPublishing({ appKey: "fyravms", orgUnitId: "ou-1" });
+  assert.equal(pubSnap.workspaceApps.length, 1);
+  assert.equal(pubSnap.orgUnitApps[0].orgUnitId, "ou-1");
+
+  const ouPub = await client.iam.setOrgUnitAppPublishing("ou-1", "fyravms", true);
+  assert.equal(ouPub.enabled, true);
+
+  // 3. Tenant governance profile
+  const profile = await client.iam.getTenantGovernanceProfile();
+  assert.equal(profile.byocCapabilities.ai_model, true);
+  assert.equal(profile.byocCapabilities.mail, false);
+
+  const updatedProfile = await client.iam.updateTenantGovernanceProfile({
+    workspacesEnabled: true,
+    organizationsEnabled: true,
+    customAppPoolEnabled: false,
+    externalCollabEnabled: false,
+    defaultResources: { ai_model: "prov-ai-2", storage: "prov-s3-1", mail: "", sms: "" },
+    appResourceOverrides: { fyravms: { storage: "prov-s3-vms" } },
+  });
+  assert.equal(updatedProfile.externalCollabEnabled, false);
+  assert.equal(updatedProfile.defaultResources.ai_model, "prov-ai-2");
+
+  // 4. Tenant admin -> Level 3 app-admin delegations
+  const appAdmins = await client.iam.listAppAdmins("fyravms");
+  assert.equal(appAdmins.items[0].scopeMode, "selected_orgs");
+
+  const upsertedAdmin = await client.iam.upsertAppAdmin({
+    appKey: "fyravms",
+    userId: "42",
+    scopeMode: "selected_orgs",
+    scopedOrgUnitIds: ["ou-1"],
+    orgStructureKey: "management",
+    canManageModules: true,
+    canManageRoles: true,
+    canManagePublishing: true,
+  });
+  assert.equal(upsertedAdmin.id, "adm-1");
+
+  const revokedAdmin = await client.iam.deleteAppAdmin("adm-1");
+  assert.equal(revokedAdmin.status, "revoked");
+
+  // 5. Level 3 appAdmin workbench namespace
+  const myApps = await client.appAdmin.listMyApps();
+  assert.equal(myApps.items[0].appKey, "fyravms");
+
+  const overview = await client.appAdmin.getOverview("fyravms");
+  assert.equal(overview.resourceReadiness.length, 2);
+  assert.equal(overview.resourceReadiness[0].status, "ready");
+  assert.equal(overview.resourceReadiness[0].source, "app_override");
+  assert.equal(overview.stats.publishedWorkspaceCount, 2);
+
+  const appRoles = await client.appAdmin.listRoles("fyravms");
+  assert.equal(appRoles.items[0].id, "101");
+
+  const createdRole = await client.appAdmin.createRole("fyravms", {
+    name: "viewer",
+    description: "Read-only viewer",
+    permissions: ["vms.devices.read"],
+  });
+  assert.equal(createdRole.id, "102");
+
+  const updatedRole = await client.appAdmin.updateRole("fyravms", "102", {
+    name: "viewer-v2",
+    permissions: ["vms.devices.read"],
+  });
+  assert.equal(updatedRole.displayName, "viewer-v2");
+
+  const deletedRole = await client.appAdmin.deleteRole("fyravms", "102");
+  assert.equal(deletedRole.deleted, true);
+
+  const members = await client.appAdmin.listMembers("fyravms");
+  assert.equal(members.items[0].userId, "42");
+
+  const memberRolesRes = await client.appAdmin.setMemberRoles("fyravms", "42", ["101"]);
+  assert.deepEqual(memberRolesRes.roleIds, ["101"]);
+
+  const wsPub = await client.appAdmin.setWorkspacePublishing("fyravms", "ws-child-1", true);
+  assert.equal(wsPub.enabled, true);
+
+  const orgPub = await client.appAdmin.setOrgUnitPublishing("fyravms", "ou-1", false);
+  assert.equal(orgPub.enabled, false);
+
+  assert.deepEqual(
+    requests.map((r) => `${r.method} ${r.path}`),
+    [
+      "POST /api/v1/workspaces",
+      "PUT /api/v1/workspaces/ws-child-1",
+      "DELETE /api/v1/workspaces/ws-child-1/apps/fyravms",
+      "GET /api/v1/tenant/app-publishing?appKey=fyravms&orgUnitId=ou-1",
+      "PUT /api/v1/org-units/ou-1/apps/fyravms",
+      "GET /api/v1/tenant/governance-profile",
+      "PUT /api/v1/tenant/governance-profile",
+      "GET /api/v1/tenant/app-admins?appKey=fyravms",
+      "PUT /api/v1/tenant/app-admins",
+      "DELETE /api/v1/tenant/app-admins/adm-1",
+      "GET /api/v1/app-admin/my-apps",
+      "GET /api/v1/app-admin/fyravms/overview",
+      "GET /api/v1/app-admin/fyravms/roles",
+      "POST /api/v1/app-admin/fyravms/roles",
+      "PUT /api/v1/app-admin/fyravms/roles/102",
+      "DELETE /api/v1/app-admin/fyravms/roles/102",
+      "GET /api/v1/app-admin/fyravms/members",
+      "PUT /api/v1/app-admin/fyravms/members/42/roles",
+      "PUT /api/v1/app-admin/fyravms/publishing/workspace/ws-child-1",
+      "PUT /api/v1/app-admin/fyravms/publishing/org-unit/ou-1",
+    ]
+  );
+  assert.deepEqual(requests[1].body, {
+    name: "Branch Workspace Updated",
+    expectedUpdatedAt: "2026-12-03T08:00:00Z",
+    clearOwnerOrgUnit: true,
+    clearParentWorkspace: true,
+  });
+  assert.deepEqual(requests[4].body, { enabled: true });
+  assert.deepEqual(requests[17].body, { roleIds: ["101"] });
+  assert.deepEqual(requests[18].body, { enabled: true });
+  assert.deepEqual(requests[19].body, { enabled: false });
+});

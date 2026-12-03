@@ -107,6 +107,19 @@ paths:
         "200":
           description: Logged out
 
+  /api/v1/auth/refresh:
+    post:
+      tags: [IAM Core]
+      operationId: refreshSession
+      summary: Rotate active browser HttpOnly session cookie and extend session expiration
+      responses:
+        "200":
+          description: Session rotated with refreshed HttpOnly cookie
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthMeResponse"
+
   /api/v1/auth/sessions:
     get:
       tags: [IAM Core]
@@ -1489,6 +1502,28 @@ paths:
       responses:
         "200":
           description: Application enabled
+
+  /api/v1/workspaces/{id}/apps/{appKey}:
+    delete:
+      tags: [App & Action Registry]
+      operationId: disableWorkspaceApp
+      summary: Disable an application within a workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Application disabled within the workspace
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceAppPublishingEntry"
 
   /api/v1/diagnostics/authorization:
     post:
@@ -3067,6 +3102,360 @@ paths:
         "204":
           description: Cross-tenant guest membership revoked
 
+  /api/v1/tenant/app-publishing:
+    get:
+      tags: [IAM Core]
+      operationId: getTenantAppPublishing
+      summary: Read single-source-of-truth workspace and organization unit app publishing state for current tenant
+      parameters:
+        - name: appKey
+          in: query
+          required: false
+          schema: { type: string }
+        - name: orgUnitId
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: Tenant app publishing snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantAppPublishingSnapshot"
+
+  /api/v1/org-units/{orgUnitId}/apps/{appKey}:
+    put:
+      tags: [IAM Core]
+      operationId: setOrgUnitAppPublishing
+      summary: Enable or disable an application for an organization unit
+      parameters:
+        - name: orgUnitId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppPublishingToggleRequest"
+      responses:
+        "200":
+          description: Updated organization unit app publishing record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrgUnitAppPublishingEntry"
+
+  /api/v1/tenant/governance-profile:
+    get:
+      tags: [IAM Core]
+      operationId: getTenantGovernanceProfile
+      summary: Read tenant capability pruning flags, default resources, app overrides, and BYOC capabilities
+      responses:
+        "200":
+          description: Tenant governance profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantGovernanceProfile"
+    put:
+      tags: [IAM Core]
+      operationId: updateTenantGovernanceProfile
+      summary: Update tenant capability pruning flags, default resources, and app resource overrides
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateTenantGovernanceProfileRequest"
+      responses:
+        "200":
+          description: Updated tenant governance profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantGovernanceProfile"
+
+  /api/v1/tenant/app-admins:
+    get:
+      tags: [IAM Core]
+      operationId: listTenantAppAdmins
+      summary: List delegated Level 3 application administrators for the current tenant
+      parameters:
+        - name: appKey
+          in: query
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: Delegated application administrators
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppAdminDelegationListResponse"
+    put:
+      tags: [IAM Core]
+      operationId: upsertTenantAppAdmin
+      summary: Create or update a Level 3 application administrator delegation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertAppAdminRequest"
+      responses:
+        "200":
+          description: Upserted application administrator delegation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppAdminDelegation"
+
+  /api/v1/tenant/app-admins/{id}:
+    delete:
+      tags: [IAM Core]
+      operationId: deleteTenantAppAdmin
+      summary: Revoke a Level 3 application administrator delegation
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Application administrator delegation revoked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteAppAdminResponse"
+
+  /api/v1/app-admin/my-apps:
+    get:
+      tags: [App & Action Registry]
+      operationId: listMyAppAdminApps
+      summary: List applications delegated to the current signed-in application administrator
+      responses:
+        "200":
+          description: Delegated applications for current user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppAdminDelegationListResponse"
+
+  /api/v1/app-admin/{appKey}/overview:
+    get:
+      tags: [App & Action Registry]
+      operationId: getAppAdminOverview
+      summary: Read scoped application governance overview including read-only resource readiness lights
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Application administrator overview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppAdminOverview"
+
+  /api/v1/app-admin/{appKey}/roles:
+    get:
+      tags: [App & Action Registry]
+      operationId: listAppAdminRoles
+      summary: List app-scoped roles managed by an application administrator
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Application roles
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppAdminRoleListResponse"
+    post:
+      tags: [App & Action Registry]
+      operationId: createAppAdminRole
+      summary: Create an app-scoped role restricted to the application's declared permissions
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateAppAdminRoleRequest"
+      responses:
+        "201":
+          description: Application role created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppAdminRole"
+
+  /api/v1/app-admin/{appKey}/roles/{roleId}:
+    put:
+      tags: [App & Action Registry]
+      operationId: updateAppAdminRole
+      summary: Update an app-scoped role restricted to the application's declared permissions
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+        - name: roleId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAppAdminRoleRequest"
+      responses:
+        "200":
+          description: Application role updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppAdminRole"
+    delete:
+      tags: [App & Action Registry]
+      operationId: deleteAppAdminRole
+      summary: Delete an app-scoped role
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+        - name: roleId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Application role deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteAppAdminRoleResponse"
+
+  /api/v1/app-admin/{appKey}/members:
+    get:
+      tags: [App & Action Registry]
+      operationId: listAppAdminMembers
+      summary: List members within the application administrator's delegated scope and their app role bindings
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Scoped members and app role assignments
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppAdminMemberListResponse"
+
+  /api/v1/app-admin/{appKey}/members/{userId}/roles:
+    put:
+      tags: [App & Action Registry]
+      operationId: setAppAdminMemberRoles
+      summary: Replace app-scoped role assignments for a member within delegated org scope
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetAppAdminMemberRolesRequest"
+      responses:
+        "200":
+          description: Member application role assignments updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetAppAdminMemberRolesResponse"
+
+  /api/v1/app-admin/{appKey}/publishing/workspace/{workspaceId}:
+    put:
+      tags: [App & Action Registry]
+      operationId: setAppAdminWorkspacePublishing
+      summary: Enable or disable the delegated application for a workspace within admin scope
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+        - name: workspaceId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppPublishingToggleRequest"
+      responses:
+        "200":
+          description: Workspace publishing updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceAppPublishingEntry"
+
+  /api/v1/app-admin/{appKey}/publishing/org-unit/{orgUnitId}:
+    put:
+      tags: [App & Action Registry]
+      operationId: setAppAdminOrgUnitPublishing
+      summary: Enable or disable the delegated application for an organization unit within admin scope
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+        - name: orgUnitId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppPublishingToggleRequest"
+      responses:
+        "200":
+          description: Organization unit publishing updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OrgUnitAppPublishingEntry"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -3198,6 +3587,28 @@ components:
         roles:
           type: array
           items: { type: string }
+    Workspace:
+      type: object
+      required: [id, code, name]
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        code: { type: string }
+        name: { type: string }
+        type: { type: string }
+        status: { type: string }
+        ownerOrgUnitId: { type: string }
+        parentWorkspaceId: { type: string }
+        updatedAt: { type: string, format: date-time }
+        apps:
+          type: array
+          items: { type: string }
+        roles:
+          type: array
+          items: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
     CreateWorkspaceRequest:
       type: object
       required: [code, name]
@@ -3205,6 +3616,10 @@ components:
         code: { type: string }
         name: { type: string }
         type: { type: string }
+        ownerOrgUnitId: { type: string }
+        parentWorkspaceId: { type: string }
+        clearOwnerOrgUnit: { type: boolean }
+        clearParentWorkspace: { type: boolean }
     UpdateWorkspaceRequest:
       type: object
       required: [name, expectedUpdatedAt]
@@ -3212,6 +3627,10 @@ components:
         name: { type: string }
         type: { type: string }
         expectedUpdatedAt: { type: string }
+        ownerOrgUnitId: { type: string }
+        parentWorkspaceId: { type: string }
+        clearOwnerOrgUnit: { type: boolean }
+        clearParentWorkspace: { type: boolean }
     ArchiveWorkspaceRequest:
       type: object
       required: [expectedUpdatedAt]
@@ -4491,3 +4910,309 @@ components:
         isPrimary: { type: boolean }
         startsAt: { type: string, format: date-time }
         endsAt: { type: string, format: date-time }
+    AppPublishingToggleRequest:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+    WorkspaceAppPublishingEntry:
+      type: object
+      required: [workspaceId, appKey, enabled]
+      properties:
+        workspaceId: { type: string }
+        appKey: { type: string }
+        enabled: { type: boolean }
+        updatedAt: { type: string, format: date-time }
+    OrgUnitAppPublishingEntry:
+      type: object
+      required: [orgUnitId, appKey, enabled]
+      properties:
+        orgUnitId: { type: string }
+        appKey: { type: string }
+        enabled: { type: boolean }
+        updatedAt: { type: string, format: date-time }
+    TenantAppPublishingSnapshot:
+      type: object
+      required: [workspaceApps, orgUnitApps]
+      properties:
+        workspaceApps:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkspaceAppPublishingEntry"
+        orgUnitApps:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrgUnitAppPublishingEntry"
+    TenantByocCapabilities:
+      type: object
+      required: [ai_model, storage, mail, sms]
+      properties:
+        ai_model: { type: boolean }
+        storage: { type: boolean }
+        mail: { type: boolean }
+        sms: { type: boolean }
+    TenantGovernanceProfile:
+      type: object
+      required:
+        - workspacesEnabled
+        - organizationsEnabled
+        - customAppPoolEnabled
+        - externalCollabEnabled
+        - defaultResources
+        - appResourceOverrides
+        - byocCapabilities
+        - authOverrideAllowed
+      properties:
+        tenantId: { type: string }
+        workspacesEnabled: { type: boolean }
+        organizationsEnabled: { type: boolean }
+        customAppPoolEnabled: { type: boolean }
+        externalCollabEnabled: { type: boolean }
+        defaultResources:
+          type: object
+          additionalProperties: { type: string }
+        appResourceOverrides:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: { type: string }
+        byocCapabilities:
+          $ref: "#/components/schemas/TenantByocCapabilities"
+        authOverrideAllowed: { type: boolean }
+        updatedAt: { type: string, format: date-time }
+    UpdateTenantGovernanceProfileRequest:
+      type: object
+      properties:
+        workspacesEnabled: { type: boolean }
+        organizationsEnabled: { type: boolean }
+        customAppPoolEnabled: { type: boolean }
+        externalCollabEnabled: { type: boolean }
+        defaultResources:
+          type: object
+          additionalProperties: { type: string }
+        appResourceOverrides:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: { type: string }
+        authOverrideAllowed: { type: boolean }
+    AppAdminScopeMode:
+      type: string
+      enum: [all_orgs, selected_orgs]
+    AppAdminDelegation:
+      type: object
+      required:
+        - id
+        - tenantId
+        - appKey
+        - userId
+        - scopeMode
+        - scopedOrgUnitIds
+        - canManageModules
+        - canManageRoles
+        - canManagePublishing
+        - status
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        appKey: { type: string }
+        userId: { type: string }
+        username: { type: string }
+        displayName: { type: string }
+        email: { type: string }
+        scopeMode:
+          $ref: "#/components/schemas/AppAdminScopeMode"
+        scopedOrgUnitIds:
+          type: array
+          items: { type: string }
+        orgStructureKey: { type: string }
+        canManageModules: { type: boolean }
+        canManageRoles: { type: boolean }
+        canManagePublishing: { type: boolean }
+        status: { type: string, enum: [active, revoked] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    AppAdminDelegationListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AppAdminDelegation"
+    UpsertAppAdminRequest:
+      type: object
+      required: [appKey, userId]
+      properties:
+        appKey: { type: string }
+        userId: { type: string }
+        scopeMode:
+          $ref: "#/components/schemas/AppAdminScopeMode"
+        scopedOrgUnitIds:
+          type: array
+          items: { type: string }
+        orgStructureKey: { type: string }
+        canManageModules: { type: boolean }
+        canManageRoles: { type: boolean }
+        canManagePublishing: { type: boolean }
+        status: { type: string, enum: [active, revoked] }
+    DeleteAppAdminResponse:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string }
+        status: { type: string }
+    AppAdminResourceReadiness:
+      type: object
+      required: [resourceType, mode, status, source]
+      properties:
+        resourceType: { type: string }
+        mode: { type: string }
+        status: { type: string, enum: [ready, unconfigured] }
+        source: { type: string, enum: [tenant_default, app_override, platform_managed, none] }
+    AppAdminPermissionDefinition:
+      type: object
+      required: [key]
+      properties:
+        key: { type: string }
+        scope: { type: string }
+        description: { type: string }
+    AppAdminOverviewStats:
+      type: object
+      required:
+        - orgUnitCount
+        - workspaceCount
+        - publishedOrgUnitCount
+        - publishedWorkspaceCount
+        - roleCount
+        - memberCount
+      properties:
+        orgUnitCount: { type: integer }
+        workspaceCount: { type: integer }
+        publishedOrgUnitCount: { type: integer }
+        publishedWorkspaceCount: { type: integer }
+        roleCount: { type: integer }
+        memberCount: { type: integer }
+    AppAdminOverview:
+      type: object
+      required:
+        - appKey
+        - scopeMode
+        - scopedOrgUnitIds
+        - canManageModules
+        - canManageRoles
+        - canManagePublishing
+        - availablePermissions
+        - stats
+        - resourceReadiness
+      properties:
+        appKey: { type: string }
+        displayName: { type: string }
+        version: { type: string }
+        status: { type: string }
+        scopeMode:
+          $ref: "#/components/schemas/AppAdminScopeMode"
+        scopedOrgUnitIds:
+          type: array
+          items: { type: string }
+        canManageModules: { type: boolean }
+        canManageRoles: { type: boolean }
+        canManagePublishing: { type: boolean }
+        availablePermissions:
+          type: array
+          items:
+            $ref: "#/components/schemas/AppAdminPermissionDefinition"
+        stats:
+          $ref: "#/components/schemas/AppAdminOverviewStats"
+        resourceReadiness:
+          type: array
+          items:
+            $ref: "#/components/schemas/AppAdminResourceReadiness"
+    AppAdminRole:
+      type: object
+      required: [id, name, permissions]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        displayName: { type: string }
+        description: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+        memberCount: { type: integer }
+        updatedAt: { type: string, format: date-time }
+    AppAdminRoleListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AppAdminRole"
+    CreateAppAdminRoleRequest:
+      type: object
+      required: [name, permissions]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+    UpdateAppAdminRoleRequest:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+    DeleteAppAdminRoleResponse:
+      type: object
+      required: [id, deleted]
+      properties:
+        id: { type: string }
+        deleted: { type: boolean }
+    AppAdminMember:
+      type: object
+      required: [userId, username, orgUnitIds, roleIds, roleNames]
+      properties:
+        userId: { type: string }
+        username: { type: string }
+        displayName: { type: string }
+        email: { type: string }
+        orgUnitIds:
+          type: array
+          items: { type: string }
+        roleIds:
+          type: array
+          items: { type: string }
+        roleNames:
+          type: array
+          items: { type: string }
+    AppAdminMemberListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AppAdminMember"
+    SetAppAdminMemberRolesRequest:
+      type: object
+      required: [roleIds]
+      properties:
+        roleIds:
+          type: array
+          items: { type: string }
+    SetAppAdminMemberRolesResponse:
+      type: object
+      required: [userId, appKey, roleIds, roleNames]
+      properties:
+        userId: { type: string }
+        appKey: { type: string }
+        roleIds:
+          type: array
+          items: { type: string }
+        roleNames:
+          type: array
+          items: { type: string }

@@ -8,6 +8,10 @@ import {
   type AIModelDeploymentsResponse,
   type AIModelRoutePortV1,
   type AIStreamEvent,
+  type AppAdminDelegation,
+  type AppAdminMember,
+  type AppAdminOverview,
+  type AppAdminRole,
   type ApplicationSummary,
   type AuditEventItem,
   type AuditEventsResponse,
@@ -21,6 +25,7 @@ import {
   type ConsumerContextRequest,
   type ConsumerContextResponse,
   type CopyRoleInput,
+  type CreateAppAdminRoleInput,
   type CreateIdentityUserInput,
   type CreateOAuth2ClientInput,
   type CreateOrgStructureInput,
@@ -32,6 +37,8 @@ import {
   type CreateWorkspaceInput,
   type CreateWorkspaceRoleInput,
   type CurrentTenantResponse,
+  type DeleteAppAdminResult,
+  type DeleteAppAdminRoleResult,
   type DesktopAuthorizeInput,
   type DesktopAuthorizeResult,
   type DesktopSessionItem,
@@ -58,6 +65,7 @@ import {
   type OAuth2EmbedTicketIssueResult,
   type OrgStructure,
   type OrgUnit,
+  type OrgUnitAppPublishingEntry,
   type OrgUnitMembership,
   type OrgUnitMembershipPage,
   type PersonalSessionItem,
@@ -105,19 +113,26 @@ import {
   type RuntimeManifestInput,
   type SendRegistrationEmailCodeInput,
   type SendRegistrationEmailCodeResponse,
+  type SetAppAdminMemberRolesResult,
   type SmsCodeAcceptedResponse,
   type SwitchTenantResponse,
   type Tenant,
+  type TenantAppPublishingQuery,
+  type TenantAppPublishingSnapshot,
   type TenantAppResourceGovernanceSnapshot,
   type TenantAppResourceManagementSummary,
   type TenantCapabilityGrant,
+  type TenantGovernanceProfile,
   type TenantGuestMembersResponse,
+  type UpdateAppAdminRoleInput,
   type UpdateIdentityUserInput,
   type UpdateOAuth2ClientInput,
   type UpdateOrgStructureInput,
   type UpdateOrgUnitInput,
   type UpdateOrgUnitMemberInput,
   type UpdatePlatformTenantInput,
+  type UpdateTenantGovernanceProfileInput,
+  type UpsertAppAdminInput,
   type UserSessionRevocationResult,
   type UpdatePersonalProfileInput,
   type UpdateProviderBindingInput,
@@ -127,6 +142,7 @@ import {
   type UsageReport,
   type UserTenantMembershipsResponse,
   type Workspace,
+  type WorkspaceAppPublishingEntry,
   type WorkspaceMember,
   type WorkspacePermissionDefinition,
   type WorkspaceResourceBinding,
@@ -290,6 +306,9 @@ export function createRafterGovernedModelBridge(
   };
 }
 
+const DEFAULT_FETCH_SCOPE_KEY = {};
+const inFlightCookieRefreshes = new WeakMap<object, Map<string, Promise<boolean>>>();
+
 export class FyraxbaseClient {
   private readonly baseUrl: string;
   private readonly token?: string;
@@ -300,10 +319,12 @@ export class FyraxbaseClient {
   private readonly defaultHeaders: Record<string, string>;
   private readonly credentials?: RequestCredentials;
   private readonly fetchImpl: FetchLike;
+  private readonly fetchScopeKey: object;
 
   readonly iam: {
     healthz: () => Promise<{ status: string }>;
     login: (input: LoginInput) => Promise<LoginResponse>;
+    refreshSession: () => Promise<AuthMeResponse>;
     logout: () => Promise<void>;
     getCurrentAuth: () => Promise<AuthMeResponse>;
     updatePersonalProfile: (input: UpdatePersonalProfileInput) => Promise<Record<string, unknown>>;
@@ -571,6 +592,21 @@ export class FyraxbaseClient {
       identityId: number | string,
       currentPassword: string
     ) => Promise<{ status: string; id: number; provider: string }>;
+    getTenantAppPublishing: (
+      query?: TenantAppPublishingQuery
+    ) => Promise<TenantAppPublishingSnapshot>;
+    setOrgUnitAppPublishing: (
+      orgUnitId: string,
+      appKey: string,
+      enabled: boolean
+    ) => Promise<OrgUnitAppPublishingEntry>;
+    getTenantGovernanceProfile: () => Promise<TenantGovernanceProfile>;
+    updateTenantGovernanceProfile: (
+      input: UpdateTenantGovernanceProfileInput
+    ) => Promise<TenantGovernanceProfile>;
+    listAppAdmins: (appKey?: string) => Promise<ListResponse<AppAdminDelegation>>;
+    upsertAppAdmin: (input: UpsertAppAdminInput) => Promise<AppAdminDelegation>;
+    deleteAppAdmin: (id: string) => Promise<DeleteAppAdminResult>;
   };
 
   readonly oauth2: {
@@ -619,6 +655,10 @@ export class FyraxbaseClient {
     getRuntimeManifest: (appKey: string) => Promise<Record<string, unknown>>;
     putRuntimeManifest: (appKey: string, input: RuntimeManifestInput) => Promise<Record<string, unknown>>;
     enableWorkspaceApp: (workspaceId: string, appKey: string) => Promise<Record<string, unknown>>;
+    disableWorkspaceApp: (
+      workspaceId: string,
+      appKey: string
+    ) => Promise<WorkspaceAppPublishingEntry>;
     getModuleConfiguration: (appKey: string, workspaceId?: string) => Promise<ModuleConfiguration>;
     updateModuleConfiguration: (
       appKey: string,
@@ -628,6 +668,35 @@ export class FyraxbaseClient {
     explainAuthorization: (
       input: AuthorizationDiagnosticRequest
     ) => Promise<AuthorizationDiagnosticResponse>;
+  };
+
+  readonly appAdmin: {
+    listMyApps: () => Promise<ListResponse<AppAdminDelegation>>;
+    getOverview: (appKey: string) => Promise<AppAdminOverview>;
+    listRoles: (appKey: string) => Promise<ListResponse<AppAdminRole>>;
+    createRole: (appKey: string, input: CreateAppAdminRoleInput) => Promise<AppAdminRole>;
+    updateRole: (
+      appKey: string,
+      roleId: string,
+      input: UpdateAppAdminRoleInput
+    ) => Promise<AppAdminRole>;
+    deleteRole: (appKey: string, roleId: string) => Promise<DeleteAppAdminRoleResult>;
+    listMembers: (appKey: string) => Promise<ListResponse<AppAdminMember>>;
+    setMemberRoles: (
+      appKey: string,
+      userId: string,
+      roleIds: string[]
+    ) => Promise<SetAppAdminMemberRolesResult>;
+    setWorkspacePublishing: (
+      appKey: string,
+      workspaceId: string,
+      enabled: boolean
+    ) => Promise<WorkspaceAppPublishingEntry>;
+    setOrgUnitPublishing: (
+      appKey: string,
+      orgUnitId: string,
+      enabled: boolean
+    ) => Promise<OrgUnitAppPublishingEntry>;
   };
 
   readonly ai: {
@@ -720,11 +789,15 @@ export class FyraxbaseClient {
     this.workspaceId = options.workspaceId;
     this.defaultHeaders = { ...(options.headers ?? {}) };
     this.credentials = options.credentials;
+    this.fetchScopeKey =
+      options.fetch ??
+      (typeof globalThis.fetch === "function" ? globalThis.fetch : DEFAULT_FETCH_SCOPE_KEY);
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
 
     this.iam = {
       healthz: () => this.requestJson<{ status: string }>("GET", "/api/v1/healthz"),
       login: (input) => this.requestJson<LoginResponse>("POST", "/api/v1/auth/login", input),
+      refreshSession: () => this.requestJson<AuthMeResponse>("POST", "/api/v1/auth/refresh"),
       logout: async () => {
         await this.requestJson<unknown>("POST", "/api/v1/auth/logout");
       },
@@ -1513,6 +1586,49 @@ export class FyraxbaseClient {
           { currentPassword },
           true
         ),
+      getTenantAppPublishing: (query) => {
+        const params = new URLSearchParams();
+        if (query?.appKey && query.appKey.trim()) {
+          params.set("appKey", query.appKey.trim());
+        }
+        if (query?.orgUnitId && query.orgUnitId.trim()) {
+          params.set("orgUnitId", query.orgUnitId.trim());
+        }
+        const qs = params.toString();
+        return this.requestJson<TenantAppPublishingSnapshot>(
+          "GET",
+          qs ? `/api/v1/tenant/app-publishing?${qs}` : "/api/v1/tenant/app-publishing"
+        );
+      },
+      setOrgUnitAppPublishing: (orgUnitId, appKey, enabled) =>
+        this.requestJson<OrgUnitAppPublishingEntry>(
+          "PUT",
+          `/api/v1/org-units/${encodeURIComponent(orgUnitId)}/apps/${encodeURIComponent(appKey)}`,
+          { enabled }
+        ),
+      getTenantGovernanceProfile: () =>
+        this.requestJson<TenantGovernanceProfile>("GET", "/api/v1/tenant/governance-profile"),
+      updateTenantGovernanceProfile: (input) =>
+        this.requestJson<TenantGovernanceProfile>(
+          "PUT",
+          "/api/v1/tenant/governance-profile",
+          input
+        ),
+      listAppAdmins: (appKey) => {
+        const qs =
+          appKey && appKey.trim() ? `?appKey=${encodeURIComponent(appKey.trim())}` : "";
+        return this.requestJson<ListResponse<AppAdminDelegation>>(
+          "GET",
+          `/api/v1/tenant/app-admins${qs}`
+        );
+      },
+      upsertAppAdmin: (input) =>
+        this.requestJson<AppAdminDelegation>("PUT", "/api/v1/tenant/app-admins", input),
+      deleteAppAdmin: (id) =>
+        this.requestJson<DeleteAppAdminResult>(
+          "DELETE",
+          `/api/v1/tenant/app-admins/${encodeURIComponent(id)}`
+        ),
     };
 
     this.oauth2 = {
@@ -1694,6 +1810,11 @@ export class FyraxbaseClient {
           `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/apps`,
           { appKey }
         ),
+      disableWorkspaceApp: (workspaceId, appKey) =>
+        this.requestJson<WorkspaceAppPublishingEntry>(
+          "DELETE",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/apps/${encodeURIComponent(appKey)}`
+        ),
       getModuleConfiguration: (appKey, workspaceId) =>
         this.requestJson<ModuleConfiguration>(
           "GET",
@@ -1727,6 +1848,61 @@ export class FyraxbaseClient {
           reason: res.reason ?? res.message ?? res.reasonCode ?? (res.allowed ? "allowed" : "denied"),
         };
       },
+    };
+
+    this.appAdmin = {
+      listMyApps: () =>
+        this.requestJson<ListResponse<AppAdminDelegation>>("GET", "/api/v1/app-admin/my-apps"),
+      getOverview: (appKey) =>
+        this.requestJson<AppAdminOverview>(
+          "GET",
+          `/api/v1/app-admin/${encodeURIComponent(appKey)}/overview`
+        ),
+      listRoles: (appKey) =>
+        this.requestJson<ListResponse<AppAdminRole>>(
+          "GET",
+          `/api/v1/app-admin/${encodeURIComponent(appKey)}/roles`
+        ),
+      createRole: (appKey, input) =>
+        this.requestJson<AppAdminRole>(
+          "POST",
+          `/api/v1/app-admin/${encodeURIComponent(appKey)}/roles`,
+          input
+        ),
+      updateRole: (appKey, roleId, input) =>
+        this.requestJson<AppAdminRole>(
+          "PUT",
+          `/api/v1/app-admin/${encodeURIComponent(appKey)}/roles/${encodeURIComponent(roleId)}`,
+          input
+        ),
+      deleteRole: (appKey, roleId) =>
+        this.requestJson<DeleteAppAdminRoleResult>(
+          "DELETE",
+          `/api/v1/app-admin/${encodeURIComponent(appKey)}/roles/${encodeURIComponent(roleId)}`
+        ),
+      listMembers: (appKey) =>
+        this.requestJson<ListResponse<AppAdminMember>>(
+          "GET",
+          `/api/v1/app-admin/${encodeURIComponent(appKey)}/members`
+        ),
+      setMemberRoles: (appKey, userId, roleIds) =>
+        this.requestJson<SetAppAdminMemberRolesResult>(
+          "PUT",
+          `/api/v1/app-admin/${encodeURIComponent(appKey)}/members/${encodeURIComponent(userId)}/roles`,
+          { roleIds }
+        ),
+      setWorkspacePublishing: (appKey, workspaceId, enabled) =>
+        this.requestJson<WorkspaceAppPublishingEntry>(
+          "PUT",
+          `/api/v1/app-admin/${encodeURIComponent(appKey)}/publishing/workspace/${encodeURIComponent(workspaceId)}`,
+          { enabled }
+        ),
+      setOrgUnitPublishing: (appKey, orgUnitId, enabled) =>
+        this.requestJson<OrgUnitAppPublishingEntry>(
+          "PUT",
+          `/api/v1/app-admin/${encodeURIComponent(appKey)}/publishing/org-unit/${encodeURIComponent(orgUnitId)}`,
+          { enabled }
+        ),
     };
 
     this.ai = {
@@ -1934,7 +2110,8 @@ export class FyraxbaseClient {
   private async buildHeaders(
     accept: string,
     hasBody: boolean,
-    omitWorkloadAuthorityHeaders = false
+    omitWorkloadAuthorityHeaders = false,
+    preserveSessionScopeHeader = false
   ): Promise<Record<string, string>> {
     const headers: Record<string, string> = {
       Accept: accept,
@@ -1952,6 +2129,9 @@ export class FyraxbaseClient {
     if (omitWorkloadAuthorityHeaders) {
       for (const key of Object.keys(headers)) {
         const lower = key.toLowerCase();
+        if (preserveSessionScopeHeader && lower === "x-fyraxbase-session-scope") {
+          continue;
+        }
         if (
           lower.startsWith("x-tenant-") ||
           lower.startsWith("x-workspace-") ||
@@ -1976,17 +2156,93 @@ export class FyraxbaseClient {
     return headers;
   }
 
+  private hasAuthorizationHeader(headers: Record<string, string>): boolean {
+    return Object.entries(headers).some(
+      ([key, value]) => key.toLowerCase() === "authorization" && Boolean(value.trim())
+    );
+  }
+
+  private isRefreshExcludedPath(path: string): boolean {
+    const pathname = path.split("?")[0].replace(/\/+$/, "");
+    return (
+      pathname === "/api/v1/auth/login" ||
+      pathname === "/api/v1/auth/refresh" ||
+      pathname === "/api/v1/auth/logout"
+    );
+  }
+
+  private resolveSessionScopeHeader(
+    headers?: Record<string, string>,
+    extraHeaders?: Record<string, string>
+  ): string | undefined {
+    for (const source of [extraHeaders, headers, this.defaultHeaders]) {
+      if (!source) continue;
+      for (const [key, value] of Object.entries(source)) {
+        if (key.toLowerCase() === "x-fyraxbase-session-scope" && value.trim()) {
+          return value.trim();
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private refreshCookieSessionSingleFlight(sessionScope?: string): Promise<boolean> {
+    let scopeMap = inFlightCookieRefreshes.get(this.fetchScopeKey);
+    if (!scopeMap) {
+      scopeMap = new Map<string, Promise<boolean>>();
+      inFlightCookieRefreshes.set(this.fetchScopeKey, scopeMap);
+    }
+    const flightKey = `${this.baseUrl}|${sessionScope ?? ""}`;
+    const existing = scopeMap.get(flightKey);
+    if (existing) {
+      return existing;
+    }
+
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+    };
+    if (sessionScope) {
+      headers["X-Fyraxbase-Session-Scope"] = sessionScope;
+    }
+
+    const run = async (): Promise<boolean> => {
+      try {
+        const res = await this.fetchImpl(`${this.baseUrl}/api/v1/auth/refresh`, {
+          method: "POST",
+          headers,
+          credentials: "include",
+        });
+        res.body?.cancel?.().catch(() => {});
+        return res.ok;
+      } catch {
+        return false;
+      }
+    };
+
+    const refreshPromise = run().finally(() => {
+      if (scopeMap.get(flightKey) === refreshPromise) {
+        scopeMap.delete(flightKey);
+      }
+    });
+
+    scopeMap.set(flightKey, refreshPromise);
+    return refreshPromise;
+  }
+
   private async requestJson<T>(
     method: string,
     path: string,
     body?: unknown,
     omitWorkloadAuthorityHeaders = false,
-    extraHeaders?: Record<string, string>
+    extraHeaders?: Record<string, string>,
+    allowRefresh = true
   ): Promise<T> {
+    const preserveSessionScope = !path.startsWith("/api/v1/resources/");
     const headers = await this.buildHeaders(
       "application/json",
       body !== undefined,
-      omitWorkloadAuthorityHeaders
+      omitWorkloadAuthorityHeaders,
+      preserveSessionScope
     );
     if (extraHeaders) {
       Object.assign(headers, extraHeaders);
@@ -1997,6 +2253,28 @@ export class FyraxbaseClient {
       body: body !== undefined ? JSON.stringify(body) : undefined,
       ...(this.credentials ? { credentials: this.credentials } : {}),
     });
+
+    if (
+      response.status === 401 &&
+      allowRefresh &&
+      this.credentials === "include" &&
+      !this.hasAuthorizationHeader(headers) &&
+      !this.isRefreshExcludedPath(path)
+    ) {
+      const sessionScope = this.resolveSessionScopeHeader(headers, extraHeaders);
+      const refreshed = await this.refreshCookieSessionSingleFlight(sessionScope);
+      if (refreshed) {
+        response.body?.cancel?.().catch(() => {});
+        return this.requestJson<T>(
+          method,
+          path,
+          body,
+          omitWorkloadAuthorityHeaders,
+          extraHeaders,
+          false
+        );
+      }
+    }
 
     if (!response.ok) {
       throw await this.toApiError(response);

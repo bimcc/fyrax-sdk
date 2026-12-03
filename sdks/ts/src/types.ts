@@ -177,6 +177,8 @@ export interface Workspace {
   name: string;
   type?: string;
   status?: string;
+  ownerOrgUnitId?: string;
+  parentWorkspaceId?: string;
   updatedAt?: string;
   apps?: string[];
   roles?: string[];
@@ -187,12 +189,20 @@ export interface CreateWorkspaceInput {
   code: string;
   name: string;
   type?: string;
+  ownerOrgUnitId?: string;
+  parentWorkspaceId?: string;
+  clearOwnerOrgUnit?: boolean;
+  clearParentWorkspace?: boolean;
 }
 
 export interface UpdateWorkspaceInput {
   name: string;
   type?: string;
   expectedUpdatedAt: string;
+  ownerOrgUnitId?: string;
+  parentWorkspaceId?: string;
+  clearOwnerOrgUnit?: boolean;
+  clearParentWorkspace?: boolean;
 }
 
 export interface WorkspaceRoleAssignment {
@@ -1785,4 +1795,181 @@ export interface PersonalIdentitiesResponse {
       orgs: PublicEnterpriseWeComOrgOption[];
     };
   };
+}
+
+// --- Tenant Governance Profile, Dual-Axis App Publishing & Level 3 App Admin Delegation ---
+
+export interface WorkspaceAppPublishingEntry {
+  workspaceId: string;
+  appKey: string;
+  enabled: boolean;
+  updatedAt?: string;
+}
+
+export interface OrgUnitAppPublishingEntry {
+  orgUnitId: string;
+  appKey: string;
+  enabled: boolean;
+  updatedAt?: string;
+}
+
+export interface TenantAppPublishingSnapshot {
+  workspaceApps: WorkspaceAppPublishingEntry[];
+  orgUnitApps: OrgUnitAppPublishingEntry[];
+}
+
+export interface TenantAppPublishingQuery {
+  appKey?: string;
+  orgUnitId?: string;
+}
+
+export interface TenantByocCapabilities {
+  ai_model: boolean;
+  storage: boolean;
+  mail: boolean;
+  sms: boolean;
+}
+
+export interface TenantGovernanceProfile {
+  tenantId?: string;
+  workspacesEnabled: boolean;
+  organizationsEnabled: boolean;
+  customAppPoolEnabled: boolean;
+  externalCollabEnabled: boolean;
+  defaultResources: Record<string, string>;
+  appResourceOverrides: Record<string, Record<string, string>>;
+  byocCapabilities: TenantByocCapabilities;
+  authOverrideAllowed: boolean;
+  updatedAt?: string;
+}
+
+export interface UpdateTenantGovernanceProfileInput {
+  workspacesEnabled?: boolean;
+  organizationsEnabled?: boolean;
+  customAppPoolEnabled?: boolean;
+  externalCollabEnabled?: boolean;
+  defaultResources?: Record<string, string>;
+  appResourceOverrides?: Record<string, Record<string, string>>;
+  byocCapabilities?: Partial<TenantByocCapabilities>;
+  authOverrideAllowed?: boolean;
+  expectedUpdatedAt?: string;
+}
+
+export type AppAdminScopeMode = "all_orgs" | "selected_orgs";
+
+export interface AppAdminDelegation {
+  id: string;
+  tenantId: string;
+  appKey: string;
+  userId: string;
+  username?: string;
+  displayName?: string;
+  email?: string;
+  scopeMode: AppAdminScopeMode | string;
+  scopedOrgUnitIds: string[];
+  orgStructureKey?: string;
+  canManageModules: boolean;
+  canManageRoles: boolean;
+  canManagePublishing: boolean;
+  status: "active" | "revoked" | string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface UpsertAppAdminInput {
+  appKey: string;
+  userId: string;
+  scopeMode?: AppAdminScopeMode | string;
+  scopedOrgUnitIds?: string[];
+  orgStructureKey?: string;
+  canManageModules?: boolean;
+  canManageRoles?: boolean;
+  canManagePublishing?: boolean;
+  status?: "active" | "revoked" | string;
+}
+
+export interface DeleteAppAdminResult {
+  id: string;
+  status: string;
+}
+
+export interface AppAdminResourceReadiness {
+  resourceType: string;
+  mode: string;
+  status: "ready" | "unconfigured" | string;
+  source: "tenant_default" | "app_override" | "platform_managed" | "none" | string;
+}
+
+export interface AppAdminPermissionDefinition {
+  key: string;
+  scope?: string;
+  description?: string;
+}
+
+export interface AppAdminOverviewStats {
+  orgUnitCount: number;
+  workspaceCount: number;
+  publishedOrgUnitCount: number;
+  publishedWorkspaceCount: number;
+  roleCount: number;
+  memberCount: number;
+}
+
+export interface AppAdminOverview {
+  appKey: string;
+  displayName?: string;
+  version?: string;
+  status?: string;
+  scopeMode: AppAdminScopeMode | string;
+  scopedOrgUnitIds: string[];
+  canManageModules: boolean;
+  canManageRoles: boolean;
+  canManagePublishing: boolean;
+  availablePermissions: AppAdminPermissionDefinition[];
+  stats: AppAdminOverviewStats;
+  resourceReadiness: AppAdminResourceReadiness[];
+}
+
+export interface AppAdminRole {
+  id: string;
+  name: string;
+  displayName?: string;
+  description?: string;
+  permissions: string[];
+  memberCount?: number;
+  updatedAt?: string;
+}
+
+export interface CreateAppAdminRoleInput {
+  name: string;
+  description?: string;
+  permissions: string[];
+}
+
+export interface UpdateAppAdminRoleInput {
+  name?: string;
+  description?: string;
+  permissions?: string[];
+}
+
+export interface DeleteAppAdminRoleResult {
+  id: string;
+  deleted: boolean;
+}
+
+export interface AppAdminMember {
+  userId: string;
+  username: string;
+  displayName?: string;
+  email?: string;
+  orgUnitIds: string[];
+  roleIds: string[];
+  roleNames: string[];
+}
+
+export interface SetAppAdminMemberRolesResult {
+  userId: string;
+  appKey: string;
+  roleIds: string[];
+  roleNames: string[];
 }
