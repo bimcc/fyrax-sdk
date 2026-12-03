@@ -2371,3 +2371,236 @@ test("Final Governance APIs: Workspace hierarchy/disable, dual-axis app publishi
   assert.deepEqual(requests[18].body, { enabled: true });
   assert.deepEqual(requests[19].body, { enabled: false });
 });
+
+test("Dual-Mode SaaS: tenantKind filtering, self-service createTeamTenant, personal/enterprise listMyTenants & switchTenant, and maxCollaborators governance profile", async () => {
+  assert.ok(OPENAPI_V2_CORE_PATH_COUNT >= 173);
+
+  const requests = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://cp.example.com",
+    token: "tok_dual_saas",
+    tenantId: "ten-personal-1",
+    workspaceId: "ws-personal-1",
+    fetch: async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      const method = init.method ?? "GET";
+      const pathWithQuery = `${parsed.pathname}${parsed.search}`;
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({ method, path: pathWithQuery, headers: init.headers ?? {}, body });
+
+      if (parsed.pathname === "/api/v1/platform/tenants" && method === "GET") {
+        const kind = parsed.searchParams.get("tenantKind");
+        const allItems = [
+          {
+            id: "ten-ent-1",
+            code: "acme-studio",
+            name: "Acme Studio",
+            status: "active",
+            tenantKind: "enterprise",
+            planCode: "enterprise",
+          },
+          {
+            id: "ten-personal-1",
+            code: "u-alice",
+            name: "Alice Personal Space",
+            status: "active",
+            tenantKind: "personal",
+            ownerUserId: 101,
+            planCode: "personal_free",
+          },
+        ];
+        const filtered =
+          kind && kind !== "all" ? allItems.filter((t) => t.tenantKind === kind) : allItems;
+        return jsonResponse({ items: filtered, total: filtered.length });
+      }
+      if (parsed.pathname === "/api/v1/tenant/create-team" && method === "POST") {
+        const template = body.template ?? "enterprise_full";
+        return jsonResponse(
+          {
+            tenantId: "ten-team-new",
+            tenantCode: body.code ?? "acme-studio",
+            tenantName: body.name,
+            tenantKind: "enterprise",
+            ...(template === "crm_no_workspace" ? {} : { workspaceId: "ws-team-default" }),
+            template,
+            createdAt: "2026-12-03T12:00:00Z",
+          },
+          201
+        );
+      }
+      if (parsed.pathname === "/api/v1/auth/tenants" && method === "GET") {
+        return jsonResponse({
+          activeTenantId: "ten-personal-1",
+          homeTenantId: "ten-personal-1",
+          items: [
+            {
+              tenantId: "ten-personal-1",
+              tenantCode: "u-alice",
+              tenantName: "Alice Personal Space",
+              tenantKind: "personal",
+              membershipType: "home",
+              status: "active",
+              workspaceCount: 1,
+              active: true,
+            },
+            {
+              tenantId: "ten-team-new",
+              tenantCode: "acme-studio",
+              tenantName: "Acme Studio",
+              tenantKind: "enterprise",
+              membershipType: "guest",
+              status: "active",
+              workspaceCount: 1,
+              active: false,
+            },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/switch-tenant" && method === "POST") {
+        return jsonResponse({
+          authenticated: true,
+          activeTenantId: body.tenantId,
+          homeTenantId: "ten-personal-1",
+          tenantKind: "enterprise",
+          membershipType: "guest",
+          user: {
+            id: 101,
+            username: "alice",
+            displayName: "Alice",
+            tenantId: body.tenantId,
+            tenantCode: "acme-studio",
+            tenantKind: "enterprise",
+            homeTenantId: "ten-personal-1",
+            membershipType: "guest",
+            scope: "tenant",
+            roles: ["tenant_admin"],
+            permissions: ["workspaces.read", "settings.write"],
+          },
+          session: { expiresAt: "2026-12-04T12:00:00Z", scope: "tenant" },
+        });
+      }
+      if (parsed.pathname === "/api/v1/tenant/governance-profile" && method === "GET") {
+        return jsonResponse({
+          tenantId: "ten-personal-1",
+          tenantKind: "personal",
+          maxCollaborators: 3,
+          workspacesEnabled: false,
+          organizationsEnabled: false,
+          customAppPoolEnabled: false,
+          externalCollabEnabled: true,
+          defaultResources: { ai_model: "prov-platform-ai" },
+          appResourceOverrides: {},
+          byocCapabilities: { ai_model: false, storage: false, mail: false, sms: false },
+          authOverrideAllowed: false,
+          updatedAt: "2026-12-03T12:00:00Z",
+        });
+      }
+      if (parsed.pathname === "/api/v1/tenant/governance-profile" && method === "PUT") {
+        return jsonResponse({
+          tenantId: "ten-personal-1",
+          tenantKind: "personal",
+          maxCollaborators: body.maxCollaborators ?? 3,
+          workspacesEnabled: body.workspacesEnabled ?? false,
+          organizationsEnabled: body.organizationsEnabled ?? false,
+          customAppPoolEnabled: body.customAppPoolEnabled ?? false,
+          externalCollabEnabled: body.externalCollabEnabled ?? true,
+          defaultResources: { ai_model: "prov-platform-ai" },
+          appResourceOverrides: {},
+          byocCapabilities: { ai_model: false, storage: false, mail: false, sms: false },
+          authOverrideAllowed: false,
+          updatedAt: "2026-12-03T12:05:00Z",
+        });
+      }
+      return jsonResponse({ code: "not_found", message: `Unexpected ${method} ${pathWithQuery}` }, 404);
+    },
+  });
+
+  // 1. Platform tenant listing with tenantKind filter
+  const allTenants = await client.iam.listTenants({ tenantKind: "all" });
+  assert.equal(allTenants.items.length, 2);
+
+  const enterpriseTenants = await client.iam.listTenants({ tenantKind: "enterprise" });
+  assert.equal(enterpriseTenants.items.length, 1);
+  assert.equal(enterpriseTenants.items[0].tenantKind, "enterprise");
+
+  const personalTenants = await client.iam.listTenants({
+    search: "alice",
+    tenantKind: "personal",
+    limit: 10,
+  });
+  assert.equal(personalTenants.items.length, 1);
+  assert.equal(personalTenants.items[0].tenantKind, "personal");
+  assert.equal(personalTenants.items[0].ownerUserId, 101);
+
+  // 2. Self-service createTeamTenant
+  const createdFull = await client.iam.createTeamTenant({
+    name: "Acme Studio",
+    code: "acme-studio",
+    template: "enterprise_full",
+  });
+  assert.equal(createdFull.tenantId, "ten-team-new");
+  assert.equal(createdFull.tenantCode, "acme-studio");
+  assert.equal(createdFull.tenantName, "Acme Studio");
+  assert.equal(createdFull.tenantKind, "enterprise");
+  assert.equal(createdFull.workspaceId, "ws-team-default");
+  assert.equal(createdFull.template, "enterprise_full");
+  assert.equal(createdFull.createdAt, "2026-12-03T12:00:00Z");
+
+  const createdCrm = await client.iam.createTeamTenant({
+    name: "Quick CRM",
+    template: "crm_no_workspace",
+  });
+  assert.equal(createdCrm.tenantKind, "enterprise");
+  assert.equal(createdCrm.workspaceId, undefined);
+  assert.equal(createdCrm.template, "crm_no_workspace");
+
+  // 3. listMyTenants & switchTenant with tenantKind
+  const myTenants = await client.iam.listMyTenants();
+  assert.equal(myTenants.items[0].tenantKind, "personal");
+  assert.equal(myTenants.items[1].tenantKind, "enterprise");
+
+  const switched = await client.iam.switchTenant("ten-team-new");
+  assert.equal(switched.activeTenantId, "ten-team-new");
+  assert.equal(switched.tenantKind, "enterprise");
+  assert.equal(switched.user.tenantKind, "enterprise");
+
+  // 4. TenantGovernanceProfile tenantKind & maxCollaborators
+  const profile = await client.iam.getTenantGovernanceProfile();
+  assert.equal(profile.tenantKind, "personal");
+  assert.equal(profile.maxCollaborators, 3);
+
+  const updatedProfile = await client.iam.updateTenantGovernanceProfile({
+    maxCollaborators: 8,
+    externalCollabEnabled: true,
+  });
+  assert.equal(updatedProfile.tenantKind, "personal");
+  assert.equal(updatedProfile.maxCollaborators, 8);
+
+  assert.deepEqual(
+    requests.map((r) => `${r.method} ${r.path}`),
+    [
+      "GET /api/v1/platform/tenants?tenantKind=all",
+      "GET /api/v1/platform/tenants?tenantKind=enterprise",
+      "GET /api/v1/platform/tenants?search=alice&tenantKind=personal&limit=10",
+      "POST /api/v1/tenant/create-team",
+      "POST /api/v1/tenant/create-team",
+      "GET /api/v1/auth/tenants",
+      "POST /api/v1/auth/switch-tenant",
+      "GET /api/v1/tenant/governance-profile",
+      "PUT /api/v1/tenant/governance-profile",
+    ]
+  );
+  assert.deepEqual(requests[3].body, {
+    name: "Acme Studio",
+    code: "acme-studio",
+    template: "enterprise_full",
+  });
+  assert.deepEqual(requests[4].body, {
+    name: "Quick CRM",
+    template: "crm_no_workspace",
+  });
+  assert.deepEqual(requests[8].body, {
+    maxCollaborators: 8,
+    externalCollabEnabled: true,
+  });
+});

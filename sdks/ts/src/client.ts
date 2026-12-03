@@ -33,6 +33,8 @@ import {
   type CreateProviderBindingInput,
   type CreateProviderInstanceInput,
   type CreateRoleInput,
+  type CreateTeamTenantInput,
+  type CreateTeamTenantResult,
   type CreateTenantInput,
   type CreateWorkspaceInput,
   type CreateWorkspaceRoleInput,
@@ -75,6 +77,7 @@ import {
   type PlatformSmsAuthConfigUpdateInput,
   type PlatformSmsConfigResponse,
   type PlatformSmsTestResponse,
+  type PlatformTenantQuery,
   type PlatformTenantUserQuery,
   type PortalExternalApp,
   type ProviderBindingItem,
@@ -334,13 +337,9 @@ export class FyraxbaseClient {
     getCurrentTenant: () => Promise<CurrentTenantResponse>;
     getAuthContext: () => Promise<AuthContextPortV1>;
     issueConsumerContext: (input: ConsumerContextRequest) => Promise<ConsumerContextResponse>;
-    listTenants: (query?: {
-      search?: string;
-      status?: string;
-      limit?: number;
-      offset?: number;
-    }) => Promise<ListResponse<Tenant>>;
+    listTenants: (query?: PlatformTenantQuery) => Promise<ListResponse<Tenant>>;
     createTenant: (input: CreateTenantInput) => Promise<Tenant>;
+    createTeamTenant: (input: CreateTeamTenantInput) => Promise<CreateTeamTenantResult>;
     updateTenant: (tenantCode: string, input: UpdatePlatformTenantInput) => Promise<Tenant>;
     suspendTenant: (tenantCode: string, expectedUpdatedAt: string) => Promise<Record<string, unknown>>;
     resumeTenant: (tenantCode: string, expectedUpdatedAt: string) => Promise<Record<string, unknown>>;
@@ -822,6 +821,7 @@ export class FyraxbaseClient {
         const qs = new URLSearchParams();
         if (query?.search) qs.set("search", query.search);
         if (query?.status) qs.set("status", query.status);
+        if (query?.tenantKind) qs.set("tenantKind", query.tenantKind);
         if (query?.limit !== undefined) qs.set("limit", String(query.limit));
         if (query?.offset !== undefined) qs.set("offset", String(query.offset));
         const suffix = qs.toString() ? `?${qs.toString()}` : "";
@@ -838,6 +838,8 @@ export class FyraxbaseClient {
           "Idempotency-Key": idem,
         });
       },
+      createTeamTenant: (input) =>
+        this.requestJson<CreateTeamTenantResult>("POST", "/api/v1/tenant/create-team", input),
       updateTenant: (tenantCode, input) =>
         this.requestJson<Tenant>(
           "PUT",

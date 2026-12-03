@@ -37,6 +37,8 @@ export interface ListResponse<T> {
 
 // --- IAM Core (maps to /api/v1/auth/*, /api/v1/tenant/current, /api/v1/platform/tenants, /api/v1/identity/*, /api/v1/workspaces, /api/v1/org-structures) ---
 
+export type TenantKind = "enterprise" | "personal";
+
 export interface CurrentTenantResponse {
   deploymentMode: string;
   tenantMode: string;
@@ -48,6 +50,7 @@ export interface CurrentTenantResponse {
     code: string;
     name: string;
     status: string;
+    tenantKind?: TenantKind;
   };
   actor: {
     id: string;
@@ -86,10 +89,38 @@ export interface Tenant {
   code: string;
   name: string;
   status: string;
+  tenantKind?: TenantKind;
+  ownerUserId?: number;
   planCode?: string;
   description?: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface PlatformTenantQuery {
+  search?: string;
+  status?: string;
+  tenantKind?: "all" | TenantKind;
+  limit?: number;
+  offset?: number;
+}
+
+export type CreateTeamTenantTemplate = "enterprise_full" | "crm_no_workspace" | "minimal";
+
+export interface CreateTeamTenantInput {
+  name: string;
+  code?: string;
+  template?: CreateTeamTenantTemplate;
+}
+
+export interface CreateTeamTenantResult {
+  tenantId: string;
+  tenantCode: string;
+  tenantName: string;
+  tenantKind: "enterprise";
+  workspaceId?: string;
+  template: string;
+  createdAt?: string;
 }
 
 export interface CreateTenantInput {
@@ -436,6 +467,7 @@ export interface AuthUser {
   avatarSource?: string;
   tenantId?: string;
   tenantCode?: string;
+  tenantKind?: TenantKind;
   homeTenantId?: string;
   membershipType?: "home" | "guest" | string;
   appKey?: string;
@@ -1614,6 +1646,7 @@ export interface UserTenantMembership {
   tenantId: string;
   tenantCode: string;
   tenantName: string;
+  tenantKind?: TenantKind;
   membershipType: "home" | "guest" | string;
   status: "active" | "suspended" | "revoked" | string;
   workspaceCount: number;
@@ -1630,6 +1663,7 @@ export interface SwitchTenantResponse {
   authenticated: boolean;
   activeTenantId: string;
   homeTenantId: string;
+  tenantKind?: TenantKind;
   membershipType: "home" | "guest" | string;
   user: AuthUser;
   session?: AuthSessionSummary;
@@ -1832,6 +1866,8 @@ export interface TenantByocCapabilities {
 
 export interface TenantGovernanceProfile {
   tenantId?: string;
+  tenantKind?: TenantKind;
+  maxCollaborators?: number;
   workspacesEnabled: boolean;
   organizationsEnabled: boolean;
   customAppPoolEnabled: boolean;
@@ -1844,6 +1880,7 @@ export interface TenantGovernanceProfile {
 }
 
 export interface UpdateTenantGovernanceProfileInput {
+  maxCollaborators?: number;
   workspacesEnabled?: boolean;
   organizationsEnabled?: boolean;
   customAppPoolEnabled?: boolean;

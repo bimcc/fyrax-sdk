@@ -230,18 +230,61 @@ paths:
               schema:
                 $ref: "#/components/schemas/CurrentTenantResponse"
 
+  /api/v1/tenant/create-team:
+    post:
+      tags: [IAM Core]
+      operationId: createTeamTenant
+      summary: Self-service creation of a new enterprise/team tenant for the authenticated user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTeamTenantRequest"
+      responses:
+        "201":
+          description: Enterprise/team tenant created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateTeamTenantResponse"
+
   /api/v1/platform/tenants:
     get:
       tags: [IAM Core]
       operationId: listPlatformTenants
       summary: List platform tenants
+      parameters:
+        - name: search
+          in: query
+          required: false
+          schema: { type: string }
+        - name: status
+          in: query
+          required: false
+          schema: { type: string }
+        - name: tenantKind
+          in: query
+          required: false
+          description: Filter tenants by dual-mode SaaS tenant kind (all, enterprise, or personal)
+          schema:
+            type: string
+            enum: [all, enterprise, personal]
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer }
       responses:
         "200":
           description: Tenant directory
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ListResponse"
+                $ref: "#/components/schemas/TenantListResponse"
     post:
       tags: [IAM Core]
       operationId: createPlatformTenant
@@ -3495,6 +3538,8 @@ components:
         avatarSource: { type: string }
         tenantId: { type: string }
         tenantCode: { type: string }
+        tenantKind:
+          $ref: "#/components/schemas/TenantKind"
         homeTenantId: { type: string }
         membershipType: { type: string, enum: [home, guest] }
         appKey: { type: string }
@@ -3544,6 +3589,34 @@ components:
         tenantId: { type: string }
         workspaceId: { type: string }
         appKey: { type: string }
+    TenantKind:
+      type: string
+      enum: [enterprise, personal]
+    Tenant:
+      type: object
+      required: [id, code, name, status]
+      properties:
+        id: { type: string }
+        code: { type: string }
+        name: { type: string }
+        status: { type: string }
+        tenantKind:
+          $ref: "#/components/schemas/TenantKind"
+        ownerUserId: { type: integer }
+        planCode: { type: string }
+        description: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    TenantListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Tenant"
+        total: { type: integer }
+        hasMore: { type: boolean }
     CurrentTenantResponse:
       type: object
       properties:
@@ -3559,6 +3632,8 @@ components:
             code: { type: string }
             name: { type: string }
             status: { type: string }
+            tenantKind:
+              $ref: "#/components/schemas/TenantKind"
         actor:
           type: object
           properties:
@@ -3576,6 +3651,26 @@ components:
       properties:
         code: { type: string }
         name: { type: string }
+    CreateTeamTenantRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        code: { type: string }
+        template:
+          type: string
+          enum: [enterprise_full, crm_no_workspace, minimal]
+    CreateTeamTenantResponse:
+      type: object
+      required: [tenantId, tenantCode, tenantName, tenantKind, template]
+      properties:
+        tenantId: { type: string }
+        tenantCode: { type: string }
+        tenantName: { type: string }
+        tenantKind: { type: string, const: enterprise }
+        workspaceId: { type: string }
+        template: { type: string }
+        createdAt: { type: string, format: date-time }
     CreateUserRequest:
       type: object
       required: [username, password]
@@ -4765,6 +4860,8 @@ components:
         tenantId: { type: string }
         tenantCode: { type: string }
         tenantName: { type: string }
+        tenantKind:
+          $ref: "#/components/schemas/TenantKind"
         membershipType: { type: string, enum: [home, guest] }
         status: { type: string, enum: [active, suspended, revoked] }
         workspaceCount: { type: integer }
@@ -4791,6 +4888,8 @@ components:
         authenticated: { type: boolean }
         activeTenantId: { type: string }
         homeTenantId: { type: string }
+        tenantKind:
+          $ref: "#/components/schemas/TenantKind"
         membershipType: { type: string, enum: [home, guest] }
         user:
           $ref: "#/components/schemas/AuthUser"
@@ -4964,6 +5063,9 @@ components:
         - authOverrideAllowed
       properties:
         tenantId: { type: string }
+        tenantKind:
+          $ref: "#/components/schemas/TenantKind"
+        maxCollaborators: { type: integer }
         workspacesEnabled: { type: boolean }
         organizationsEnabled: { type: boolean }
         customAppPoolEnabled: { type: boolean }
@@ -4983,6 +5085,7 @@ components:
     UpdateTenantGovernanceProfileRequest:
       type: object
       properties:
+        maxCollaborators: { type: integer }
         workspacesEnabled: { type: boolean }
         organizationsEnabled: { type: boolean }
         customAppPoolEnabled: { type: boolean }
