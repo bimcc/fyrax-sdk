@@ -1,6 +1,7 @@
 import { parseAIStream } from "./ai-stream.js";
 import {
   FyraxbaseApiError,
+  type AccessibleWorkspacesOverview,
   type AddOrgUnitMemberInput,
   type AddWorkspaceTeamMemberInput,
   type AIInferenceMessage,
@@ -39,6 +40,8 @@ import {
   type CreateTenantInput,
   type CreateWorkspaceInput,
   type CreateWorkspaceRoleInput,
+  type CreateWorkspaceScopedInvitationInput,
+  type CreateWorkspaceScopedInvitationResult,
   type CurrentTenantResponse,
   type DeleteAppAdminResult,
   type DeleteAppAdminRoleResult,
@@ -47,6 +50,7 @@ import {
   type DesktopSessionItem,
   type DesktopTokenExchangeInput,
   type DesktopTokenExchangeResponse,
+  type DiscoverableExternalWorkspace,
   type ExternalModule,
   type ExternalNotificationItem,
   type ExternalOrg,
@@ -140,22 +144,26 @@ import {
   type UpdateTenantGovernanceProfileInput,
   type UpsertAppAdminInput,
   type UpsertExternalOrgInput,
+  type UpsertWorkspaceExternalLinkInput,
   type UpsertWorkspaceTeamInput,
   type UserSessionRevocationResult,
   type UpdatePersonalProfileInput,
   type UpdateProviderBindingInput,
   type UpdateProviderInstanceInput,
   type UpdateRoleInput,
+  type UpdateWorkspaceHierarchyInput,
   type UpdateWorkspaceInput,
   type UsageReport,
   type UserTenantMembershipsResponse,
   type Workspace,
   type WorkspaceAppPublishingEntry,
+  type WorkspaceExternalLink,
   type WorkspaceExternalOrgBindingResult,
   type WorkspaceMember,
   type WorkspacePermissionDefinition,
   type WorkspaceResourceBinding,
   type WorkspaceRole,
+  type WorkspaceScopedInvitation,
   type WorkspaceTeam,
   type WorkspaceTeamMember,
 } from "./types.js";
@@ -409,6 +417,10 @@ export class FyraxbaseClient {
     listWorkspaces: () => Promise<ListResponse<Workspace>>;
     createWorkspace: (input: CreateWorkspaceInput) => Promise<Workspace>;
     updateWorkspace: (workspaceId: string, input: UpdateWorkspaceInput) => Promise<Workspace>;
+    updateWorkspaceHierarchy: (
+      workspaceId: string,
+      input: UpdateWorkspaceHierarchyInput
+    ) => Promise<Workspace>;
     archiveWorkspace: (workspaceId: string, expectedUpdatedAt: string) => Promise<Workspace>;
     listWorkspaceMembers: (workspaceId: string) => Promise<{ members: WorkspaceMember[] }>;
     addWorkspaceMember: (workspaceId: string, userId: string) => Promise<WorkspaceMember>;
@@ -622,7 +634,23 @@ export class FyraxbaseClient {
       externalOrgId: string,
       enabled: boolean
     ) => Promise<WorkspaceExternalOrgBindingResult>;
-    listMyManagedWorkspaces: () => Promise<ListResponse<ManagedWorkspaceSummary>>;
+    listMyManagedWorkspaces: () => Promise<
+      ListResponse<ManagedWorkspaceSummary> & { isTenantAdmin?: boolean }
+    >;
+    listMyAccessibleWorkspaces: () => Promise<AccessibleWorkspacesOverview>;
+    listWorkspaceExternalLinks: () => Promise<ListResponse<WorkspaceExternalLink>>;
+    discoverExternalWorkspaces: () => Promise<ListResponse<DiscoverableExternalWorkspace>>;
+    createWorkspaceExternalLink: (
+      input: UpsertWorkspaceExternalLinkInput
+    ) => Promise<WorkspaceExternalLink>;
+    deleteWorkspaceExternalLink: (id: string) => Promise<{ deleted: boolean; id: string }>;
+    listWorkspaceScopedInvitations: (
+      workspaceId: string
+    ) => Promise<ListResponse<WorkspaceScopedInvitation> & { workspaceId?: string }>;
+    createWorkspaceScopedInvitation: (
+      workspaceId: string,
+      input: CreateWorkspaceScopedInvitationInput
+    ) => Promise<CreateWorkspaceScopedInvitationResult>;
     listWorkspaceTeams: (
       workspaceId: string
     ) => Promise<{ workspaceId: string; items: WorkspaceTeam[] }>;
@@ -1056,6 +1084,12 @@ export class FyraxbaseClient {
         this.requestJson<Workspace>(
           "PUT",
           `/api/v1/workspaces/${encodeURIComponent(workspaceId)}`,
+          input
+        ),
+      updateWorkspaceHierarchy: (workspaceId, input) =>
+        this.requestJson<Workspace>(
+          "PATCH",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/hierarchy`,
           input
         ),
       archiveWorkspace: (workspaceId, expectedUpdatedAt) =>
@@ -1690,9 +1724,46 @@ export class FyraxbaseClient {
           { enabled }
         ),
       listMyManagedWorkspaces: () =>
-        this.requestJson<ListResponse<ManagedWorkspaceSummary>>(
+        this.requestJson<ListResponse<ManagedWorkspaceSummary> & { isTenantAdmin?: boolean }>(
           "GET",
           "/api/v1/workspace-admin/my-workspaces"
+        ),
+      listMyAccessibleWorkspaces: () =>
+        this.requestJson<AccessibleWorkspacesOverview>(
+          "GET",
+          "/api/v1/workspace-admin/my-accessible-workspaces"
+        ),
+      listWorkspaceExternalLinks: () =>
+        this.requestJson<ListResponse<WorkspaceExternalLink>>(
+          "GET",
+          "/api/v1/tenant/workspace-external-links"
+        ),
+      discoverExternalWorkspaces: () =>
+        this.requestJson<ListResponse<DiscoverableExternalWorkspace>>(
+          "GET",
+          "/api/v1/tenant/workspace-external-links/discover"
+        ),
+      createWorkspaceExternalLink: (input) =>
+        this.requestJson<WorkspaceExternalLink>(
+          "POST",
+          "/api/v1/tenant/workspace-external-links",
+          input
+        ),
+      deleteWorkspaceExternalLink: (id) =>
+        this.requestJson<{ deleted: boolean; id: string }>(
+          "DELETE",
+          `/api/v1/tenant/workspace-external-links/${encodeURIComponent(id)}`
+        ),
+      listWorkspaceScopedInvitations: (workspaceId) =>
+        this.requestJson<ListResponse<WorkspaceScopedInvitation> & { workspaceId?: string }>(
+          "GET",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/scoped-invitations`
+        ),
+      createWorkspaceScopedInvitation: (workspaceId, input) =>
+        this.requestJson<CreateWorkspaceScopedInvitationResult>(
+          "POST",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/scoped-invitations`,
+          input
         ),
       listWorkspaceTeams: (workspaceId) =>
         this.requestJson<{ workspaceId: string; items: WorkspaceTeam[] }>(

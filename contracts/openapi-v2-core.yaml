@@ -934,6 +934,30 @@ paths:
         "200":
           description: Workspace updated
 
+  /api/v1/workspaces/{id}/hierarchy:
+    patch:
+      tags: [IAM Core]
+      operationId: updateWorkspaceHierarchy
+      summary: Update workspace owner org unit, parent workspace, or delegated managing external organization
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateWorkspaceHierarchyRequest"
+      responses:
+        "200":
+          description: Workspace hierarchy updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Workspace"
+
   /api/v1/workspaces/{id}/archive:
     post:
       tags: [IAM Core]
@@ -3373,6 +3397,120 @@ paths:
               schema:
                 $ref: "#/components/schemas/ManagedWorkspaceSummaryListResponse"
 
+  /api/v1/workspace-admin/my-accessible-workspaces:
+    get:
+      tags: [IAM Core]
+      operationId: listMyAccessibleWorkspaces
+      summary: List managed workspaces, collaborating workspaces, and mounted external workspace links accessible to the current user
+      responses:
+        "200":
+          description: Accessible workspaces overview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessibleWorkspacesOverview"
+
+  /api/v1/tenant/workspace-external-links:
+    get:
+      tags: [IAM Core]
+      operationId: listWorkspaceExternalLinks
+      summary: List cross-tenant federated workspace external links mounted in the current tenant
+      responses:
+        "200":
+          description: Workspace external links list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceExternalLinkListResponse"
+    post:
+      tags: [IAM Core]
+      operationId: createWorkspaceExternalLink
+      summary: Create or update a cross-tenant federated workspace external link mount
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertWorkspaceExternalLinkRequest"
+      responses:
+        "201":
+          description: Workspace external link created or updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceExternalLink"
+
+  /api/v1/tenant/workspace-external-links/discover:
+    get:
+      tags: [IAM Core]
+      operationId: discoverExternalWorkspaces
+      summary: Discover remote tenant workspaces granted to the current tenant or actor that can be mounted as federated links
+      responses:
+        "200":
+          description: Discoverable external workspaces list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiscoverableExternalWorkspaceListResponse"
+
+  /api/v1/tenant/workspace-external-links/{id}:
+    delete:
+      tags: [IAM Core]
+      operationId: deleteWorkspaceExternalLink
+      summary: Remove a local federated workspace external link mount without affecting the remote workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Workspace external link deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteWorkspaceExternalLinkResponse"
+
+  /api/v1/workspaces/{id}/scoped-invitations:
+    get:
+      tags: [IAM Core]
+      operationId: listWorkspaceScopedInvitations
+      summary: List workspace-scoped invitations issued for a workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Workspace-scoped invitations list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceScopedInvitationListResponse"
+    post:
+      tags: [IAM Core]
+      operationId: createWorkspaceScopedInvitation
+      summary: Create a workspace-scoped invitation restricted to non-management roles on this workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateWorkspaceScopedInvitationRequest"
+      responses:
+        "201":
+          description: Workspace-scoped invitation created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CreateWorkspaceScopedInvitationResult"
+
   /api/v1/workspaces/{id}/teams:
     get:
       tags: [IAM Core]
@@ -3937,6 +4075,8 @@ components:
         status: { type: string }
         ownerOrgUnitId: { type: string }
         parentWorkspaceId: { type: string }
+        managingExternalOrgId: { type: string }
+        managingExternalOrgName: { type: string }
         updatedAt: { type: string, format: date-time }
         apps:
           type: array
@@ -3969,6 +4109,15 @@ components:
         parentWorkspaceId: { type: string }
         clearOwnerOrgUnit: { type: boolean }
         clearParentWorkspace: { type: boolean }
+    UpdateWorkspaceHierarchyRequest:
+      type: object
+      properties:
+        ownerOrgUnitId: { type: string }
+        parentWorkspaceId: { type: string }
+        managingExternalOrgId: { type: string }
+        clearOwnerOrgUnit: { type: boolean }
+        clearParentWorkspace: { type: boolean }
+        clearManagingExternalOrg: { type: boolean }
     ArchiveWorkspaceRequest:
       type: object
       required: [expectedUpdatedAt]
@@ -5671,9 +5820,18 @@ components:
         name: { type: string }
         workspaceType: { type: string }
         status: { type: string }
+        accessLevel:
+          $ref: "#/components/schemas/WorkspaceAccessLevel"
         ownerOrgUnitId: { type: string }
         ownerOrgUnitName: { type: string }
         parentWorkspaceId: { type: string }
+        parentWorkspaceName: { type: string }
+        managingExternalOrgId: { type: string }
+        managingExternalOrgName: { type: string }
+        ownerTenantId: { type: string }
+        ownerTenantCode: { type: string }
+        ownerTenantName: { type: string }
+        canDeleteWorkspace: { type: boolean }
         apps:
           type: array
           items: { type: string }
@@ -5691,6 +5849,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ManagedWorkspaceSummary"
+        isTenantAdmin: { type: boolean }
     WorkspaceTeamType:
       type: string
       enum:
@@ -5809,3 +5968,208 @@ components:
       properties:
         deleted: { type: boolean }
         id: { type: string }
+    WorkspaceAccessLevel:
+      type: string
+      enum:
+        - owner
+        - manage
+        - edit
+        - view
+    WorkspaceModuleGrant:
+      type: object
+      required: [appKey, access]
+      properties:
+        appKey: { type: string }
+        moduleKey: { type: string }
+        access:
+          type: string
+          enum: [view, edit, manage]
+    WorkspaceExternalLink:
+      type: object
+      required:
+        - id
+        - tenantId
+        - remoteTenantId
+        - remoteTenantCode
+        - remoteTenantName
+        - remoteWorkspaceId
+        - remoteWorkspaceCode
+        - remoteWorkspaceName
+        - displayName
+        - accessLevel
+        - moduleGrants
+        - status
+        - remoteAccessible
+        - remoteApps
+        - remoteTeamCount
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        parentWorkspaceId: { type: string }
+        parentWorkspaceName: { type: string }
+        remoteTenantId: { type: string }
+        remoteTenantCode: { type: string }
+        remoteTenantName: { type: string }
+        remoteWorkspaceId: { type: string }
+        remoteWorkspaceCode: { type: string }
+        remoteWorkspaceName: { type: string }
+        externalOrgId: { type: string }
+        externalOrgName: { type: string }
+        displayName: { type: string }
+        accessLevel:
+          type: string
+          enum: [view, edit, manage]
+        moduleGrants:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkspaceModuleGrant"
+        notes: { type: string }
+        status: { type: string }
+        remoteAccessible: { type: boolean }
+        remoteApps:
+          type: array
+          items: { type: string }
+        remoteTeamCount: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    WorkspaceExternalLinkListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkspaceExternalLink"
+    UpsertWorkspaceExternalLinkRequest:
+      type: object
+      required: [remoteTenantId, remoteWorkspaceId]
+      properties:
+        parentWorkspaceId: { type: string }
+        remoteTenantId: { type: string }
+        remoteWorkspaceId: { type: string }
+        externalOrgId: { type: string }
+        displayName: { type: string }
+        accessLevel:
+          type: string
+          enum: [view, edit, manage]
+        moduleGrants:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkspaceModuleGrant"
+        notes: { type: string }
+    DeleteWorkspaceExternalLinkResponse:
+      type: object
+      required: [deleted, id]
+      properties:
+        deleted: { type: boolean }
+        id: { type: string }
+    DiscoverableExternalWorkspace:
+      type: object
+      required:
+        - remoteTenantId
+        - remoteTenantCode
+        - remoteTenantName
+        - remoteWorkspaceId
+        - remoteWorkspaceCode
+        - remoteWorkspaceName
+        - grantedAccessLevel
+        - remoteApps
+        - alreadyMounted
+      properties:
+        remoteTenantId: { type: string }
+        remoteTenantCode: { type: string }
+        remoteTenantName: { type: string }
+        remoteWorkspaceId: { type: string }
+        remoteWorkspaceCode: { type: string }
+        remoteWorkspaceName: { type: string }
+        externalOrgId: { type: string }
+        externalOrgName: { type: string }
+        grantedAccessLevel:
+          type: string
+          enum: [view, edit, manage]
+        remoteApps:
+          type: array
+          items: { type: string }
+        alreadyMounted: { type: boolean }
+    DiscoverableExternalWorkspaceListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DiscoverableExternalWorkspace"
+    AccessibleWorkspacesOverview:
+      type: object
+      required:
+        - managed
+        - collaborating
+        - linkedExternal
+      properties:
+        managed:
+          type: array
+          items:
+            $ref: "#/components/schemas/ManagedWorkspaceSummary"
+        collaborating:
+          type: array
+          items:
+            $ref: "#/components/schemas/ManagedWorkspaceSummary"
+        linkedExternal:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkspaceExternalLink"
+        isTenantAdmin: { type: boolean }
+    WorkspaceScopedInvitation:
+      type: object
+      required:
+        - id
+        - tenantId
+        - workspaceId
+        - workspaceRoleKey
+        - accessLevel
+        - tokenPrefix
+        - maxUses
+        - usedCount
+        - status
+        - expiresAt
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        workspaceId: { type: string }
+        workspaceName: { type: string }
+        targetEmail: { type: string }
+        workspaceRoleKey: { type: string }
+        accessLevel: { type: string }
+        tokenPrefix: { type: string }
+        maxUses: { type: integer }
+        usedCount: { type: integer }
+        status: { type: string }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    WorkspaceScopedInvitationListResponse:
+      type: object
+      required: [items]
+      properties:
+        workspaceId: { type: string }
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkspaceScopedInvitation"
+    CreateWorkspaceScopedInvitationRequest:
+      type: object
+      properties:
+        targetEmail: { type: string }
+        workspaceRoleKey: { type: string }
+        maxUses: { type: integer }
+        expiresInHours: { type: integer }
+    CreateWorkspaceScopedInvitationResult:
+      type: object
+      required:
+        - invitation
+        - inviteToken
+        - invitePath
+      properties:
+        invitation:
+          $ref: "#/components/schemas/WorkspaceScopedInvitation"
+        inviteToken: { type: string }
+        invitePath: { type: string }

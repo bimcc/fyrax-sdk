@@ -3103,3 +3103,387 @@ test("R21 ADR-005 Workspace Admin & Project Teams APIs: listMyManagedWorkspaces,
     roleLabel: "engineer",
   });
 });
+
+test("R22 4-Tier Rights, Delegated Managing External Org, Federated External Links & L4 Scoped Invitations APIs", async () => {
+  assert.ok(OPENAPI_V2_CORE_PATH_COUNT >= 187);
+
+  const requests = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    token: "tok_r22_mgr",
+    tenantId: "ten-host-1",
+    fetch: async (url, init) => {
+      const parsed = new URL(String(url));
+      const method = init?.method || "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({
+        method,
+        path: parsed.pathname,
+        query: parsed.search,
+        body,
+        headers: init?.headers || {},
+      });
+
+      if (parsed.pathname === "/api/v1/workspaces/ws-proj-a/hierarchy" && method === "PATCH") {
+        const cleared = Boolean(body?.clearManagingExternalOrg);
+        return jsonResponse({
+          id: "ws-proj-a",
+          tenantId: "ten-host-1",
+          code: "proj-a",
+          name: "Project A",
+          type: "project",
+          status: "active",
+          ownerOrgUnitId: body?.ownerOrgUnitId || "ou-10",
+          parentWorkspaceId: body?.parentWorkspaceId || undefined,
+          managingExternalOrgId: cleared ? undefined : body?.managingExternalOrgId,
+          managingExternalOrgName: cleared ? undefined : "Chongqing Urban Construction Group",
+          updatedAt: "2026-12-04T09:00:00Z",
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/workspace-admin/my-accessible-workspaces" && method === "GET") {
+        return jsonResponse({
+          isTenantAdmin: false,
+          managed: [
+            {
+              workspaceId: "ws-proj-a",
+              code: "proj-a",
+              name: "Project A",
+              workspaceType: "project",
+              status: "active",
+              accessLevel: "manage",
+              ownerOrgUnitId: "ou-10",
+              ownerOrgUnitName: "East Engineering",
+              parentWorkspaceId: "ws-root",
+              parentWorkspaceName: "Flagship Program",
+              managingExternalOrgId: "ext-org-cj",
+              managingExternalOrgName: "Chongqing Urban Construction Group",
+              ownerTenantId: "ten-host-1",
+              ownerTenantCode: "owner-corp",
+              ownerTenantName: "Owner Corp",
+              canDeleteWorkspace: false,
+              apps: ["fyravms", "rafter-pro"],
+              roleKeys: ["workspace_admin"],
+              memberCount: 15,
+              teamCount: 4,
+              externalOrgCount: 2,
+            },
+          ],
+          collaborating: [
+            {
+              workspaceId: "ws-bridge-b",
+              code: "bridge-b",
+              name: "Bridge B",
+              workspaceType: "project",
+              status: "active",
+              accessLevel: "edit",
+              ownerTenantId: "ten-host-1",
+              ownerTenantCode: "owner-corp",
+              ownerTenantName: "Owner Corp",
+              canDeleteWorkspace: false,
+              apps: ["fyravms"],
+              roleKeys: ["editor"],
+              memberCount: 8,
+              teamCount: 2,
+              externalOrgCount: 1,
+            },
+          ],
+          linkedExternal: [
+            {
+              id: "link-1",
+              tenantId: "ten-host-1",
+              parentWorkspaceId: "ws-proj-a",
+              parentWorkspaceName: "Project A",
+              remoteTenantId: "ten-partner-2",
+              remoteTenantCode: "cj-group",
+              remoteTenantName: "Chongqing Urban Construction Group",
+              remoteWorkspaceId: "ws-remote-9",
+              remoteWorkspaceCode: "sec-1",
+              remoteWorkspaceName: "Section 1 EPC",
+              externalOrgId: "ext-org-cj",
+              externalOrgName: "Chongqing Urban Construction Group",
+              displayName: "Section 1 EPC (Mounted)",
+              accessLevel: "view",
+              moduleGrants: [{ appKey: "fyravms", moduleKey: "live-view", access: "view" }],
+              notes: "Read-only owner supervision link",
+              status: "active",
+              remoteAccessible: true,
+              remoteApps: ["fyravms", "cubesite"],
+              remoteTeamCount: 5,
+              createdAt: "2026-12-04T09:05:00Z",
+              updatedAt: "2026-12-04T09:05:00Z",
+            },
+          ],
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/tenant/workspace-external-links" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              id: "link-1",
+              tenantId: "ten-host-1",
+              parentWorkspaceId: "ws-proj-a",
+              parentWorkspaceName: "Project A",
+              remoteTenantId: "ten-partner-2",
+              remoteTenantCode: "cj-group",
+              remoteTenantName: "Chongqing Urban Construction Group",
+              remoteWorkspaceId: "ws-remote-9",
+              remoteWorkspaceCode: "sec-1",
+              remoteWorkspaceName: "Section 1 EPC",
+              externalOrgId: "ext-org-cj",
+              externalOrgName: "Chongqing Urban Construction Group",
+              displayName: "Section 1 EPC (Mounted)",
+              accessLevel: "view",
+              moduleGrants: [{ appKey: "fyravms", moduleKey: "live-view", access: "view" }],
+              status: "active",
+              remoteAccessible: true,
+              remoteApps: ["fyravms", "cubesite"],
+              remoteTeamCount: 5,
+            },
+          ],
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/tenant/workspace-external-links/discover" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              remoteTenantId: "ten-partner-2",
+              remoteTenantCode: "cj-group",
+              remoteTenantName: "Chongqing Urban Construction Group",
+              remoteWorkspaceId: "ws-remote-10",
+              remoteWorkspaceCode: "sec-2",
+              remoteWorkspaceName: "Section 2 EPC",
+              externalOrgId: "ext-org-cj",
+              externalOrgName: "Chongqing Urban Construction Group",
+              grantedAccessLevel: "edit",
+              remoteApps: ["fyravms"],
+              alreadyMounted: false,
+            },
+          ],
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/tenant/workspace-external-links" && method === "POST") {
+        return jsonResponse(
+          {
+            id: "link-2",
+            tenantId: "ten-host-1",
+            parentWorkspaceId: body.parentWorkspaceId,
+            parentWorkspaceName: "Project A",
+            remoteTenantId: body.remoteTenantId,
+            remoteTenantCode: "cj-group",
+            remoteTenantName: "Chongqing Urban Construction Group",
+            remoteWorkspaceId: body.remoteWorkspaceId,
+            remoteWorkspaceCode: "sec-2",
+            remoteWorkspaceName: "Section 2 EPC",
+            externalOrgId: body.externalOrgId,
+            externalOrgName: "Chongqing Urban Construction Group",
+            displayName: body.displayName || "Section 2 EPC",
+            accessLevel: body.accessLevel || "view",
+            moduleGrants: body.moduleGrants || [],
+            notes: body.notes,
+            status: "active",
+            remoteAccessible: true,
+            remoteApps: ["fyravms"],
+            remoteTeamCount: 3,
+            createdAt: "2026-12-04T09:10:00Z",
+            updatedAt: "2026-12-04T09:10:00Z",
+          },
+          201
+        );
+      }
+
+      if (parsed.pathname === "/api/v1/tenant/workspace-external-links/link-2" && method === "DELETE") {
+        return jsonResponse({ deleted: true, id: "link-2" });
+      }
+
+      if (parsed.pathname === "/api/v1/workspaces/ws-proj-a/scoped-invitations" && method === "GET") {
+        return jsonResponse({
+          workspaceId: "ws-proj-a",
+          items: [
+            {
+              id: "inv-ws-1",
+              tenantId: "ten-host-1",
+              workspaceId: "ws-proj-a",
+              workspaceName: "Project A",
+              targetEmail: "supervisor@partner.example",
+              workspaceRoleKey: "viewer",
+              accessLevel: "view",
+              tokenPrefix: "fyra_wsi_ab12",
+              maxUses: 1,
+              usedCount: 0,
+              status: "active",
+              expiresAt: "2026-12-11T09:15:00Z",
+              createdAt: "2026-12-04T09:15:00Z",
+            },
+          ],
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/workspaces/ws-proj-a/scoped-invitations" && method === "POST") {
+        if (body?.workspaceRoleKey === "workspace_admin") {
+          return jsonResponse(
+            {
+              code: "workspace_scoped_invite_role_forbidden",
+              message: "workspace-scoped invitations cannot grant management roles",
+            },
+            403
+          );
+        }
+        return jsonResponse(
+          {
+            invitation: {
+              id: "inv-ws-2",
+              tenantId: "ten-host-1",
+              workspaceId: "ws-proj-a",
+              workspaceName: "Project A",
+              targetEmail: body.targetEmail,
+              workspaceRoleKey: body.workspaceRoleKey || "member",
+              accessLevel: "edit",
+              tokenPrefix: "fyra_wsi_cd34",
+              maxUses: body.maxUses || 1,
+              usedCount: 0,
+              status: "active",
+              expiresAt: "2026-12-07T09:20:00Z",
+              createdAt: "2026-12-04T09:20:00Z",
+            },
+            inviteToken: "fyra_wsi_cd34_secret_token",
+            invitePath: "/join?token=fyra_wsi_cd34_secret_token",
+          },
+          201
+        );
+      }
+
+      return jsonResponse({ code: "not_found", message: `Unexpected ${method} ${parsed.pathname}` }, 404);
+    },
+  });
+
+  // 1. Update workspace hierarchy with delegated managingExternalOrgId & clear
+  const delegatedWs = await client.iam.updateWorkspaceHierarchy("ws-proj-a", {
+    ownerOrgUnitId: "ou-10",
+    managingExternalOrgId: "ext-org-cj",
+  });
+  assert.equal(delegatedWs.id, "ws-proj-a");
+  assert.equal(delegatedWs.managingExternalOrgId, "ext-org-cj");
+  assert.equal(delegatedWs.managingExternalOrgName, "Chongqing Urban Construction Group");
+
+  const clearedWs = await client.iam.updateWorkspaceHierarchy("ws-proj-a", {
+    clearManagingExternalOrg: true,
+  });
+  assert.equal(clearedWs.managingExternalOrgId, undefined);
+
+  // 2. List my accessible workspaces (4-tier overview)
+  const overview = await client.iam.listMyAccessibleWorkspaces();
+  assert.equal(overview.isTenantAdmin, false);
+  assert.equal(overview.managed.length, 1);
+  assert.equal(overview.managed[0].accessLevel, "manage");
+  assert.equal(overview.managed[0].parentWorkspaceName, "Flagship Program");
+  assert.equal(overview.managed[0].managingExternalOrgId, "ext-org-cj");
+  assert.equal(overview.managed[0].ownerTenantCode, "owner-corp");
+  assert.equal(overview.managed[0].canDeleteWorkspace, false);
+  assert.equal(overview.collaborating.length, 1);
+  assert.equal(overview.collaborating[0].accessLevel, "edit");
+  assert.equal(overview.linkedExternal.length, 1);
+  assert.equal(overview.linkedExternal[0].remoteAccessible, true);
+  assert.equal(overview.linkedExternal[0].moduleGrants[0].appKey, "fyravms");
+
+  // 3. List, discover, create (201), and delete (200) federated external links
+  const links = await client.iam.listWorkspaceExternalLinks();
+  assert.equal(links.items.length, 1);
+  assert.equal(links.items[0].remoteWorkspaceCode, "sec-1");
+
+  const discovered = await client.iam.discoverExternalWorkspaces();
+  assert.equal(discovered.items.length, 1);
+  assert.equal(discovered.items[0].grantedAccessLevel, "edit");
+  assert.equal(discovered.items[0].alreadyMounted, false);
+
+  const createdLink = await client.iam.createWorkspaceExternalLink({
+    parentWorkspaceId: "ws-proj-a",
+    remoteTenantId: "ten-partner-2",
+    remoteWorkspaceId: "ws-remote-10",
+    externalOrgId: "ext-org-cj",
+    displayName: "Section 2 EPC (Mounted)",
+    accessLevel: "edit",
+    moduleGrants: [{ appKey: "fyravms", moduleKey: "cameras", access: "edit" }],
+    notes: "Active EPC collaboration",
+  });
+  assert.equal(createdLink.id, "link-2");
+  assert.equal(createdLink.accessLevel, "edit");
+  assert.equal(createdLink.moduleGrants.length, 1);
+  assert.equal(createdLink.remoteTeamCount, 3);
+
+  const deletedLink = await client.iam.deleteWorkspaceExternalLink("link-2");
+  assert.deepEqual(deletedLink, { deleted: true, id: "link-2" });
+
+  // 4. List & create workspace-scoped invitations (L4 non-management whitelist)
+  const scopedInvs = await client.iam.listWorkspaceScopedInvitations("ws-proj-a");
+  assert.equal(scopedInvs.workspaceId, "ws-proj-a");
+  assert.equal(scopedInvs.items.length, 1);
+  assert.equal(scopedInvs.items[0].workspaceRoleKey, "viewer");
+  assert.equal(scopedInvs.items[0].accessLevel, "view");
+
+  const createdInv = await client.iam.createWorkspaceScopedInvitation("ws-proj-a", {
+    targetEmail: "engineer@partner.example",
+    workspaceRoleKey: "editor",
+    maxUses: 3,
+    expiresInHours: 72,
+  });
+  assert.equal(createdInv.invitation.id, "inv-ws-2");
+  assert.equal(createdInv.invitation.workspaceRoleKey, "editor");
+  assert.equal(createdInv.invitation.maxUses, 3);
+  assert.equal(createdInv.inviteToken, "fyra_wsi_cd34_secret_token");
+  assert.equal(createdInv.invitePath, "/join?token=fyra_wsi_cd34_secret_token");
+
+  await assert.rejects(
+    () =>
+      client.iam.createWorkspaceScopedInvitation("ws-proj-a", {
+        workspaceRoleKey: "workspace_admin",
+      }),
+    (err) => {
+      assert.ok(err instanceof FyraxbaseApiError);
+      assert.equal(err.status, 403);
+      assert.equal(err.code, "workspace_scoped_invite_role_forbidden");
+      return true;
+    }
+  );
+
+  assert.deepEqual(
+    requests.map((r) => `${r.method} ${r.path}`),
+    [
+      "PATCH /api/v1/workspaces/ws-proj-a/hierarchy",
+      "PATCH /api/v1/workspaces/ws-proj-a/hierarchy",
+      "GET /api/v1/workspace-admin/my-accessible-workspaces",
+      "GET /api/v1/tenant/workspace-external-links",
+      "GET /api/v1/tenant/workspace-external-links/discover",
+      "POST /api/v1/tenant/workspace-external-links",
+      "DELETE /api/v1/tenant/workspace-external-links/link-2",
+      "GET /api/v1/workspaces/ws-proj-a/scoped-invitations",
+      "POST /api/v1/workspaces/ws-proj-a/scoped-invitations",
+      "POST /api/v1/workspaces/ws-proj-a/scoped-invitations",
+    ]
+  );
+  assert.equal(requests[0].headers["Authorization"], "Bearer tok_r22_mgr");
+  assert.equal(requests[0].headers["X-Tenant-Id"], "ten-host-1");
+  assert.deepEqual(requests[0].body, {
+    ownerOrgUnitId: "ou-10",
+    managingExternalOrgId: "ext-org-cj",
+  });
+  assert.deepEqual(requests[5].body, {
+    parentWorkspaceId: "ws-proj-a",
+    remoteTenantId: "ten-partner-2",
+    remoteWorkspaceId: "ws-remote-10",
+    externalOrgId: "ext-org-cj",
+    displayName: "Section 2 EPC (Mounted)",
+    accessLevel: "edit",
+    moduleGrants: [{ appKey: "fyravms", moduleKey: "cameras", access: "edit" }],
+    notes: "Active EPC collaboration",
+  });
+  assert.deepEqual(requests[8].body, {
+    targetEmail: "engineer@partner.example",
+    workspaceRoleKey: "editor",
+    maxUses: 3,
+    expiresInHours: 72,
+  });
+});

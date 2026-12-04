@@ -210,6 +210,8 @@ export interface Workspace {
   status?: string;
   ownerOrgUnitId?: string;
   parentWorkspaceId?: string;
+  managingExternalOrgId?: string;
+  managingExternalOrgName?: string;
   updatedAt?: string;
   apps?: string[];
   roles?: string[];
@@ -234,6 +236,15 @@ export interface UpdateWorkspaceInput {
   parentWorkspaceId?: string;
   clearOwnerOrgUnit?: boolean;
   clearParentWorkspace?: boolean;
+}
+
+export interface UpdateWorkspaceHierarchyInput {
+  ownerOrgUnitId?: string;
+  parentWorkspaceId?: string;
+  managingExternalOrgId?: string;
+  clearOwnerOrgUnit?: boolean;
+  clearParentWorkspace?: boolean;
+  clearManagingExternalOrg?: boolean;
 }
 
 export interface WorkspaceRoleAssignment {
@@ -2065,9 +2076,17 @@ export interface ManagedWorkspaceSummary {
   name: string;
   workspaceType: string;
   status: string;
+  accessLevel?: WorkspaceAccessLevel | string;
   ownerOrgUnitId?: string;
   ownerOrgUnitName?: string;
   parentWorkspaceId?: string;
+  parentWorkspaceName?: string;
+  managingExternalOrgId?: string;
+  managingExternalOrgName?: string;
+  ownerTenantId?: string;
+  ownerTenantCode?: string;
+  ownerTenantName?: string;
+  canDeleteWorkspace?: boolean;
   apps: string[];
   roleKeys: string[];
   memberCount: number;
@@ -2140,4 +2159,98 @@ export interface AddWorkspaceTeamMemberInput {
   sourceTenantId?: string;
   title?: string;
   roleLabel?: string;
+}
+
+export type WorkspaceAccessLevel = "owner" | "manage" | "edit" | "view";
+
+export interface WorkspaceModuleGrant {
+  appKey: string;
+  moduleKey?: string;
+  access: "view" | "edit" | "manage" | string;
+}
+
+export interface WorkspaceExternalLink {
+  id: string;
+  tenantId: string;
+  parentWorkspaceId?: string;
+  parentWorkspaceName?: string;
+  remoteTenantId: string;
+  remoteTenantCode: string;
+  remoteTenantName: string;
+  remoteWorkspaceId: string;
+  remoteWorkspaceCode: string;
+  remoteWorkspaceName: string;
+  externalOrgId?: string;
+  externalOrgName?: string;
+  displayName: string;
+  accessLevel: "view" | "edit" | "manage" | string;
+  moduleGrants: WorkspaceModuleGrant[];
+  notes?: string;
+  status: string;
+  remoteAccessible: boolean;
+  remoteApps: string[];
+  remoteTeamCount: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface UpsertWorkspaceExternalLinkInput {
+  parentWorkspaceId?: string;
+  remoteTenantId: string;
+  remoteWorkspaceId: string;
+  externalOrgId?: string;
+  displayName?: string;
+  accessLevel?: "view" | "edit" | "manage" | string;
+  moduleGrants?: WorkspaceModuleGrant[];
+  notes?: string;
+}
+
+export interface DiscoverableExternalWorkspace {
+  remoteTenantId: string;
+  remoteTenantCode: string;
+  remoteTenantName: string;
+  remoteWorkspaceId: string;
+  remoteWorkspaceCode: string;
+  remoteWorkspaceName: string;
+  externalOrgId?: string;
+  externalOrgName?: string;
+  grantedAccessLevel: "view" | "edit" | "manage" | string;
+  remoteApps: string[];
+  alreadyMounted: boolean;
+}
+
+export interface AccessibleWorkspacesOverview {
+  managed: ManagedWorkspaceSummary[];
+  collaborating: ManagedWorkspaceSummary[];
+  linkedExternal: WorkspaceExternalLink[];
+  isTenantAdmin?: boolean;
+}
+
+export interface WorkspaceScopedInvitation {
+  id: string;
+  tenantId: string;
+  workspaceId: string;
+  workspaceName?: string;
+  targetEmail?: string;
+  workspaceRoleKey: string;
+  accessLevel: string;
+  tokenPrefix: string;
+  maxUses: number;
+  usedCount: number;
+  status: string;
+  expiresAt: string;
+  createdAt?: string;
+}
+
+export interface CreateWorkspaceScopedInvitationInput {
+  targetEmail?: string;
+  workspaceRoleKey?: string;
+  maxUses?: number;
+  expiresInHours?: number;
+}
+
+export interface CreateWorkspaceScopedInvitationResult {
+  invitation: WorkspaceScopedInvitation;
+  inviteToken: string;
+  invitePath: string;
 }
