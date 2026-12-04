@@ -1295,6 +1295,23 @@ export namespace OpenAPISchemas {
     sms: boolean;
   }
 
+  export interface TenantAuthMethodOverride {
+    enabled?: boolean;
+    providerInstanceId?: string;
+    identitySourceId?: string;
+    templateRef?: string;
+    cooldownSeconds?: number;
+  }
+
+  export interface TenantAuthConfig {
+    loginMethods?: Record<string, unknown>;
+    registrationMode?: "" | "inherit" | "invite_only" | "domain_claim" | "open";
+    registerSmsProviderId?: string;
+    registerMailProviderId?: string;
+    requireEmailCode?: boolean;
+    requireAdminApproval?: boolean;
+  }
+
   export interface TenantGovernanceProfile {
     tenantId?: string;
     tenantKind?: TenantKind;
@@ -1307,6 +1324,7 @@ export namespace OpenAPISchemas {
     appResourceOverrides: Record<string, unknown>;
     byocCapabilities: TenantByocCapabilities;
     authOverrideAllowed: boolean;
+    authConfig?: TenantAuthConfig;
     updatedAt?: string;
   }
 
@@ -1319,6 +1337,7 @@ export namespace OpenAPISchemas {
     defaultResources?: Record<string, unknown>;
     appResourceOverrides?: Record<string, unknown>;
     authOverrideAllowed?: boolean;
+    authConfig?: TenantAuthConfig;
   }
 
   export type AppAdminScopeMode = "all_orgs" | "selected_orgs";

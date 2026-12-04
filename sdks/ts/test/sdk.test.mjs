@@ -3487,3 +3487,188 @@ test("R22 4-Tier Rights, Delegated Managing External Org, Federated External Lin
     expiresInHours: 72,
   });
 });
+
+test("R23 Tenant Auth Config Override: getTenantGovernanceProfile/updateTenantGovernanceProfile authConfig roundtrip and 403 tenant_auth_override_forbidden propagation", async () => {
+  const requests = [];
+  let authOverrideAllowed = true;
+  let storedAuthConfig = {
+    loginMethods: {
+      sms: {
+        enabled: true,
+        providerInstanceId: "prov-sms-byoc-1",
+        templateRef: "SMS_LOGIN_V1",
+        cooldownSeconds: 60,
+      },
+      wecom: {
+        enabled: true,
+        identitySourceId: "idsrc-wecom-corp-a",
+      },
+    },
+    registrationMode: "invite_only",
+    registerSmsProviderId: "prov-sms-byoc-1",
+    registerMailProviderId: "prov-mail-byoc-1",
+    requireEmailCode: true,
+    requireAdminApproval: false,
+  };
+
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    token: "tok_r23_tenant_admin",
+    tenantId: "ten-r23-1",
+    fetch: async (url, init) => {
+      const parsed = new URL(String(url));
+      const method = init?.method || "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({
+        method,
+        path: parsed.pathname,
+        body,
+        headers: init?.headers || {},
+      });
+
+      if (parsed.pathname === "/api/v1/tenant/governance-profile" && method === "GET") {
+        return jsonResponse({
+          tenantId: "ten-r23-1",
+          tenantKind: "enterprise",
+          maxCollaborators: 200,
+          workspacesEnabled: true,
+          organizationsEnabled: true,
+          customAppPoolEnabled: true,
+          externalCollabEnabled: true,
+          defaultResources: {
+            ai_model: "prov-ai-1",
+            storage: "prov-s3-1",
+            mail: "prov-mail-byoc-1",
+            sms: "prov-sms-byoc-1",
+          },
+          appResourceOverrides: {},
+          byocCapabilities: { ai_model: true, storage: true, mail: true, sms: true },
+          authOverrideAllowed,
+          authConfig: storedAuthConfig,
+          updatedAt: "2026-12-04T12:00:00Z",
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/tenant/governance-profile" && method === "PUT") {
+        if (!authOverrideAllowed && body?.authConfig !== undefined) {
+          return jsonResponse(
+            {
+              code: "tenant_auth_override_forbidden",
+              message: "tenant auth config override is disabled by platform policy",
+            },
+            403
+          );
+        }
+        if (body?.authConfig !== undefined) {
+          storedAuthConfig = body.authConfig;
+        }
+        return jsonResponse({
+          tenantId: "ten-r23-1",
+          tenantKind: "enterprise",
+          maxCollaborators: 200,
+          workspacesEnabled: true,
+          organizationsEnabled: true,
+          customAppPoolEnabled: true,
+          externalCollabEnabled: true,
+          defaultResources: {
+            ai_model: "prov-ai-1",
+            storage: "prov-s3-1",
+            mail: "prov-mail-byoc-1",
+            sms: "prov-sms-byoc-1",
+          },
+          appResourceOverrides: {},
+          byocCapabilities: { ai_model: true, storage: true, mail: true, sms: true },
+          authOverrideAllowed,
+          authConfig: storedAuthConfig,
+          updatedAt: "2026-12-04T12:05:00Z",
+        });
+      }
+
+      return jsonResponse({ code: "not_found", message: `Unhandled ${method} ${parsed.pathname}` }, 404);
+    },
+  });
+
+  // 1. Read existing governance profile with authConfig
+  const initialProfile = await client.iam.getTenantGovernanceProfile();
+  assert.equal(initialProfile.authOverrideAllowed, true);
+  assert.equal(initialProfile.authConfig?.registrationMode, "invite_only");
+  assert.equal(initialProfile.authConfig?.loginMethods?.sms?.providerInstanceId, "prov-sms-byoc-1");
+  assert.equal(initialProfile.authConfig?.loginMethods?.sms?.templateRef, "SMS_LOGIN_V1");
+  assert.equal(initialProfile.authConfig?.loginMethods?.sms?.cooldownSeconds, 60);
+  assert.equal(initialProfile.authConfig?.loginMethods?.wecom?.identitySourceId, "idsrc-wecom-corp-a");
+  assert.equal(initialProfile.authConfig?.requireEmailCode, true);
+  assert.equal(initialProfile.authConfig?.requireAdminApproval, false);
+
+  // 2. Update governance profile with full authConfig payload passthrough
+  const nextAuthConfig = {
+    loginMethods: {
+      sms: {
+        enabled: true,
+        providerInstanceId: "prov-sms-byoc-2",
+        templateRef: "SMS_LOGIN_V2",
+        cooldownSeconds: 90,
+      },
+      feishu: {
+        enabled: true,
+        identitySourceId: "idsrc-feishu-corp-a",
+      },
+      password: {
+        enabled: false,
+      },
+    },
+    registrationMode: "domain_claim",
+    registerSmsProviderId: "prov-sms-byoc-2",
+    registerMailProviderId: "prov-mail-byoc-2",
+    requireEmailCode: true,
+    requireAdminApproval: true,
+  };
+
+  const updatedProfile = await client.iam.updateTenantGovernanceProfile({
+    authConfig: nextAuthConfig,
+  });
+  assert.deepEqual(updatedProfile.authConfig, nextAuthConfig);
+  assert.equal(updatedProfile.updatedAt, "2026-12-04T12:05:00Z");
+
+  // 3. Re-read to confirm persisted authConfig roundtrip
+  const refreshedProfile = await client.iam.getTenantGovernanceProfile();
+  assert.deepEqual(refreshedProfile.authConfig, nextAuthConfig);
+
+  // 4. Platform disables auth override -> PUT with authConfig propagates 403 tenant_auth_override_forbidden
+  authOverrideAllowed = false;
+  await assert.rejects(
+    () =>
+      client.iam.updateTenantGovernanceProfile({
+        authConfig: {
+          registrationMode: "open",
+          requireAdminApproval: false,
+        },
+      }),
+    (err) => {
+      assert.ok(err instanceof FyraxbaseApiError);
+      assert.equal(err.status, 403);
+      assert.equal(err.code, "tenant_auth_override_forbidden");
+      assert.match(err.message, /auth config override is disabled/i);
+      return true;
+    }
+  );
+
+  // Verify wire requests, headers, and exact JSON body passthrough
+  assert.deepEqual(
+    requests.map((r) => `${r.method} ${r.path}`),
+    [
+      "GET /api/v1/tenant/governance-profile",
+      "PUT /api/v1/tenant/governance-profile",
+      "GET /api/v1/tenant/governance-profile",
+      "PUT /api/v1/tenant/governance-profile",
+    ]
+  );
+  assert.equal(requests[1].headers["Authorization"], "Bearer tok_r23_tenant_admin");
+  assert.equal(requests[1].headers["X-Tenant-Id"], "ten-r23-1");
+  assert.deepEqual(requests[1].body, { authConfig: nextAuthConfig });
+  assert.deepEqual(requests[3].body, {
+    authConfig: {
+      registrationMode: "open",
+      requireAdminApproval: false,
+    },
+  });
+});

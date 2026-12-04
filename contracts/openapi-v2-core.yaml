@@ -3223,7 +3223,7 @@ paths:
     get:
       tags: [IAM Core]
       operationId: getTenantGovernanceProfile
-      summary: Read tenant capability pruning flags, default resources, app overrides, and BYOC capabilities
+      summary: Read tenant capability pruning flags, default resources, app overrides, BYOC capabilities, and auth config overrides
       responses:
         "200":
           description: Tenant governance profile
@@ -3234,7 +3234,7 @@ paths:
     put:
       tags: [IAM Core]
       operationId: updateTenantGovernanceProfile
-      summary: Update tenant capability pruning flags, default resources, and app resource overrides
+      summary: Update tenant capability pruning flags, default resources, app resource overrides, and auth config overrides (403 tenant_auth_override_forbidden when authOverrideAllowed is false)
       requestBody:
         required: true
         content:
@@ -5442,6 +5442,28 @@ components:
         storage: { type: boolean }
         mail: { type: boolean }
         sms: { type: boolean }
+    TenantAuthMethodOverride:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        providerInstanceId: { type: string }
+        identitySourceId: { type: string }
+        templateRef: { type: string }
+        cooldownSeconds: { type: integer }
+    TenantAuthConfig:
+      type: object
+      properties:
+        loginMethods:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/TenantAuthMethodOverride"
+        registrationMode:
+          type: string
+          enum: ["", inherit, invite_only, domain_claim, open]
+        registerSmsProviderId: { type: string }
+        registerMailProviderId: { type: string }
+        requireEmailCode: { type: boolean }
+        requireAdminApproval: { type: boolean }
     TenantGovernanceProfile:
       type: object
       required:
@@ -5473,6 +5495,8 @@ components:
         byocCapabilities:
           $ref: "#/components/schemas/TenantByocCapabilities"
         authOverrideAllowed: { type: boolean }
+        authConfig:
+          $ref: "#/components/schemas/TenantAuthConfig"
         updatedAt: { type: string, format: date-time }
     UpdateTenantGovernanceProfileRequest:
       type: object
@@ -5491,6 +5515,8 @@ components:
             type: object
             additionalProperties: { type: string }
         authOverrideAllowed: { type: boolean }
+        authConfig:
+          $ref: "#/components/schemas/TenantAuthConfig"
     AppAdminScopeMode:
       type: string
       enum: [all_orgs, selected_orgs]

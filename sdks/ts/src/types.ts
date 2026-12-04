@@ -1875,6 +1875,23 @@ export interface TenantByocCapabilities {
   sms: boolean;
 }
 
+export interface TenantAuthMethodOverride {
+  enabled?: boolean;
+  providerInstanceId?: string;
+  identitySourceId?: string;
+  templateRef?: string;
+  cooldownSeconds?: number;
+}
+
+export interface TenantAuthConfig {
+  loginMethods?: Record<string, TenantAuthMethodOverride>;
+  registrationMode?: "" | "inherit" | "invite_only" | "domain_claim" | "open" | string;
+  registerSmsProviderId?: string;
+  registerMailProviderId?: string;
+  requireEmailCode?: boolean;
+  requireAdminApproval?: boolean;
+}
+
 export interface TenantGovernanceProfile {
   tenantId?: string;
   tenantKind?: TenantKind;
@@ -1887,6 +1904,7 @@ export interface TenantGovernanceProfile {
   appResourceOverrides: Record<string, Record<string, string>>;
   byocCapabilities: TenantByocCapabilities;
   authOverrideAllowed: boolean;
+  authConfig?: TenantAuthConfig;
   updatedAt?: string;
 }
 
@@ -1900,6 +1918,7 @@ export interface UpdateTenantGovernanceProfileInput {
   appResourceOverrides?: Record<string, Record<string, string>>;
   byocCapabilities?: Partial<TenantByocCapabilities>;
   authOverrideAllowed?: boolean;
+  authConfig?: TenantAuthConfig;
   expectedUpdatedAt?: string;
 }
 
