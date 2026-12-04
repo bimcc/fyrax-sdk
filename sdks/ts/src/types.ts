@@ -2058,3 +2058,86 @@ export interface WorkspaceExternalOrgBindingResult {
   enabled: boolean;
   updatedAt?: string;
 }
+
+export interface ManagedWorkspaceSummary {
+  workspaceId: string;
+  code: string;
+  name: string;
+  workspaceType: string;
+  status: string;
+  ownerOrgUnitId?: string;
+  ownerOrgUnitName?: string;
+  parentWorkspaceId?: string;
+  apps: string[];
+  roleKeys: string[];
+  memberCount: number;
+  teamCount: number;
+  externalOrgCount: number;
+}
+
+export type WorkspaceTeamType =
+  | "management"
+  | "department"
+  | "contractor"
+  | "supervision"
+  | "design"
+  | "external_party"
+  | "custom";
+
+export interface WorkspaceTeamMember {
+  id: string;
+  teamId: string;
+  workspaceId: string;
+  principalType: "user" | "external_tenant_user" | "external_org" | string;
+  principalId: string;
+  sourceTenantId?: string;
+  sourceTenantCode?: string;
+  sourceTenantName?: string;
+  displayName: string;
+  username?: string;
+  email?: string;
+  title?: string;
+  roleLabel?: string;
+  status: string;
+  createdAt?: string;
+}
+
+export interface WorkspaceTeam {
+  id: string;
+  tenantId: string;
+  workspaceId: string;
+  parentTeamId?: string;
+  code: string;
+  name: string;
+  teamType: WorkspaceTeamType | string;
+  externalOrgId?: string;
+  externalOrgName?: string;
+  linkedTenantCode?: string;
+  leadUserId?: string;
+  leadDisplayName?: string;
+  description?: string;
+  sortOrder: number;
+  status: string;
+  members: WorkspaceTeamMember[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface UpsertWorkspaceTeamInput {
+  code?: string;
+  name: string;
+  parentTeamId?: string;
+  teamType?: WorkspaceTeamType | string;
+  externalOrgId?: string;
+  leadUserId?: string;
+  description?: string;
+  sortOrder?: number;
+}
+
+export interface AddWorkspaceTeamMemberInput {
+  principalType: "user" | "external_tenant_user" | "external_org" | string;
+  principalId: string;
+  sourceTenantId?: string;
+  title?: string;
+  roleLabel?: string;
+}

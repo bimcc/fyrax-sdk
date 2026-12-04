@@ -2,6 +2,7 @@ import { parseAIStream } from "./ai-stream.js";
 import {
   FyraxbaseApiError,
   type AddOrgUnitMemberInput,
+  type AddWorkspaceTeamMemberInput,
   type AIInferenceMessage,
   type AIInferenceRequest,
   type AIModelDeploymentItem,
@@ -62,6 +63,7 @@ import {
   type ListResponse,
   type LoginInput,
   type LoginResponse,
+  type ManagedWorkspaceSummary,
   type ModuleConfiguration,
   type OAuth2Client,
   type OAuth2ClientWithSecret,
@@ -138,6 +140,7 @@ import {
   type UpdateTenantGovernanceProfileInput,
   type UpsertAppAdminInput,
   type UpsertExternalOrgInput,
+  type UpsertWorkspaceTeamInput,
   type UserSessionRevocationResult,
   type UpdatePersonalProfileInput,
   type UpdateProviderBindingInput,
@@ -153,6 +156,8 @@ import {
   type WorkspacePermissionDefinition,
   type WorkspaceResourceBinding,
   type WorkspaceRole,
+  type WorkspaceTeam,
+  type WorkspaceTeamMember,
 } from "./types.js";
 
 export function toAuthContextPortV1(
@@ -617,6 +622,33 @@ export class FyraxbaseClient {
       externalOrgId: string,
       enabled: boolean
     ) => Promise<WorkspaceExternalOrgBindingResult>;
+    listMyManagedWorkspaces: () => Promise<ListResponse<ManagedWorkspaceSummary>>;
+    listWorkspaceTeams: (
+      workspaceId: string
+    ) => Promise<{ workspaceId: string; items: WorkspaceTeam[] }>;
+    createWorkspaceTeam: (
+      workspaceId: string,
+      input: UpsertWorkspaceTeamInput
+    ) => Promise<WorkspaceTeam>;
+    updateWorkspaceTeam: (
+      workspaceId: string,
+      teamId: string,
+      input: UpsertWorkspaceTeamInput
+    ) => Promise<WorkspaceTeam>;
+    deleteWorkspaceTeam: (
+      workspaceId: string,
+      teamId: string
+    ) => Promise<{ deleted: boolean; id: string }>;
+    addWorkspaceTeamMember: (
+      workspaceId: string,
+      teamId: string,
+      input: AddWorkspaceTeamMemberInput
+    ) => Promise<WorkspaceTeamMember>;
+    removeWorkspaceTeamMember: (
+      workspaceId: string,
+      teamId: string,
+      memberId: string
+    ) => Promise<{ deleted: boolean; id: string }>;
   };
 
   readonly oauth2: {
@@ -1656,6 +1688,44 @@ export class FyraxbaseClient {
           "PUT",
           `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/external-orgs/${encodeURIComponent(externalOrgId)}`,
           { enabled }
+        ),
+      listMyManagedWorkspaces: () =>
+        this.requestJson<ListResponse<ManagedWorkspaceSummary>>(
+          "GET",
+          "/api/v1/workspace-admin/my-workspaces"
+        ),
+      listWorkspaceTeams: (workspaceId) =>
+        this.requestJson<{ workspaceId: string; items: WorkspaceTeam[] }>(
+          "GET",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/teams`
+        ),
+      createWorkspaceTeam: (workspaceId, input) =>
+        this.requestJson<WorkspaceTeam>(
+          "POST",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/teams`,
+          input
+        ),
+      updateWorkspaceTeam: (workspaceId, teamId, input) =>
+        this.requestJson<WorkspaceTeam>(
+          "PUT",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/teams/${encodeURIComponent(teamId)}`,
+          input
+        ),
+      deleteWorkspaceTeam: (workspaceId, teamId) =>
+        this.requestJson<{ deleted: boolean; id: string }>(
+          "DELETE",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/teams/${encodeURIComponent(teamId)}`
+        ),
+      addWorkspaceTeamMember: (workspaceId, teamId, input) =>
+        this.requestJson<WorkspaceTeamMember>(
+          "POST",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/teams/${encodeURIComponent(teamId)}/members`,
+          input
+        ),
+      removeWorkspaceTeamMember: (workspaceId, teamId, memberId) =>
+        this.requestJson<{ deleted: boolean; id: string }>(
+          "DELETE",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(memberId)}`
         ),
     };
 

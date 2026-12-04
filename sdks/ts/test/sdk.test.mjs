@@ -2811,3 +2811,295 @@ test("R19 Governance & B2B Collaboration APIs: AppAdminOverview scopedWorkspaces
   assert.deepEqual(requests[4].body, { enabled: true });
   assert.deepEqual(requests[5].body, { enabled: false });
 });
+
+test("R21 ADR-005 Workspace Admin & Project Teams APIs: listMyManagedWorkspaces, workspace teams CRUD, and team members lifecycle", async () => {
+  assert.ok(OPENAPI_V2_CORE_PATH_COUNT >= 181);
+
+  const requests = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    token: "tok_ws_admin",
+    tenantId: "ten-host-1",
+    workspaceId: "ws-proj-a",
+    fetch: async (url, init) => {
+      const parsed = new URL(String(url));
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      requests.push({
+        method,
+        path: `${parsed.pathname}${parsed.search}`,
+        headers: init?.headers ?? {},
+        body,
+      });
+
+      if (parsed.pathname === "/api/v1/workspace-admin/my-workspaces" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              workspaceId: "ws-proj-a",
+              code: "proj-a",
+              name: "Project A",
+              workspaceType: "project",
+              status: "active",
+              ownerOrgUnitId: "ou-east",
+              ownerOrgUnitName: "East Engineering",
+              apps: ["fyravms", "rafter-pro"],
+              roleKeys: ["workspace_admin", "project_manager"],
+              memberCount: 12,
+              teamCount: 3,
+              externalOrgCount: 2,
+            },
+            {
+              workspaceId: "ws-proj-a-sub",
+              code: "proj-a-sub",
+              name: "Project A Subsite",
+              workspaceType: "sub_project",
+              status: "active",
+              parentWorkspaceId: "ws-proj-a",
+              apps: ["fyravms"],
+              roleKeys: ["workspace_admin"],
+              memberCount: 4,
+              teamCount: 1,
+              externalOrgCount: 1,
+            },
+          ],
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/workspaces/ws-proj-a/teams" && method === "GET") {
+        return jsonResponse({
+          workspaceId: "ws-proj-a",
+          items: [
+            {
+              id: "team-1",
+              tenantId: "ten-host-1",
+              workspaceId: "ws-proj-a",
+              code: "mgmt",
+              name: "Project Management Office",
+              teamType: "management",
+              leadUserId: "42",
+              leadDisplayName: "Alice Manager",
+              description: "Overall project command",
+              sortOrder: 10,
+              status: "active",
+              members: [
+                {
+                  id: "tm-1",
+                  teamId: "team-1",
+                  workspaceId: "ws-proj-a",
+                  principalType: "user",
+                  principalId: "42",
+                  displayName: "Alice Manager",
+                  username: "alice",
+                  email: "alice@host.example",
+                  title: "Project Director",
+                  roleLabel: "lead",
+                  status: "active",
+                  createdAt: "2026-12-04T08:00:00Z",
+                },
+              ],
+              createdAt: "2026-12-04T08:00:00Z",
+              updatedAt: "2026-12-04T08:00:00Z",
+            },
+          ],
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/workspaces/ws-proj-a/teams" && method === "POST") {
+        return jsonResponse(
+          {
+            id: "team-2",
+            tenantId: "ten-host-1",
+            workspaceId: "ws-proj-a",
+            parentTeamId: body.parentTeamId,
+            code: body.code ?? "contractor-alpha",
+            name: body.name,
+            teamType: body.teamType ?? "contractor",
+            externalOrgId: body.externalOrgId,
+            externalOrgName: "Alpha Engineering Ltd.",
+            linkedTenantCode: "alpha-corp",
+            leadUserId: body.leadUserId,
+            leadDisplayName: "Bob Li",
+            description: body.description,
+            sortOrder: body.sortOrder ?? 20,
+            status: "active",
+            members: [],
+            createdAt: "2026-12-04T08:05:00Z",
+            updatedAt: "2026-12-04T08:05:00Z",
+          },
+          201
+        );
+      }
+
+      if (parsed.pathname === "/api/v1/workspaces/ws-proj-a/teams/team-2" && method === "PUT") {
+        return jsonResponse({
+          id: "team-2",
+          tenantId: "ten-host-1",
+          workspaceId: "ws-proj-a",
+          parentTeamId: body.parentTeamId,
+          code: body.code ?? "contractor-alpha",
+          name: body.name,
+          teamType: body.teamType ?? "supervision",
+          externalOrgId: body.externalOrgId,
+          externalOrgName: "Alpha Engineering Ltd.",
+          linkedTenantCode: "alpha-corp",
+          leadUserId: body.leadUserId,
+          description: body.description,
+          sortOrder: body.sortOrder ?? 25,
+          status: "active",
+          members: [],
+          createdAt: "2026-12-04T08:05:00Z",
+          updatedAt: "2026-12-04T08:06:00Z",
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/workspaces/ws-proj-a/teams/team-2/members" && method === "POST") {
+        const isOrg = body.principalType === "external_org";
+        return jsonResponse(
+          {
+            id: isOrg ? "tm-3" : "tm-2",
+            teamId: "team-2",
+            workspaceId: "ws-proj-a",
+            principalType: body.principalType,
+            principalId: body.principalId,
+            sourceTenantId: body.sourceTenantId,
+            sourceTenantCode: body.sourceTenantId ? "alpha-corp" : undefined,
+            sourceTenantName: body.sourceTenantId ? "Alpha Corp" : undefined,
+            displayName: isOrg ? "Alpha Engineering Ltd." : "Bob Li",
+            username: isOrg ? undefined : "bob.li",
+            email: isOrg ? undefined : "bob@alpha.example",
+            title: body.title,
+            roleLabel: body.roleLabel,
+            status: "active",
+            createdAt: "2026-12-04T08:07:00Z",
+          },
+          isOrg ? 200 : 201
+        );
+      }
+
+      if (parsed.pathname === "/api/v1/workspaces/ws-proj-a/teams/team-2/members/tm-2" && method === "DELETE") {
+        return jsonResponse({ deleted: true, id: "tm-2" });
+      }
+
+      if (parsed.pathname === "/api/v1/workspaces/ws-proj-a/teams/team-2" && method === "DELETE") {
+        return jsonResponse({ deleted: true, id: "team-2" });
+      }
+
+      return jsonResponse({ code: "not_found", message: `Unexpected ${method} ${parsed.pathname}` }, 404);
+    },
+  });
+
+  // 1. List managed workspaces
+  const managed = await client.iam.listMyManagedWorkspaces();
+  assert.equal(managed.items.length, 2);
+  assert.equal(managed.items[0].workspaceId, "ws-proj-a");
+  assert.equal(managed.items[0].ownerOrgUnitName, "East Engineering");
+  assert.deepEqual(managed.items[0].apps, ["fyravms", "rafter-pro"]);
+  assert.deepEqual(managed.items[0].roleKeys, ["workspace_admin", "project_manager"]);
+  assert.equal(managed.items[0].memberCount, 12);
+  assert.equal(managed.items[0].teamCount, 3);
+  assert.equal(managed.items[0].externalOrgCount, 2);
+  assert.equal(managed.items[1].parentWorkspaceId, "ws-proj-a");
+
+  // 2. List workspace teams
+  const teamsRes = await client.iam.listWorkspaceTeams("ws-proj-a");
+  assert.equal(teamsRes.workspaceId, "ws-proj-a");
+  assert.equal(teamsRes.items.length, 1);
+  assert.equal(teamsRes.items[0].teamType, "management");
+  assert.equal(teamsRes.items[0].members.length, 1);
+  assert.equal(teamsRes.items[0].members[0].principalType, "user");
+
+  // 3. Create workspace team
+  const createdTeam = await client.iam.createWorkspaceTeam("ws-proj-a", {
+    code: "contractor-alpha",
+    name: "Alpha Contractor Team",
+    parentTeamId: "team-1",
+    teamType: "contractor",
+    externalOrgId: "ext-org-1",
+    leadUserId: "88",
+    description: "Site civil construction team",
+    sortOrder: 20,
+  });
+  assert.equal(createdTeam.id, "team-2");
+  assert.equal(createdTeam.parentTeamId, "team-1");
+  assert.equal(createdTeam.teamType, "contractor");
+  assert.equal(createdTeam.linkedTenantCode, "alpha-corp");
+  assert.deepEqual(createdTeam.members, []);
+
+  // 4. Update workspace team
+  const updatedTeam = await client.iam.updateWorkspaceTeam("ws-proj-a", "team-2", {
+    code: "supervision-alpha",
+    name: "Alpha Supervision Team",
+    parentTeamId: "team-1",
+    teamType: "supervision",
+    externalOrgId: "ext-org-1",
+    description: "Updated supervision unit",
+    sortOrder: 25,
+  });
+  assert.equal(updatedTeam.id, "team-2");
+  assert.equal(updatedTeam.name, "Alpha Supervision Team");
+  assert.equal(updatedTeam.teamType, "supervision");
+  assert.equal(updatedTeam.sortOrder, 25);
+
+  // 5. Add workspace team members (201 external_tenant_user + 200 external_org)
+  const addedUser = await client.iam.addWorkspaceTeamMember("ws-proj-a", "team-2", {
+    principalType: "external_tenant_user",
+    principalId: "88",
+    sourceTenantId: "ten-alpha-9",
+    title: "Site Engineer",
+    roleLabel: "engineer",
+  });
+  assert.equal(addedUser.id, "tm-2");
+  assert.equal(addedUser.principalType, "external_tenant_user");
+  assert.equal(addedUser.sourceTenantCode, "alpha-corp");
+  assert.equal(addedUser.title, "Site Engineer");
+
+  const addedOrg = await client.iam.addWorkspaceTeamMember("ws-proj-a", "team-2", {
+    principalType: "external_org",
+    principalId: "ext-org-1",
+    roleLabel: "contractor_org",
+  });
+  assert.equal(addedOrg.id, "tm-3");
+  assert.equal(addedOrg.principalType, "external_org");
+
+  // 6. Remove workspace team member
+  const removedMember = await client.iam.removeWorkspaceTeamMember("ws-proj-a", "team-2", "tm-2");
+  assert.deepEqual(removedMember, { deleted: true, id: "tm-2" });
+
+  // 7. Delete workspace team
+  const deletedTeam = await client.iam.deleteWorkspaceTeam("ws-proj-a", "team-2");
+  assert.deepEqual(deletedTeam, { deleted: true, id: "team-2" });
+
+  assert.deepEqual(
+    requests.map((r) => `${r.method} ${r.path}`),
+    [
+      "GET /api/v1/workspace-admin/my-workspaces",
+      "GET /api/v1/workspaces/ws-proj-a/teams",
+      "POST /api/v1/workspaces/ws-proj-a/teams",
+      "PUT /api/v1/workspaces/ws-proj-a/teams/team-2",
+      "POST /api/v1/workspaces/ws-proj-a/teams/team-2/members",
+      "POST /api/v1/workspaces/ws-proj-a/teams/team-2/members",
+      "DELETE /api/v1/workspaces/ws-proj-a/teams/team-2/members/tm-2",
+      "DELETE /api/v1/workspaces/ws-proj-a/teams/team-2",
+    ]
+  );
+  assert.equal(requests[0].headers["Authorization"], "Bearer tok_ws_admin");
+  assert.equal(requests[0].headers["X-Tenant-Id"], "ten-host-1");
+  assert.deepEqual(requests[2].body, {
+    code: "contractor-alpha",
+    name: "Alpha Contractor Team",
+    parentTeamId: "team-1",
+    teamType: "contractor",
+    externalOrgId: "ext-org-1",
+    leadUserId: "88",
+    description: "Site civil construction team",
+    sortOrder: 20,
+  });
+  assert.deepEqual(requests[4].body, {
+    principalType: "external_tenant_user",
+    principalId: "88",
+    sourceTenantId: "ten-alpha-9",
+    title: "Site Engineer",
+    roleLabel: "engineer",
+  });
+});

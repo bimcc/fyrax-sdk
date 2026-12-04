@@ -3360,6 +3360,167 @@ paths:
               schema:
                 $ref: "#/components/schemas/WorkspaceExternalOrgBindingResult"
 
+  /api/v1/workspace-admin/my-workspaces:
+    get:
+      tags: [IAM Core]
+      operationId: listMyManagedWorkspaces
+      summary: List workspaces managed by the current signed-in workspace administrator
+      responses:
+        "200":
+          description: Managed workspaces summary list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagedWorkspaceSummaryListResponse"
+
+  /api/v1/workspaces/{id}/teams:
+    get:
+      tags: [IAM Core]
+      operationId: listWorkspaceTeams
+      summary: List workspace teams and their members
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Workspace teams list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceTeamListResponse"
+    post:
+      tags: [IAM Core]
+      operationId: createWorkspaceTeam
+      summary: Create a workspace team
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertWorkspaceTeamRequest"
+      responses:
+        "201":
+          description: Workspace team created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceTeam"
+
+  /api/v1/workspaces/{id}/teams/{teamId}:
+    put:
+      tags: [IAM Core]
+      operationId: updateWorkspaceTeam
+      summary: Update a workspace team
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertWorkspaceTeamRequest"
+      responses:
+        "200":
+          description: Workspace team updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceTeam"
+    delete:
+      tags: [IAM Core]
+      operationId: deleteWorkspaceTeam
+      summary: Delete a workspace team
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Workspace team deleted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteWorkspaceTeamResponse"
+
+  /api/v1/workspaces/{id}/teams/{teamId}/members:
+    post:
+      tags: [IAM Core]
+      operationId: addWorkspaceTeamMember
+      summary: Add a member to a workspace team
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AddWorkspaceTeamMemberRequest"
+      responses:
+        "200":
+          description: Workspace team member updated or returned
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceTeamMember"
+        "201":
+          description: Workspace team member added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkspaceTeamMember"
+
+  /api/v1/workspaces/{id}/teams/{teamId}/members/{memberId}:
+    delete:
+      tags: [IAM Core]
+      operationId: removeWorkspaceTeamMember
+      summary: Remove a member from a workspace team
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: memberId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Workspace team member removed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeleteWorkspaceTeamMemberResponse"
+
   /api/v1/app-admin/my-apps:
     get:
       tags: [App & Action Registry]
@@ -5491,3 +5652,160 @@ components:
         externalOrgId: { type: string }
         enabled: { type: boolean }
         updatedAt: { type: string, format: date-time }
+    ManagedWorkspaceSummary:
+      type: object
+      required:
+        - workspaceId
+        - code
+        - name
+        - workspaceType
+        - status
+        - apps
+        - roleKeys
+        - memberCount
+        - teamCount
+        - externalOrgCount
+      properties:
+        workspaceId: { type: string }
+        code: { type: string }
+        name: { type: string }
+        workspaceType: { type: string }
+        status: { type: string }
+        ownerOrgUnitId: { type: string }
+        ownerOrgUnitName: { type: string }
+        parentWorkspaceId: { type: string }
+        apps:
+          type: array
+          items: { type: string }
+        roleKeys:
+          type: array
+          items: { type: string }
+        memberCount: { type: integer }
+        teamCount: { type: integer }
+        externalOrgCount: { type: integer }
+    ManagedWorkspaceSummaryListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ManagedWorkspaceSummary"
+    WorkspaceTeamType:
+      type: string
+      enum:
+        - management
+        - department
+        - contractor
+        - supervision
+        - design
+        - external_party
+        - custom
+    WorkspaceTeamMember:
+      type: object
+      required:
+        - id
+        - teamId
+        - workspaceId
+        - principalType
+        - principalId
+        - displayName
+        - status
+      properties:
+        id: { type: string }
+        teamId: { type: string }
+        workspaceId: { type: string }
+        principalType:
+          type: string
+          enum: [user, external_tenant_user, external_org]
+        principalId: { type: string }
+        sourceTenantId: { type: string }
+        sourceTenantCode: { type: string }
+        sourceTenantName: { type: string }
+        displayName: { type: string }
+        username: { type: string }
+        email: { type: string }
+        title: { type: string }
+        roleLabel: { type: string }
+        status: { type: string }
+        createdAt: { type: string, format: date-time }
+    WorkspaceTeam:
+      type: object
+      required:
+        - id
+        - tenantId
+        - workspaceId
+        - code
+        - name
+        - teamType
+        - sortOrder
+        - status
+        - members
+      properties:
+        id: { type: string }
+        tenantId: { type: string }
+        workspaceId: { type: string }
+        parentTeamId: { type: string }
+        code: { type: string }
+        name: { type: string }
+        teamType:
+          $ref: "#/components/schemas/WorkspaceTeamType"
+        externalOrgId: { type: string }
+        externalOrgName: { type: string }
+        linkedTenantCode: { type: string }
+        leadUserId: { type: string }
+        leadDisplayName: { type: string }
+        description: { type: string }
+        sortOrder: { type: integer }
+        status: { type: string }
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkspaceTeamMember"
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    WorkspaceTeamListResponse:
+      type: object
+      required: [workspaceId, items]
+      properties:
+        workspaceId: { type: string }
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/WorkspaceTeam"
+    UpsertWorkspaceTeamRequest:
+      type: object
+      required: [name]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        parentTeamId: { type: string }
+        teamType:
+          $ref: "#/components/schemas/WorkspaceTeamType"
+        externalOrgId: { type: string }
+        leadUserId: { type: string }
+        description: { type: string }
+        sortOrder: { type: integer }
+    DeleteWorkspaceTeamResponse:
+      type: object
+      required: [deleted, id]
+      properties:
+        deleted: { type: boolean }
+        id: { type: string }
+    AddWorkspaceTeamMemberRequest:
+      type: object
+      required: [principalType, principalId]
+      properties:
+        principalType:
+          type: string
+          enum: [user, external_tenant_user, external_org]
+        principalId: { type: string }
+        sourceTenantId: { type: string }
+        title: { type: string }
+        roleLabel: { type: string }
+    DeleteWorkspaceTeamMemberResponse:
+      type: object
+      required: [deleted, id]
+      properties:
+        deleted: { type: boolean }
+        id: { type: string }
