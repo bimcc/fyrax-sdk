@@ -11,7 +11,17 @@
 
 ---
 
-## 1. 覆盖哪三大底座？各自怎么接？
+## 1. 先选接入路线：有 FyraBase 还是无需 FyraBase？
+
+无论你的系统**是否使用 FyraBase 底座**，都可以直接按需消费本仓库公开套件（完整对比、环境变量清单、多语言签名与部署步骤见 **[AI 能力双轨接入权威指南](docs/standalone-ai-integration-guide.md)**）：
+
+| 你的场景 | 是否需要 FyraBase | 是否需要 FyraHarness | 推荐消费包与核心文档 |
+| :--- | :---: | :---: | :--- |
+| **路线 A1：只要商业级 AI 聊天前端**（对接你自己的 AI 接口/工作流） | **不需要** | **不需要** | `@fyraopen/ai-chat-vue`（Vue 3，传入 `transport`）或 `@fyraopen/ai-chat-widget`（跨框架 `<fyra-ai-chat>`）→ [指南第二节](docs/standalone-ai-integration-guide.md#二路线-a1仅接入商业级-ai-聊天-ui无需-fyrabase--无需-fyraharness) |
+| **路线 A2：要完整 AI 智能体引擎 + 聊天组件**（保留客户自有账号体系与模型） | **不需要** | **需要**（独立 Server Mode） | 独立部署 `FyraHarness Server Mode`（`HARNESS_AUTH_MODE=trusted-bff` 或 `oidc` + `HARNESS_LLM_MODE=openai-compatible`）+ 业务 MCP + `@fyraopen/ai-chat-{vue,widget}` → [指南第三节](docs/standalone-ai-integration-guide.md#三路线-a2独立部署-fyraharness--ai-组件无需-fyrabase) · [可运行 BFF 示例](examples/standalone-ai-chat-bff) |
+| **路线 B：完整 Fyra 全家桶生态接入**（统一 SSO/组织/工作区/门户/模型计费/AI） | **需要** | **需要**（共享或托管） | `@fyraopen/fyrax-sdk`（`./embed`）/ `sdks/go` + `@fyraopen/ai-chat-{vue,widget}` + `@fyraopen/harness-plugin-kit` → [后端接入指南](docs/fyraxbase-backend-guide.md) · [指南第四节](docs/standalone-ai-integration-guide.md#四路线-b有-fyrabase完整-fyra-套件接入) |
+
+### 三大生态底座能力总览
 
 | 生态底座 | 本仓库提供的公开能力 | 适用场景 |
 | :--- | :--- | :--- |
@@ -28,7 +38,7 @@
 ### Go 后端（零外部依赖，免 Token 直接拉取）
 
 ```bash
-go get github.com/bimcc/fyrax-sdk/sdks/go@v1.0.0
+go get github.com/bimcc/fyrax-sdk/sdks/go@v1.1.0
 ```
 
 完整最小可运行后端示例见 [examples/go-oidc-embed-bell/main.go](examples/go-oidc-embed-bell/main.go)，多语言（Go / Node / Spring Boot 3 / cURL）指南见 [docs/fyraxbase-backend-guide.md](docs/fyraxbase-backend-guide.md)。
@@ -97,7 +107,7 @@ node sdks/harness-plugin-kit/bin/verify-plugin.mjs examples/harness-plugin-minim
 ## 4. 仓库结构与本地验证
 
 ```bash
-# 一键跑通全仓全部门禁（Go SDK + 示例构建 + TS SDK 16 项单测 + Harness 插件工具包单测 + 安全扫描）
+# 一键跑通全仓全部门禁（Go SDK + 示例 + TS SDK 24 项 + Plugin Kit + Harness Web SDK + AI Chat Vue/Widget + 密钥扫描）
 node scripts/verify-all.mjs
 ```
 

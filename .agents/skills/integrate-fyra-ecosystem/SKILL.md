@@ -27,9 +27,15 @@ whenToUse: "Use whenever integrating an application or service into FyraBase, Fy
    - 使用 `.gitlab/issue_templates/agent_integration_request.md`（或 `.github/ISSUE_TEMPLATE/agent_integration_request.md`）按 `fyra.agent-handoff.request.v1` 模板发单（标签 `agent-handoff, integration`）。
    - 严禁在 Issue、代码或前端构建产物中粘贴任何 `client_secret`、私钥或 API Key。
 
-## 2. 标准 4 步接入流程
+## 2. 标准接入流程（先分路线，再实施）
 
-### Step 1：选型与盘点
+### Step 0：先确认目标系统是否使用 FyraBase（双轨判定）
+- **路线 A（不使用 FyraBase — 独立 AI 赋能）**：客户保留自有账号/权限体系与大模型，**禁止**强行引入 `@fyraxbase/sdk` 或要求客户部署 FyraBase：
+  - **仅要 AI 聊天 UI（路线 A1）**：安装 `@fyraopen/ai-chat-vue` 或 `@fyraopen/ai-chat-widget`，通过 `transport` 回调对接客户现有 AI 接口；
+  - **要完整 AI 引擎 + 组件（路线 A2）**：按 `docs/standalone-ai-integration-guide.md` 与 `examples/standalone-ai-chat-bff` 部署独立 `FyraHarness Server Mode`（`HARNESS_AUTH_MODE=trusted-bff` 或 `oidc` + `HARNESS_LLM_MODE=openai-compatible`），后端 BFF 签发 `X-Fyra-*` HMAC-SHA256 断言头（原文 `${timestamp}.${tenant}.${actor}.${METHOD}.${pathname}`）并注入权威 `scope_context`，业务操作通过标准 Streamable HTTP MCP 暴露。
+- **路线 B（使用 FyraBase — 完整 Fyra 套件接入）**：按下方 Step 1–4 依次完成 FyraBase + FyraX-Web + FyraHarness 闭环集成。
+
+### Step 1：选型与盘点（路线 B）
 - 识别目标业务系统的语言栈（Go / Node / Java / Python）与嵌入形态（独立 Web / FyraX-Web iframe / FyraHarness MCP 或 Cordis Bundle）。
 - 默认选择 **OIDC RS256 + PKCE S256**，切勿把 `id_token` 当作业务 API Bearer Token。
 
