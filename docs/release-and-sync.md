@@ -1,10 +1,10 @@
-# FyraX Dual-Remote Sync & Release Workflow
+# FyraX SDK Dual-Remote Sync & Release Workflow
 
-`fyrax-sdk` maintains mirrored public releases on both:
+`fyrax-sdk` (`FyraX SDK`) maintains mirrored public releases on both:
 - **GitLab (`origin`)**: `https://git.bimcc.com/fyraopen/fyrax-sdk.git`
 - **GitHub (`github`)**: `https://github.com/bimcc/fyrax-sdk.git`
 
-## Updating from `fyraxbase` (Maintainers)
+## Updating from FyraBase (`fyraxbase` repository, Maintainers)
 
 ```bash
 # 1. From fyraxbase mainline after passing gate:go, gate:openapi, gate:web:

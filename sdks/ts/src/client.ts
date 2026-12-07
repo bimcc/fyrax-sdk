@@ -255,7 +255,7 @@ export function toRafterConsumerContextV3(
 /**
  * Builds `{ fetchCatalog, streamInference }` ready to pass directly into
  * `rafter-pro-ai`'s `createFyraxbaseGovernedModelAdapter` (`rafter.ai.model-route.v1`).
- * Projects messages & tools strictly onto Fyraxbase v2 Core's closed wire schema.
+ * Projects messages & tools strictly onto FyraBase v2 Core's closed wire schema.
  */
 export function createRafterGovernedModelBridge(
   client: FyraxbaseClient,

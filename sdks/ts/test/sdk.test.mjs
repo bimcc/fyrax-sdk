@@ -957,8 +957,8 @@ test("Native SMS auth & platform SMS config SDK endpoints", async () => {
     passwordResetTemplateRef: "SMS_145555875",
     codeParamName: "code",
     ttlParamName: "",
-    loginMessageTemplate: "【Fyraxbase】您的登录验证码为：{code}",
-    passwordResetMessageTemplate: "【Fyraxbase】您的重置验证码为：{code}",
+    loginMessageTemplate: "【FyraBase】您的登录验证码为：{code}",
+    passwordResetMessageTemplate: "【FyraBase】您的重置验证码为：{code}",
   });
   await client.iam.testPlatformSmsConfig({ phone: "13800138000", purpose: "login" });
 
@@ -1727,7 +1727,7 @@ test("Personal account self-service SDK endpoints (email, phone, identities bind
   }
 });
 
-test("FyraBox embed bridge rejects wildcard origins and handles fyra.mfe.v1 handshake + theme sync", async () => {
+test("FyraX-Web embed bridge rejects wildcard origins and handles fyra.mfe.v1 handshake + theme sync", async () => {
   const { createFyraEmbedBridge, FYRA_MFE_PROTOCOL } = await import("../dist/embed.js");
   assert.throws(() => createFyraEmbedBridge({ allowedHostOrigins: ["*"], onInitContext: () => {} }));
 

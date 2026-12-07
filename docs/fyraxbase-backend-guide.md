@@ -1,9 +1,9 @@
-# Fyraxbase v2 Core 外部与业务系统后端接入指南
+# FyraBase v2 Core 外部与业务系统后端接入指南
 
 Status: `active` (v2 Core)
-Updated: 2026-12-01
+Updated: 2026-12-07
 
-本指南面向需要与 **Fyraxbase v2 Core** 集成的业务后端（如团队聊天 / IM、ERP、OA、BI、AI 工作台与微前端子应用），覆盖 **Go（官方零依赖 SDK `sdk/go`）**、**Node.js / TypeScript（官方同构 SDK `@fyraxbase/sdk`）**、**Java / Spring Boot 3** 与 **cURL** 最小可运行范式。
+本指南面向需要与 **FyraBase v2 Core** 集成的业务后端（如团队聊天 / IM、ERP、OA、BI、AI 工作台与微前端子应用），覆盖 **Go（官方零依赖 SDK `sdk/go`）**、**Node.js / TypeScript（官方同构 SDK `@fyraxbase/sdk` / `@fyraopen/fyrax-sdk`）**、**Java / Spring Boot 3** 与 **cURL** 最小可运行范式。
 
 ---
 
@@ -13,7 +13,7 @@ Updated: 2026-12-01
 | --- | --- | --- |
 | **Go 1.23+** | 官方零依赖集成 SDK [`sdk/go`](../../sdk/go/README.md) (`git.bimcc.com/liao/fyraxbase/sdk/go`) | HTTP/WebSocket 本地 RS256/EdDSA JWKS 验签、RBAC 与多租户中间件、30s iframe 验票、二级模块同步、铃铛提醒推送、AI 网关 F2 SSE 长流 |
 | **Node.js >= 20 / TS / 浏览器** | 官方零依赖同构 SDK [`packages/fyraxbase-sdk`](../../packages/fyraxbase-sdk/README.md) (`@fyraxbase/sdk`) | 前端 SPA + Node.js BFF（`createFyraxbaseClient` + `createFyraxbaseExternalAppClient`） |
-| **Java / Spring Boot 3** | Spring Security OAuth2 Resource Server（标准 OIDC/JWKS 验签）+ `RestClient` 薄封装（见下文 §5） | 政企 ERP / OA / 审批流接入 FyraBox SSO、iframe 免登与站内提醒 |
+| **Java / Spring Boot 3** | Spring Security OAuth2 Resource Server（标准 OIDC/JWKS 验签）+ `RestClient` 薄封装（见下文 §5） | 政企 ERP / OA / 审批流接入 FyraX-Web SSO、iframe 免登与站内提醒 |
 | **其他语言（Python / .NET / PHP）** | 标准 OIDC 库 + 基于 [`openapi-v2-core.yaml`](../../backend/contracts/openapi-v2-core.yaml) 的极薄 HTTP 调用（见下文 §6） | 按需接入 4 个核心扩展端点即可 |
 
 > **治理原则**：不要在多语言后端手写封装 129 个管理台 CRUD 接口；后端集成只需聚焦以下 **4 块高价值闭环**。
@@ -26,8 +26,8 @@ Updated: 2026-12-01
 | --- | --- | --- | --- | --- |
 | **OIDC `access_token`** | `POST /api/v1/oauth2/token` | **RS256** | 本地查缓存 JWKS（`GET /api/v1/oauth2/jwks`），校验 `token_use == "access_token"` | 外部应用 / 独立服务（含聊天 REST API & WebSocket 握手） |
 | **Consumer Context JWT** | `POST /api/v1/auth/consumer-context` | **EdDSA (Ed25519)** | 本地查缓存 JWKS（`GET /api/v1/auth/consumer-context/jwks`），严格校验 `typ` (`fyraxbase-context-v3+jwt`) | 内部深度治理应用（工作区与模块级授权） |
-| **30s iframe Embed Ticket** | 宿主调 `POST /api/v1/oauth2/embed-tickets` | 一次性随机票据 | 子系统后端持 `client_secret` 调 `POST /api/v1/oauth2/embed-tickets:verify` 原子消费 | 嵌入 FyraBox / FyraXCode Studio iframe 的业务页 |
-| **原生浏览器会话（Cookie / Bearer）** | `POST /api/v1/auth/login` | 平台内部 HS256 | 调 `GET /api/v1/auth/me` 或 `GET /api/v1/tenant/current` 实时校验（勿自行解签） | 同域 BFF 透传 FyraBox 会话 |
+| **30s iframe Embed Ticket** | 宿主调 `POST /api/v1/oauth2/embed-tickets` | 一次性随机票据 | 子系统后端持 `client_secret` 调 `POST /api/v1/oauth2/embed-tickets:verify` 原子消费 | 嵌入 FyraX-Web / FyraXCode Studio iframe 的业务页 |
+| **原生浏览器会话（Cookie / Bearer）** | `POST /api/v1/auth/login` | 平台内部 HS256 | 调 `GET /api/v1/auth/me` 或 `GET /api/v1/tenant/current` 实时校验（勿自行解签） | 同域 BFF 透传 FyraX-Web 会话 |
 
 ---
 
@@ -71,7 +71,7 @@ wsAuth := fyraxbase.RequireAuth(verifier, fyraxbase.WithTokenExtractor(
 mux.Handle("/ws/chat", wsAuth(wsUpgradeHandler))
 ```
 
-若聊天服务与 FyraBox 同域复用原生浏览器会话 Cookie，可直接调用 `client.GetMeWithCookie(ctx, r.Header.Get("Cookie"))` 获取当前登录用户及 Home/Guest 租户身份。
+若聊天服务与 FyraX-Web 同域复用原生浏览器会话 Cookie，可直接调用 `client.GetMeWithCookie(ctx, r.Header.Get("Cookie"))` 获取当前登录用户及 Home/Guest 租户身份。
 
 ### 3.2 iframe 免登验票 + 门户模块注册 + 铃铛消息提醒
 
@@ -85,7 +85,7 @@ client, err := fyraxbase.NewClient(fyraxbase.Config{
 // 1. iframe 30s 一次性免登票据原子验票（二次消费自动失败）
 identity, err := client.VerifyEmbedTicket(ctx, ticketFromPostMessage)
 
-// 2. 启动时同步二级菜单到 FyraBox（门户按 RBAC 自动过滤可见性）
+// 2. 启动时同步二级菜单到 FyraX-Web（门户按 RBAC 自动过滤可见性）
 _, err = client.SyncModules(ctx, []fyraxbase.ExternalModule{
     {
         ModuleKey:          "team-chat",
@@ -96,7 +96,7 @@ _, err = client.SyncModules(ctx, []fyraxbase.ExternalModule{
     },
 })
 
-// 3. 聊天 @提及 / 离线消息 / 审批待办推送到 FyraBox 顶部铃铛（带 externalId 幂等键）
+// 3. 聊天 @提及 / 离线消息 / 审批待办推送到 FyraX-Web 顶部铃铛（带 externalId 幂等键）
 _, err = client.PushNotification(ctx, fyraxbase.PushNotificationInput{
     TenantID:       identity.TenantID,
     TargetUsername: "bob",
@@ -181,7 +181,7 @@ await fyra.pushNotification({
 
 ## 5. Java / Spring Boot 3 后端接入（零造轮子范式）
 
-Java 团队直接复用 **Spring Security OAuth2 Resource Server** 做 RS256 JWKS 本地验签与权限映射，再用 Spring 6 原生 `RestClient` 封装 3 个 Fyraxbase 扩展接口即可（待有 2+ Java 系统长期深度接入时，可按此范式抽离为私有 Maven `fyraxbase-spring-boot-starter`）。
+Java 团队直接复用 **Spring Security OAuth2 Resource Server** 做 RS256 JWKS 本地验签与权限映射，再用 Spring 6 原生 `RestClient` 封装 3 个 FyraBase 扩展接口即可（待有 2+ Java 系统长期深度接入时，可按此范式抽离为私有 Maven `fyraxbase-spring-boot-starter`）。
 
 ### 5.1 `application.yml`（标准 OIDC + JWKS 自动缓存）
 
@@ -320,5 +320,5 @@ curl -sS -X POST https://fyra.example.com/api/v1/integrations/notifications \
 1. **`client_secret` 严禁进入浏览器代码或前端环境变量**：`embed-tickets:verify`、`integrations/modules`、`integrations/notifications`、`introspect` 必须仅在后端执行。
 2. **严格校验 `token_use == "access_token"` 与 `alg == "RS256"`**：拒绝 `alg: none`、拒绝把 `id_token` 当作业务 API Bearer Token。
 3. **强制校验 `tenant_id` 边界**：所有多租户业务路由（特别是聊天室/消息查询、跨租户 Guest 切换场景）必须把请求目标租户与 Token 中的 `tenant_id` 比对，防止水平越权。
-4. **复用 `externalId` 幂等键推送通知**：网络重试不会在 FyraBox 铃铛里产生重复提醒。
-5. **iframe `postMessage` 严禁使用 `targetOrigin = "*"`**：必须限定为 Fyraxbase 控制面配置的 `allowedOrigins`。
+4. **复用 `externalId` 幂等键推送通知**：网络重试不会在 FyraX-Web 铃铛里产生重复提醒。
+5. **iframe `postMessage` 严禁使用 `targetOrigin = "*"`**：必须限定为 FyraBase 控制面配置的 `allowedOrigins`。

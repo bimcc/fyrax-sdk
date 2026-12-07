@@ -65,14 +65,14 @@
       </div>
 
       <div class="fyra-amp-popover-body">
-        <!-- Tier 1: Fyraxbase 平台托管（platform_billable） -->
+        <!-- Tier 1: FyraBase 平台托管（platform_billable） -->
         <div
           v-if="platformModels.length > 0"
           class="fyra-amp-group"
           data-testid="quick-model-group-platform"
         >
           <div class="fyra-amp-group-head">
-            <span class="fyra-amp-group-title">Fyraxbase 平台托管</span>
+            <span class="fyra-amp-group-title">FyraBase 平台托管</span>
             <span class="fyra-amp-group-tag is-platform">平台</span>
           </div>
           <button
@@ -349,7 +349,7 @@ function normalizePlatformModel(raw) {
     id: id || model,
     model: model || id,
     display_name: scrubText(raw.display_name || raw.label || model, id || model),
-    provider_name: scrubText(raw.provider_name || raw.provider_label, 'Fyraxbase'),
+    provider_name: scrubText(raw.provider_name || raw.provider_label, 'FyraBase'),
     available: raw.available !== false && raw.enabled !== false,
     owner_scope: scrubText(raw.owner_scope, 'platform'),
     billing_class: scrubText(raw.billing_class, 'platform_billable')
@@ -426,7 +426,7 @@ function normalizeActiveSelection(raw, fallbackPlatforms = [], fallbackTenants =
     const defaultScope = mode === 'personal' ? 'user' : (mode === 'tenant' ? 'tenant' : 'platform');
     const defaultSource = mode === 'personal'
       ? '我的个人模型'
-      : (mode === 'tenant' ? '租户自带渠道' : 'Fyraxbase 平台托管');
+      : (mode === 'tenant' ? '租户自带渠道' : 'FyraBase 平台托管');
     return {
       mode,
       provider_id: scrubText(raw.provider_id, ''),
@@ -444,7 +444,7 @@ function normalizeActiveSelection(raw, fallbackPlatforms = [], fallbackTenants =
       provider_id: firstPlatform.id || '',
       model: firstPlatform.model,
       label: firstPlatform.display_name || firstPlatform.model,
-      source_label: 'Fyraxbase 平台托管',
+      source_label: 'FyraBase 平台托管',
       billing_class: 'platform_billable',
       owner_scope: 'platform'
     };
@@ -811,7 +811,7 @@ async function handleSelectOption(mode, item) {
           provider_id: item.id || '',
           model: item.model,
           label: item.display_name || item.model,
-          source_label: 'Fyraxbase 平台托管',
+          source_label: 'FyraBase 平台托管',
           billing_class: 'platform_billable',
           owner_scope: 'platform'
         }

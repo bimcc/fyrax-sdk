@@ -1,6 +1,6 @@
-# `@fyraxbase/sdk`
+# `@fyraopen/fyrax-sdk` (compat alias `@fyraxbase/sdk`)
 
-Zero-runtime-dependency TypeScript / ESM isomorphic SDK for **Fyraxbase v2 Core** (**Browser & Node.js >= 20**).
+Zero-runtime-dependency TypeScript / ESM isomorphic SDK for **FyraBase v2 Core** & **FyraX-Web** (**Browser & Node.js >= 20**).
 
 - **Isomorphic (Browser + Node.js Server/BFF)** (`fetch`, `ReadableStream`, `AsyncGenerator`, Web Crypto `crypto.subtle`)
 - **Zero runtime dependencies** (`dependencies: {}`)
@@ -81,10 +81,10 @@ const integration = createFyraxbaseExternalAppClient({
   redirectUri: "https://erp.example.com/auth/callback",
 });
 
-// Verify a 30s single-use FyraBox / Studio iframe ticket
+// Verify a 30s single-use FyraX-Web / FyraXCode Studio iframe ticket
 const identity = await integration.verifyEmbedTicket(ticketFromIframe);
 
-// Sync secondary modules displayed in FyraBox portal (filtered by RBAC)
+// Sync secondary modules displayed in FyraX-Web portal (filtered by RBAC)
 await integration.syncModules([
   {
     moduleKey: "chat",
@@ -95,7 +95,7 @@ await integration.syncModules([
   },
 ]);
 
-// Push an idempotent notification to the FyraBox top-bar bell
+// Push an idempotent notification to the FyraX-Web top-bar bell
 await integration.pushNotification({
   tenantId: identity.tenantId,
   targetUsername: identity.username,

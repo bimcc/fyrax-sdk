@@ -1,4 +1,4 @@
-# FyraX SDK — Official Open Integration Kit for Fyraxbase, FyraBox & FyraHarness
+# FyraX SDK — Official Open Integration Kit for FyraBase, FyraX-Web & FyraHarness
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -15,9 +15,11 @@
 
 | 生态底座 | 本仓库提供的公开能力 | 适用场景 |
 | :--- | :--- | :--- |
-| **Fyraxbase**（身份/RBAC/AI 网关） | `sdks/go`（Go 零依赖 SDK）、`sdks/ts`（TS/Node 同构 SDK）、`contracts/openapi-v2-core.yaml`（OpenAPI 3.1.0，146 paths / 100 schemas） | RS256/EdDSA 本地 JWKS 验签、HTTP/WS 鉴权与租户隔离中间件、OIDC PKCE、30s iframe 验票、二级模块同步、铃铛提醒推送、F2 AI 流式网关 |
-| **FyraBox**（统一门户与免登宿主） | `sdks/ts` 子入口 `@fyraopen/fyrax-sdk/embed` + `contracts/fyra-mfe-v1.schema.json` + `examples/web-fyrabox-embed` | 跨源 iframe `fyra.mfe.v1` 严格 Origin 握手、30s 票据透传后端验票、浅/深色主题实时同步、嵌入态去重顶栏 |
-| **FyraHarness**（AI 智能体 & 桌面宿主） | `sdks/harness-plugin-kit`、`sdks/harness-web-sdk`（`@fyraopen/harness-web-sdk`）、`sdks/ai-chat-vue`（`@fyraopen/ai-chat-vue`）、`sdks/ai-chat-widget`（`@fyraopen/ai-chat-widget`）+ `contracts/harness-sse-v1.schema.json` + `examples/standalone-ai-chat-bff` | Streamable HTTP MCP 工具治理、DSH Cordis Bundle 合规校验、零依赖 `rafter.dsh.sse.v1` SSE 客户端、Vue 3 企业级 AI 对话组件库（会话侧栏/归档确认/附件/上下文选择器）、跨框架 `<fyra-ai-chat>` Web Component 与**脱离 FyraBase 独立部署模式** |
+| **FyraBase**（控制面 / IAM / RBAC / AI 网关） | `sdks/go`（Go 零依赖 SDK）、`sdks/ts`（TS/Node 同构 SDK）、`contracts/openapi-v2-core.yaml`（OpenAPI 3.1.0，146 paths / 100 schemas） | RS256/EdDSA 本地 JWKS 验签、HTTP/WS 鉴权与租户隔离中间件、OIDC PKCE、30s iframe 验票、二级模块同步、铃铛提醒推送、F2 AI 流式网关 |
+| **FyraX-Web**（统一浏览器工作台与门户免登宿主，原 FyraBox） | `sdks/ts` 子入口 `@fyraopen/fyrax-sdk/embed` + `contracts/fyra-mfe-v1.schema.json` + `examples/web-fyrabox-embed` | 跨源 iframe `fyra.mfe.v1` 严格 Origin 握手、30s 票据透传后端验票、浅/深色主题实时同步、嵌入态去重顶栏 |
+| **FyraHarness**（AI 智能体运行时，含 `FyraX-Desktop` 与独立 Server Mode） | `sdks/harness-plugin-kit`、`sdks/harness-web-sdk`（`@fyraopen/harness-web-sdk`）、`sdks/ai-chat-vue`（`@fyraopen/ai-chat-vue`）、`sdks/ai-chat-widget`（`@fyraopen/ai-chat-widget`）+ `contracts/harness-sse-v1.schema.json` + `examples/standalone-ai-chat-bff` | Streamable HTTP MCP 工具治理、DSH Cordis Bundle 合规校验、零依赖 `rafter.dsh.sse.v1` SSE 客户端、Vue 3 企业级 AI 对话组件库（会话侧栏/归档确认/附件/上下文选择器）、跨框架 `<fyra-ai-chat>` Web Component 与**脱离 FyraBase 独立部署模式** |
+
+> 完整产品命名矩阵（`FyraBase`、`FyraX-Web`、`FyraX-Desktop`、`FyraHarness`、`FyraXCode Studio`、`FyraChat`、`FyraFileBox`、`FyraX SDK`）、端口速查与工程向后兼容边界，请参阅 **[品牌与产品术语表](docs/brand-and-product-glossary.md)**。
 
 ---
 
@@ -31,7 +33,7 @@ go get github.com/bimcc/fyrax-sdk/sdks/go@v1.0.0
 
 完整最小可运行后端示例见 [examples/go-oidc-embed-bell/main.go](examples/go-oidc-embed-bell/main.go)，多语言（Go / Node / Spring Boot 3 / cURL）指南见 [docs/fyraxbase-backend-guide.md](docs/fyraxbase-backend-guide.md)。
 
-### TypeScript / Node.js / 浏览器（含 FyraBox iframe 免登桥）
+### TypeScript / Node.js / 浏览器（含 FyraX-Web iframe 免登桥）
 
 ```bash
 # 从 GitLab fyraopen 公开 npm 源安装（无需 Token）：
@@ -61,7 +63,7 @@ const bridge = createFyraEmbedBridge({
 
 ### 独立 AI 对话组件与非 FyraBase 系统接入（Vue 3 / 跨框架 Web Component）
 
-无需依赖 `FyraBase` 或 `FyraXCode`，任何 Vue 3 / React / 原生 Web 系统都可直接消费统一 AI 对话套件（完整指南见 [docs/standalone-ai-integration-guide.md](docs/standalone-ai-integration-guide.md)，可运行 BFF 示例见 [examples/standalone-ai-chat-bff](examples/standalone-ai-chat-bff)）：
+无需依赖 `FyraBase` 或 `FyraXCode Studio`，任何 Vue 3 / React / 原生 Web 系统都可直接消费统一 AI 对话套件（完整指南见 [docs/standalone-ai-integration-guide.md](docs/standalone-ai-integration-guide.md)，可运行 BFF 示例见 [examples/standalone-ai-chat-bff](examples/standalone-ai-chat-bff)）：
 
 ```bash
 npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/packages/npm/
@@ -104,17 +106,21 @@ fyrax-sdk/
 ├── contracts/                   # OpenAPI 3.1.0、fyra.mfe.v1、harness-sse-v1、Harness Manifest Schema、溯源清单
 ├── sdks/
 │   ├── go/                      # Go 零依赖后端集成 SDK (github.com/bimcc/fyrax-sdk/sdks/go)
-│   ├── ts/                      # TS/JS 同构 SDK + ./embed FyraBox iframe 桥 (@fyraopen/fyrax-sdk)
+│   ├── ts/                      # TS/JS 同构 SDK + ./embed FyraX-Web iframe 桥 (@fyraopen/fyrax-sdk)
 │   ├── harness-plugin-kit/      # FyraHarness 插件合规校验 CLI & MCP 配置助手 (@fyraopen/harness-plugin-kit)
 │   ├── harness-web-sdk/         # 零依赖 rafter.dsh.sse.v1 同构 SSE 客户端与会话控制器 (@fyraopen/harness-web-sdk)
 │   ├── ai-chat-vue/             # Vue 3 企业级 AI 对话组件库 (@fyraopen/ai-chat-vue，零 FyraBase 耦合)
 │   └── ai-chat-widget/          # 跨框架 <fyra-ai-chat> Web Component 与独立 IIFE 包 (@fyraopen/ai-chat-widget)
 ├── examples/
 │   ├── go-oidc-embed-bell/      # Go 后端：RS256 验签 + 租户防越权 + iframe 验票 + 模块同步
-│   ├── web-fyrabox-embed/       # 浏览器：FyraBox iframe 免登与主题同步最小页
-│   ├── harness-plugin-minimal/  # FyraHarness：最小自包含 Cordis Plugin Bundle
+│   ├── web-fyrabox-embed/       # 浏览器：FyraX-Web iframe 免登与主题同步最小页（目录名保留兼容）
+│   ├── harness-plugin-minimal/  # FyraHarness / FyraX-Desktop：最小自包含 Cordis Plugin Bundle
 │   └── standalone-ai-chat-bff/  # 脱离 FyraBase 的独立系统 BFF（HMAC 签名）+ <fyra-ai-chat> 最小示例
-├── docs/                        # 接入指南、独立 AI 接入架构指南与三端规范
+├── docs/                        # 品牌与产品术语表、后端接入指南、独立 AI 接入架构指南与发布同步规范
+│   ├── brand-and-product-glossary.md
+│   ├── fyraxbase-backend-guide.md
+│   ├── standalone-ai-integration-guide.md
+│   └── release-and-sync.md
 ├── .agents/skills/              # 编程代理一键加载的 integrate-fyra-ecosystem 技能
 ├── .gitlab/issue_templates/     # GitLab 跨代理交接申请单与回执模板
 └── .github/ISSUE_TEMPLATE/      # GitHub 对应工单模板

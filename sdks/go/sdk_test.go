@@ -25,7 +25,7 @@ import (
 	fyraxbase "github.com/bimcc/fyrax-sdk/sdks/go"
 )
 
-// --- Test signing helpers (matching Fyraxbase control-plane wire format) ---
+// --- Test signing helpers (matching FyraBase control-plane wire format) ---
 
 func mustGenerateRSAKey(t *testing.T) *rsa.PrivateKey {
 	t.Helper()

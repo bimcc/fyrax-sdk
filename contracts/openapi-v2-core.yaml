@@ -1,14 +1,14 @@
 openapi: 3.1.0
 info:
-  title: Fyraxbase v2 Core Control Plane API
+  title: FyraBase v2 Core Control Plane API
   version: 2.0.0
   description: >
-    Canonical OpenAPI 3.1.0 contract for Fyraxbase v2 Core covering the three retained
+    Canonical OpenAPI 3.1.0 contract for FyraBase v2 Core covering the three retained
     control-plane kernels: IAM Core, App & Action Registry, and Resource & AI Gateway
     (including F2 streaming timeouts, lease renewal, replay decoupling, and function_tools).
 servers:
   - url: http://localhost:8080
-    description: Local Fyraxbase v2 Core control plane
+    description: Local FyraBase v2 Core control plane
 security:
   - bearerAuth: []
 tags:
@@ -2159,7 +2159,7 @@ paths:
     post:
       tags: [IAM Core]
       operationId: sendSmsLoginCode
-      summary: Send a 6-digit Fyraxbase native SMS verification code for login (anti-enumeration 202 Accepted)
+      summary: Send a 6-digit FyraBase native SMS verification code for login (anti-enumeration 202 Accepted)
       responses:
         "202":
           description: Verification code request accepted
@@ -2177,7 +2177,7 @@ paths:
     post:
       tags: [IAM Core]
       operationId: sendSmsPasswordResetCode
-      summary: Send a 6-digit Fyraxbase native SMS verification code for forgot-password reset
+      summary: Send a 6-digit FyraBase native SMS verification code for forgot-password reset
       responses:
         "202":
           description: Password reset SMS code request accepted
@@ -2385,7 +2385,7 @@ paths:
     get:
       tags: [IAM Core]
       operationId: getOidcDiscovery
-      summary: OpenID Connect Discovery 1.0 document for Fyraxbase IdP
+      summary: OpenID Connect Discovery 1.0 document for FyraBase IdP
       responses:
         "200":
           description: Discovery metadata
@@ -2394,7 +2394,7 @@ paths:
     get:
       tags: [IAM Core]
       operationId: getOidcJwks
-      summary: RS256 public JSON Web Key Set for verifying Fyraxbase OIDC tokens
+      summary: RS256 public JSON Web Key Set for verifying FyraBase OIDC tokens
       responses:
         "200":
           description: JWK Set
@@ -2561,7 +2561,7 @@ paths:
     post:
       tags: [App & Action Registry]
       operationId: sendOAuth2ClientTestNotification
-      summary: Trigger an admin-authenticated test notification for an OAuth2 client into FyraBox inbox
+      summary: Trigger an admin-authenticated test notification for an OAuth2 client into FyraX-Web inbox
       parameters:
         - name: clientId
           in: path
@@ -2584,7 +2584,7 @@ paths:
     post:
       tags: [App & Action Registry]
       operationId: pushExternalNotification
-      summary: Push business reminders or approval todos from an external system into FyraBox notifications
+      summary: Push business reminders or approval todos from an external system into FyraX-Web notifications
       requestBody:
         required: true
         content:
@@ -2599,7 +2599,7 @@ paths:
     get:
       tags: [App & Action Registry]
       operationId: listPortalExternalModules
-      summary: List RBAC-filtered external apps and secondary modules visible to current user in FyraBox
+      summary: List RBAC-filtered external apps and secondary modules visible to current user in FyraX-Web
       responses:
         "200":
           description: External apps and modules

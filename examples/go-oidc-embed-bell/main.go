@@ -10,9 +10,9 @@ import (
 	fyraxbase "github.com/bimcc/fyrax-sdk/sdks/go"
 )
 
-// Minimal reference backend showing all 4 Fyraxbase + FyraBox integration pillars:
+// Minimal reference backend showing all 4 FyraBase + FyraX-Web integration pillars:
 // 1. Local RS256 JWKS verification + tenant boundary enforcement
-// 2. Startup secondary module registration into FyraBox portal
+// 2. Startup secondary module registration into FyraX-Web portal
 // 3. Server-side 30s one-shot iframe embed-ticket verification
 // 4. Idempotent notification bell push
 func main() {
@@ -38,7 +38,7 @@ func main() {
 		log.Fatalf("init client: %v", err)
 	}
 
-	// Register secondary module menu in FyraBox on startup (best-effort in demo)
+	// Register secondary module menu in FyraX-Web on startup (best-effort in demo)
 	if clientSecret != "" {
 		_, _ = client.SyncModules(context.Background(), []fyraxbase.ExternalModule{
 			{
@@ -71,7 +71,7 @@ func main() {
 		),
 	)
 
-	// 30-second one-shot FyraBox iframe embed ticket exchange (server-side only!)
+	// 30-second one-shot FyraX-Web iframe embed ticket exchange (server-side only!)
 	mux.HandleFunc("POST /api/auth/embed-exchange", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Ticket string `json:"ticket"`

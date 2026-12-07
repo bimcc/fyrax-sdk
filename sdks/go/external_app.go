@@ -29,7 +29,7 @@ func GeneratePKCE() (PKCEPair, error) {
 	}, nil
 }
 
-// GetDiscovery fetches /.well-known/openid-configuration from Fyraxbase.
+// GetDiscovery fetches /.well-known/openid-configuration from FyraBase.
 func (c *Client) GetDiscovery(ctx context.Context) (*OIDCDiscovery, error) {
 	req, err := c.newRequest(ctx, http.MethodGet, "/api/v1/oauth2/.well-known/openid-configuration", nil)
 	if err != nil {
@@ -225,7 +225,7 @@ func (c *Client) GetClientCredentialsToken(ctx context.Context, scope string) (s
 	return tok.AccessToken, nil
 }
 
-// SyncModules registers or updates this external system's secondary navigation modules in FyraBox
+// SyncModules registers or updates this external system's secondary navigation modules in FyraX-Web
 // via PUT /api/v1/integrations/modules using a cached integrations:write client_credentials token.
 func (c *Client) SyncModules(ctx context.Context, modules []ExternalModule) (*SyncModulesResult, error) {
 	if modules == nil {
@@ -254,7 +254,7 @@ func (c *Client) SyncModules(ctx context.Context, modules []ExternalModule) (*Sy
 }
 
 // PushNotification delivers an idempotent business reminder, chat @mention, or approval alert
-// to the FyraBox top-bar notification bell via POST /api/v1/integrations/notifications.
+// to the FyraX-Web top-bar notification bell via POST /api/v1/integrations/notifications.
 func (c *Client) PushNotification(ctx context.Context, input PushNotificationInput) (*ExternalNotification, error) {
 	bearer, err := c.GetClientCredentialsToken(ctx, ScopeIntegrationsWrite)
 	if err != nil {

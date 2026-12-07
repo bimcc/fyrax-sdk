@@ -6,10 +6,11 @@ labels: ["sdk", "triage"]
 ---
 
 ### Component
-- [ ] `sdks/go` (Go Backend Integration SDK)
-- [ ] `sdks/ts` (TypeScript/JS SDK & `./embed` FyraBox bridge)
-- [ ] `sdks/harness-plugin-kit` (FyraHarness verifier & MCP helpers)
-- [ ] `contracts/` (OpenAPI 3.1.0 / `fyra.mfe.v1` / Harness manifest)
+- [ ] `sdks/go` (Go Backend Integration SDK for FyraBase)
+- [ ] `sdks/ts` (TypeScript/JS SDK & `./embed` FyraX-Web bridge)
+- [ ] `sdks/harness-plugin-kit` (FyraHarness / FyraX-Desktop verifier & MCP helpers)
+- [ ] `sdks/harness-web-sdk` / `sdks/ai-chat-vue` / `sdks/ai-chat-widget` (AI Chat & SSE SDKs)
+- [ ] `contracts/` (OpenAPI 3.1.0 / `fyra.mfe.v1` / `harness-sse-v1` / Harness manifest)
 - [ ] `docs/` or `examples/`
 
 ### Description & Reproduction

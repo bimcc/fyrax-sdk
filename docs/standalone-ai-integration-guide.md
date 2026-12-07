@@ -6,13 +6,13 @@
 
 ## 一、三档接入模式全景对比
 
-| 维度 | Mode 1：仅接入商业级 AI 聊天 UI | Mode 2：独立部署 FyraHarness + AI Chat SDK（无 FyraBase） | Mode 3：全套 Fyra 套件（Fyraxbase + FyraBox + FyraHarness） |
+| 维度 | Mode 1：仅接入商业级 AI 聊天 UI | Mode 2：独立部署 FyraHarness + AI Chat SDK（无 FyraBase） | Mode 3：全套 Fyra 套件（FyraBase + FyraX-Web + FyraHarness） |
 | :--- | :--- | :--- | :--- |
 | **需要 FyraBase？** | 不需要 | 不需要 | 需要 |
-| **需要 FyraHarness？** | 不需要 | 需要（Server Mode） | 需要（Server Mode / 桌面端） |
-| **后端 AI 引擎** | 你自己的任意后端（OpenAI / LangChain / Dify / 自研） | 独立 FyraHarness Server Mode + 任意 OpenAI 兼容模型 + 业务 MCP | FyraHarness + Fyraxbase R7 混合模型治理网关 |
+| **需要 FyraHarness？** | 不需要 | 需要（Server Mode） | 需要（Server Mode / FyraX-Desktop） |
+| **后端 AI 引擎** | 你自己的任意后端（OpenAI / LangChain / Dify / 自研） | 独立 FyraHarness Server Mode + 任意 OpenAI 兼容模型 + 业务 MCP | FyraHarness + FyraBase R7 混合模型治理网关 |
 | **前端接入包** | `@fyraopen/ai-chat-vue`（`transport`）或 `@fyraopen/ai-chat-widget` | `@fyraopen/ai-chat-vue` / `@fyraopen/ai-chat-widget` / `@fyraopen/harness-web-sdk` | 上述全部 + `@fyraopen/fyrax-sdk`（`./embed`）+ `FyraActiveModelPill` |
-| **认证方式** | 复用宿主自身认证 | `HARNESS_AUTH_MODE=trusted-bff`（HMAC-SHA256）或外部 OIDC JWKS | Fyraxbase OIDC RS256 + 同源 HttpOnly Cookie / iframe 30s 票据 |
+| **认证方式** | 复用宿主自身认证 | `HARNESS_AUTH_MODE=trusted-bff`（HMAC-SHA256）或外部 OIDC JWKS | FyraBase OIDC RS256 + 同源 HttpOnly Cookie / iframe 30s 票据 |
 | **业务上下文传递** | `scopeContext` -> `transport(req)` | `scopeContext` -> `scope_context`（由宿主 BFF 服务端验权注入） | `workspace_context` + `active_app_context` + `scope_context` |
 | **适用场景** | 已有成熟 AI 接口，只想立刻拥有商业级聊天体验 | 外部 ERP / CRM / 工单 / OA 系统快速拥有完整 Agent + MCP + 持久化会话能力 | 企业统一门户、多租户 RBAC、R7 计费治理与跨端云同步 |
 
@@ -140,13 +140,13 @@ const client = createHarnessClient({
 
 ---
 
-## 四、Mode 3：全套 Fyra 套件接入（Fyraxbase + FyraBox + FyraHarness）
+## 四、Mode 3：全套 Fyra 套件接入（FyraBase + FyraX-Web + FyraHarness）
 
-在已部署 Fyraxbase 与 FyraBox 的企业环境中，所有能力开箱即用：
+在已部署 FyraBase 与 FyraX-Web 的企业环境中，所有能力开箱即用：
 
 1. **身份与门户免登**：前端集成 `@fyraopen/fyrax-sdk/embed`（`fyra.mfe.v1`），后端集成 `sdks/go` 或 `@fyraopen/fyrax-sdk` 验证 30s 一次性票据并签发同源 HttpOnly Cookie；
 2. **混合模型治理**：在 `<FyraHarnessChat :show-model-pill="true" model-api-base-url="/api/v1/ai-models" />` 中开启 `FyraActiveModelPill`，自动按租户 R7 供给策略展示平台托管 / 租户 BYOC / 个人 BYOK 三档模型切换；
-3. **跨端会话同步与工作区上下文**：使用 `@fyraopen/harness-web-sdk` 的 `syncPush` / `syncPull` 与 `workspaceContext`，联动桌面端、Web 端与移动端的会话历史。
+3. **跨端会话同步与工作区上下文**：使用 `@fyraopen/harness-web-sdk` 的 `syncPush` / `syncPull` 与 `workspaceContext`，联动 FyraX-Desktop、FyraX-Web 与移动端的会话历史。
 
 ---
 

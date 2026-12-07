@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/bimcc/fyrax-sdk/contracts/fyra-mfe-v1.schema.json",
-  "title": "FyraBox / FyraXCode Studio iframe Embed Bridge Protocol (fyra.mfe.v1)",
-  "description": "Strict origin-checked postMessage protocol between FyraBox host shell and embedded third-party web applications.",
+  "title": "FyraX-Web / FyraXCode Studio iframe Embed Bridge Protocol (fyra.mfe.v1)",
+  "description": "Strict origin-checked postMessage protocol between FyraX-Web host shell and embedded third-party web applications.",
   "oneOf": [
     {
       "title": "Guest -> Host: MFE_READY",

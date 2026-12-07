@@ -2,7 +2,7 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <title>FyraBox iframe Embed Demo (fyra.mfe.v1)</title>
+    <title>FyraX-Web iframe Embed Demo (fyra.mfe.v1)</title>
     <style>
       :root { --bg: #ffffff; --fg: #0f172a; }
       :root[data-theme="dark"] { --bg: #0f172a; --fg: #f8fafc; }
@@ -10,8 +10,8 @@
     </style>
   </head>
   <body>
-    <h2>FyraBox iframe 免登与主题同步最小示例</h2>
-    <pre id="status">等待 FyraBox 宿主握手 (fyra.mfe.v1)...</pre>
+    <h2>FyraX-Web iframe 免登与主题同步最小示例</h2>
+    <pre id="status">等待 FyraX-Web 宿主握手 (fyra.mfe.v1)...</pre>
 
     <script type="module">
       // In your Vite / TS project, import from "@fyraopen/fyrax-sdk/embed"
@@ -46,7 +46,7 @@
           document.documentElement.dataset.theme = theme;
         },
         onTimeout() {
-          statusEl.textContent = "未检测到 FyraBox 宿主，按独立模式展示标准登录入口。";
+          statusEl.textContent = "未检测到 FyraX-Web 宿主，按独立模式展示标准登录入口。";
         },
       });
 

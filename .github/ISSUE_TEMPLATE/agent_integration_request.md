@@ -1,6 +1,6 @@
 ---
 name: Agent Integration Request (跨仓接入申请单)
-about: Submit a structured cross-repo integration request from an application coding agent or developer to Fyraxbase / FyraBox / FyraHarness.
+about: Submit a structured cross-repo integration request from an application coding agent or developer to FyraBase / FyraX-Web / FyraHarness.
 title: "[Integration] <app-key>: <brief summary>"
 labels: ["agent-handoff", "integration"]
 ---
@@ -20,9 +20,9 @@ tech_stack: "Go 1.24 / Vue 3"
 <!-- Briefly describe what capabilities you are integrating -->
 
 ### 2. Requested Platform Changes / Provisioning
-- [ ] **Fyraxbase OAuth2 Client**: `clientName`, `launchUrl`, `redirectUris`, `allowedOrigins`, `embedMode` (`iframe` | `redirect`), `scopes`
-- [ ] **Fyraxbase OpenAPI / SDK Gap**: expected endpoint & schema
-- [ ] **FyraBox Static Portal Card** (core first-party apps only; external apps should call `PUT /api/v1/integrations/modules`)
+- [ ] **FyraBase OAuth2 Client**: `clientName`, `launchUrl`, `redirectUris`, `allowedOrigins`, `embedMode` (`iframe` | `redirect`), `scopes`
+- [ ] **FyraBase OpenAPI / SDK Gap**: expected endpoint & schema
+- [ ] **FyraX-Web Static Portal Card** (core first-party apps only; external apps should call `PUT /api/v1/integrations/modules`)
 - [ ] **FyraHarness Plugin Market / Application Catalog v2**: package name / MCP endpoint
 
 ### 3. Security Checklist

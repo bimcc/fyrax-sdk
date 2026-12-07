@@ -99,7 +99,7 @@ func (c *Client) StreamAIInference(ctx context.Context, bearerToken string, inpu
 	return NewAIStream(ctx, resp.Body), nil
 }
 
-// AIStream iterates over typed SSE events emitted by the Fyraxbase F2 AI Gateway.
+// AIStream iterates over typed SSE events emitted by the FyraBase F2 AI Gateway.
 // Lifecycle: accepted -> delta* -> completed | failed. Comment lines (e.g. `: keepalive`)
 // are transparently skipped per the SSE specification.
 type AIStream struct {

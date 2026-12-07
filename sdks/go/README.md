@@ -1,6 +1,6 @@
 # `github.com/bimcc/fyrax-sdk/sdks/go`
 
-Zero-dependency lightweight Go Backend Integration SDK (`v1.0.0`) for **Fyraxbase v2 Core** (Go 1.23+, standard library only).
+Zero-dependency lightweight Go Backend Integration SDK (`v1.0.0`) for **FyraBase v2 Core** (Go 1.23+, standard library only).
 
 ## Installation
 
@@ -24,7 +24,7 @@ This module is intentionally slim and covers the 4 backend-only / security-sensi
    - ETag (`If-None-Match` / `304 Not Modified`) JWKS cache + rate-limited key-rotation refresh
    - Rejects `alg: none` / algorithm confusion and blocks `id_token` from API Bearer routes by default
    - Works with `net/http`, `chi`, `gorilla/mux`, Gin/Echo wrappers, and **WebSocket handshakes** (`VerifyOIDCToken` / `QueryTokenExtractor`)
-2. **External App SSO & FyraBox Portal Extensions** (`NewClient`)
+2. **External App SSO & FyraX-Web Portal Extensions** (`NewClient`)
    - Standard OIDC PKCE S256 (`GeneratePKCE`, `BuildAuthorizeURL`, `ExchangeAuthorizationCode`, `RefreshToken`, `RevokeToken`, `IntrospectToken`, `GetUserInfo`)
    - 30-second single-use iframe ticket atomic verification (`VerifyEmbedTicket` → `POST /api/v1/oauth2/embed-tickets:verify`)
    - Concurrency-safe cached `client_credentials` token + `SyncModules` (`PUT /api/v1/integrations/modules`) + `PushNotification` (`POST /api/v1/integrations/notifications`)
@@ -71,7 +71,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// 3. Startup: register secondary module in FyraBox portal
+	// 3. Startup: register secondary module in FyraX-Web portal
 	_, _ = client.SyncModules(context.Background(), []fyraxbase.ExternalModule{
 		{
 			ModuleKey:          "team-chat",
@@ -88,7 +88,7 @@ func main() {
 	sendMessage := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims, _ := fyraxbase.ClaimsFromContext(r.Context())
 
-		// Push an @mention alert to FyraBox top-bar bell
+		// Push an @mention alert to FyraX-Web top-bar bell
 		_, _ = client.PushNotification(r.Context(), fyraxbase.PushNotificationInput{
 			TenantID:       claims.TenantID,
 			TargetUsername: "alice",

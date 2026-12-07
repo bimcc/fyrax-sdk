@@ -1,7 +1,7 @@
 import type { AIStreamEvent } from "./types.js";
 
 /**
- * Parses a Fyraxbase v2 AI Gateway SSE stream into typed AIStreamEvent objects.
+ * Parses a FyraBase v2 AI Gateway SSE stream into typed AIStreamEvent objects.
  * Lifecycle: accepted -> delta* -> completed | failed.
  * Comment lines (e.g. `: keepalive`) are ignored per SSE specification.
  */

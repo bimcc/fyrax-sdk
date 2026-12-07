@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// GetMe validates an active native Fyraxbase Bearer session token via GET /api/v1/auth/me
+// GetMe validates an active native FyraBase Bearer session token via GET /api/v1/auth/me
 // and returns authoritative user profile, tenant, Home+Guest membership, roles, and permissions.
 func (c *Client) GetMe(ctx context.Context, bearerToken string) (*AuthMeResponse, error) {
 	token := strings.TrimSpace(bearerToken)
@@ -30,7 +30,7 @@ func (c *Client) GetMe(ctx context.Context, bearerToken string) (*AuthMeResponse
 
 // GetMeWithCookie validates a forwarded browser Cookie header against GET /api/v1/auth/me.
 // Useful when a same-site Go BFF (such as a chat backend under the same domain) authenticates
-// browser requests or WebSocket upgrades via the Fyraxbase session cookie.
+// browser requests or WebSocket upgrades via the FyraBase session cookie.
 func (c *Client) GetMeWithCookie(ctx context.Context, cookieHeader string) (*AuthMeResponse, error) {
 	cookieHeader = strings.TrimSpace(cookieHeader)
 	if cookieHeader == "" {
@@ -66,7 +66,7 @@ func (c *Client) GetCurrentTenant(ctx context.Context, bearerToken string) (*Cur
 	return &out, nil
 }
 
-// IssueConsumerContext exchanges a user's active Fyraxbase tenant browser session cookie
+// IssueConsumerContext exchanges a user's active FyraBase tenant browser session cookie
 // plus this client's Basic Auth credentials for an EdDSA-signed Consumer Context JWT
 // via POST /api/v1/auth/consumer-context.
 func (c *Client) IssueConsumerContext(ctx context.Context, sessionCookieHeader string, input ConsumerContextRequest) (*ConsumerContextTokenResponse, error) {

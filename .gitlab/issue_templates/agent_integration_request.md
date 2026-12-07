@@ -1,6 +1,6 @@
 ---
 name: Agent 跨仓接入申请单 (Agent Integration Request)
-about: 业务系统编程代理向 Fyraxbase / FyraBox / FyraHarness 发起的标准化跨仓协同工单（禁止跨仓直接写源码）
+about: 业务系统编程代理向 FyraBase / FyraX-Web / FyraHarness 发起的标准化跨仓协同工单（禁止跨仓直接写源码）
 labels: agent-handoff, integration
 ---
 
@@ -22,19 +22,19 @@ tech_stack: "Go 1.24 / Vue 3" # 填写实际语言与前端框架
 ```
 
 ### 1. 业务背景与目标
-<!-- 简述你的系统需要对接什么能力（例如：接入 Fyraxbase OIDC SSO + FyraBox iframe 免登 + 铃铛待办推送） -->
+<!-- 简述你的系统需要对接什么能力（例如：接入 FyraBase OIDC SSO + FyraX-Web iframe 免登 + 铃铛待办推送） -->
 
 ### 2. 需要底座侧提供的变更 / 配置清单
-- [ ] **Fyraxbase OAuth2 Client 登记**（如适用）
+- [ ] **FyraBase OAuth2 Client 登记**（如适用）
   - `clientName`:
   - `launchUrl`:
   - `redirectUris`:
   - `allowedOrigins`:
   - `embedMode`: `iframe` | `redirect`
   - `scopes`: `openid profile email integrations:write`
-- [ ] **Fyraxbase OpenAPI / SDK 能力补充**（如适用）
+- [ ] **FyraBase OpenAPI / SDK 能力补充**（如适用）
   - 期望接口与字段契约：
-- [ ] **FyraBox 静态门户登记**（仅核心一线应用需要，普通外部应用请直接走 `PUT /api/v1/integrations/modules`）
+- [ ] **FyraX-Web 静态门户登记**（仅核心一线应用需要，普通外部应用请直接走 `PUT /api/v1/integrations/modules`）
   - `allowedRedirectOrigins` / `portal-apps.prod.json` 卡片信息：
 - [ ] **FyraHarness 插件市场上架 / Application Catalog v2 登记**（如适用）
   - 插件包名（如 `@fyrax/plugin-<app>`）或 MCP 端点说明：
