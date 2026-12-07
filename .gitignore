@@ -8,3 +8,7 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+
+sdks/flutter/*/build/
+sdks/flutter/*/.dart_tool/
+sdks/flutter/*/pubspec.lock
