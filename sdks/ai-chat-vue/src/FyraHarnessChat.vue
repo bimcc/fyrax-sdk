@@ -1,0 +1,1404 @@
+<template>
+  <div
+    class="fyra-harness-chat"
+    :class="{ 'is-dark': theme === 'dark', 'is-compact': mode === 'compact' }"
+    data-fyra-harness-chat="true"
+    :data-app-id="appId"
+    :data-session-id="activeSessionId"
+  >
+    <FyraAiChatBox
+      ref="chatBoxRef"
+      :messages="messages"
+      :loading="loading"
+      :streaming="streaming"
+      :streaming-status-text="streamingStatusText"
+      :error-message="errorMessage"
+      :mode="mode"
+      :theme="theme"
+      :title="title"
+      :subtitle="subtitle"
+      :memory-turn-count="memoryTurnCount"
+      :placeholder="placeholder"
+      :starters="normalizedStarters"
+      :empty-title="emptyTitle || title"
+      :empty-subtitle="emptySubtitle"
+      :show-header="showHeader"
+      :show-model-pill="showModelPill"
+      :model-api-base-url="modelApiBaseUrl"
+      :allow-attachments="allowAttachments"
+      :allow-screenshot="allowScreenshot"
+      :show-session-sidebar="showSessionSidebar"
+      :sessions="resolvedSessions"
+      :archived-sessions="resolvedArchivedSessions"
+      :allow-archive="allowArchive"
+      :active-session-id="activeSessionId"
+      :sessions-loading="resolvedSessionsLoading"
+      :show-cloud-sync="showCloudSync"
+      :cloud-sync-loading="resolvedCloudSyncLoading"
+      :context-scopes="normalizedContextScopes"
+      :selected-scope-id="effectiveSelectedScopeId"
+      :scope-picker-placeholder="scopePickerPlaceholder"
+      test-id-prefix="harness"
+      @send="handleChatBoxSend"
+      @stop="stop"
+      @clear="clear"
+      @regenerate="handleRegenerate"
+      @action="handleAction"
+      @select-session="handleSelectSession"
+      @new-session="handleNewSession"
+      @archive-session="handleArchiveSession"
+      @restore-session="handleRestoreSession"
+      @delete-session="handleDeleteSession"
+      @sync-sessions="handleSyncSessions"
+      @select-scope="handleSelectScope"
+    >
+      <template #header-extra>
+        <slot name="header-extra" />
+      </template>
+
+      <template v-if="$slots['composer-left']" #composer-left>
+        <slot name="composer-left" />
+      </template>
+
+      <template v-if="$slots.empty" #empty="emptySlotProps">
+        <slot name="empty" v-bind="emptySlotProps" :send-prompt="sendPrompt" />
+      </template>
+
+      <template v-if="$slots['tool-card']" #tool-card="toolSlotProps">
+        <slot name="tool-card" v-bind="toolSlotProps" />
+      </template>
+
+      <template #message-extra="{ index }">
+        <template v-for="msg in [getMessageAt(index)]" :key="msg?.id || 'none'">
+          <div
+            v-if="msg && msg.proposal"
+            class="fyra-hc-proposal-slot"
+            data-harness-proposal="true"
+            :data-proposal-id="msg.proposal.proposalId"
+            data-can-apply="false"
+          >
+            <slot
+              name="proposal-confirm"
+              :proposal="msg.proposal"
+              :message="msg"
+              :dismiss="() => dismissProposal(msg.id)"
+            >
+              <div class="fyra-hc-proposal-card" :class="{ 'is-dark': theme === 'dark' }">
+                <div class="fyra-hc-proposal-head">
+                  <div class="fyra-hc-proposal-title-row">
+                    <span class="fyra-hc-proposal-badge">沙箱预览 · 不可自动落库</span>
+                    <strong class="fyra-hc-proposal-title">{{ msg.proposal.title }}</strong>
+                  </div>
+                  <button
+                    type="button"
+                    class="fyra-hc-proposal-dismiss"
+                    aria-label="忽略提案"
+                    @click="dismissProposal(msg.id)"
+                  >
+                    ×
+                  </button>
+                </div>
+                <p class="fyra-hc-proposal-summary">{{ msg.proposal.summary }}</p>
+                <ul
+                  v-if="msg.proposal.diffLines && msg.proposal.diffLines.length > 0"
+                  class="fyra-hc-proposal-diffs"
+                >
+                  <li
+                    v-for="(line, dIdx) in msg.proposal.diffLines.slice(0, 6)"
+                    :key="`diff-${dIdx}`"
+                  >
+                    {{ line }}
+                  </li>
+                </ul>
+                <div class="fyra-hc-proposal-foot">
+                  <span class="fyra-hc-proposal-meta">
+                    ID: {{ msg.proposal.proposalId }}
+                    <template v-if="msg.proposal.operations?.length">
+                      · {{ msg.proposal.operations.length }} 项变更
+                    </template>
+                    <template v-if="msg.proposal.riskLevel">
+                      · 风险 {{ msg.proposal.riskLevel }}
+                    </template>
+                  </span>
+                </div>
+              </div>
+            </slot>
+          </div>
+        </template>
+      </template>
+    </FyraAiChatBox>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import FyraAiChatBox from './FyraAiChatBox.vue';
+import {
+  createHarnessClient,
+  HARNESS_DEFAULT_BASE_URL,
+  HarnessClientError,
+  type ChatAttachment,
+  type HarnessAuthHeadersProvider,
+  type HarnessClient,
+  type HarnessProposal,
+  type HarnessSessionSummary,
+  type HarnessSuggestedAction,
+  type HarnessToolSummary,
+} from './harnessClient';
+
+export interface ChatSessionItem {
+  readonly id: string;
+  readonly title: string;
+  readonly preview?: string;
+  readonly updatedAt?: string | null;
+  readonly scopeLabel?: string;
+  readonly appId?: string;
+  readonly messageCount?: number;
+  readonly synced?: boolean;
+}
+
+export interface ChatContextScope {
+  readonly id: string;
+  readonly label: string;
+  readonly group?: string;
+  readonly appId?: string;
+  readonly projectKey?: string;
+  readonly description?: string;
+  readonly badge?: string;
+  readonly [key: string]: unknown;
+}
+
+export interface SuggestedPromptItem {
+  readonly id?: string;
+  readonly label?: string;
+  readonly title?: string;
+  readonly desc?: string;
+  readonly prompt: string;
+}
+
+export interface HarnessChatMessage {
+  readonly id: string;
+  readonly role: 'user' | 'assistant';
+  content: string;
+  readonly createdAt?: string;
+  engine?: string;
+  model?: string;
+  provider?: string;
+  streaming?: boolean;
+  statusText?: string;
+  toolCalls?: HarnessToolSummary[];
+  actions?: HarnessSuggestedAction[];
+  attachments?: ChatAttachment[];
+  proposal?: HarnessProposal | null;
+}
+
+export interface HarnessToolEventPayload {
+  readonly phase: 'call' | 'result' | 'status';
+  readonly toolName: string;
+  readonly callId?: string;
+  readonly ok?: boolean;
+  readonly summary?: string;
+  readonly label?: string;
+  readonly data?: unknown;
+}
+
+export interface HarnessErrorEventPayload {
+  readonly code: string;
+  readonly message: string;
+}
+
+export interface HarnessSentEventPayload {
+  readonly prompt: string;
+  readonly attachments: ChatAttachment[];
+  readonly sessionId: string;
+  readonly context: Record<string, unknown>;
+}
+
+export type HarnessContextProvider = () =>
+  | Record<string, unknown>
+  | null
+  | undefined
+  | Promise<Record<string, unknown> | null | undefined>;
+
+export interface HarnessTransportRequest {
+  readonly prompt: string;
+  readonly sessionId: string;
+  readonly attachments: ChatAttachment[];
+  readonly appId: string;
+  readonly agentPresetId?: string;
+  readonly context: Record<string, unknown>;
+  readonly scopeContext: Record<string, unknown> | null;
+  readonly signal: AbortSignal;
+  readonly emitDelta: (delta: string) => void;
+  readonly emitStatus: (label: string, phase?: string) => void;
+  readonly emitTool: (event: HarnessToolEventPayload) => void;
+  readonly emitProposal: (proposal: HarnessProposal) => void;
+}
+
+export interface HarnessTransportResult {
+  readonly text?: string;
+  readonly reply?: string;
+  readonly model?: string;
+  readonly provider?: string;
+  readonly engine?: string;
+  readonly actions?: readonly HarnessSuggestedAction[];
+  readonly toolCalls?: readonly HarnessToolSummary[];
+}
+
+export type HarnessCustomTransport = (
+  req: HarnessTransportRequest,
+) => Promise<void | HarnessTransportResult> | void | HarnessTransportResult;
+
+const props = withDefaults(
+  defineProps<{
+    apiBaseUrl?: string;
+    appId?: string;
+    agentPresetId?: string;
+    sessionId?: string;
+    mode?: 'compact' | 'full';
+    theme?: 'light' | 'dark';
+    title?: string;
+    subtitle?: string;
+    showHeader?: boolean;
+    showModelPill?: boolean;
+    modelApiBaseUrl?: string;
+    allowAttachments?: boolean;
+    allowScreenshot?: boolean;
+    suggestedPrompts?: ReadonlyArray<string | SuggestedPromptItem>;
+    contextProvider?: HarnessContextProvider | null;
+    client?: HarnessClient | null;
+    /** Fetch credentials mode (`'include' | 'same-origin' | 'omit'`). */
+    credentials?: RequestCredentials;
+    headers?: Readonly<Record<string, string>>;
+    /** Host-app BFF/JWT auth headers for standalone non-FyraBase deployments. */
+    authHeaders?: Readonly<Record<string, string>>;
+    /** Dynamic provider returning host-app BFF/JWT auth headers per request. */
+    getAuthHeaders?: HarnessAuthHeadersProvider | null;
+    /** Generic business domain context forwarded as `scope_context` on chat/run payloads. */
+    scopeContext?: Readonly<Record<string, unknown>> | null;
+    /** Optional custom AI backend transport (enables zero-FyraBase / zero-Harness standalone UI mode). */
+    transport?: HarnessCustomTransport | null;
+    streamEndpoint?: 'chat' | 'run';
+    placeholder?: string;
+    emptyTitle?: string;
+    emptySubtitle?: string;
+    showSessionSidebar?: boolean;
+    sessions?: ReadonlyArray<ChatSessionItem> | null;
+    archivedSessions?: ReadonlyArray<ChatSessionItem> | null;
+    allowArchive?: boolean;
+    sessionsLoading?: boolean;
+    showCloudSync?: boolean;
+    cloudSyncLoading?: boolean;
+    contextScopes?: ReadonlyArray<ChatContextScope>;
+    selectedScopeId?: string;
+    scopePickerPlaceholder?: string;
+  }>(),
+  {
+    apiBaseUrl: HARNESS_DEFAULT_BASE_URL,
+    appId: 'generic',
+    agentPresetId: '',
+    sessionId: '',
+    mode: 'compact',
+    theme: 'light',
+    title: 'FyraX AI 助手',
+    subtitle: '',
+    showHeader: true,
+    showModelPill: false,
+    modelApiBaseUrl: '/api/v1/ai-models',
+    allowAttachments: true,
+    allowScreenshot: true,
+    suggestedPrompts: () => [],
+    contextProvider: null,
+    client: null,
+    credentials: 'include',
+    headers: undefined,
+    authHeaders: undefined,
+    getAuthHeaders: null,
+    scopeContext: null,
+    transport: null,
+    streamEndpoint: 'chat',
+    placeholder: '输入问题或指令，Enter 发送 · Shift+Enter 换行…',
+    emptyTitle: '',
+    emptySubtitle: '已连接智能助手，支持流式回答、工具追踪与安全提案预览',
+    showSessionSidebar: false,
+    sessions: null,
+    archivedSessions: null,
+    allowArchive: true,
+    sessionsLoading: false,
+    showCloudSync: false,
+    cloudSyncLoading: false,
+    contextScopes: () => [],
+    selectedScopeId: '',
+    scopePickerPlaceholder: '选择应用/项目上下文',
+  },
+);
+
+const emit = defineEmits<{
+  (e: 'proposal', proposal: HarnessProposal): void;
+  (e: 'tool', event: HarnessToolEventPayload): void;
+  (e: 'session-change', sessionId: string): void;
+  (e: 'error', error: HarnessErrorEventPayload): void;
+  (e: 'sent', payload: HarnessSentEventPayload): void;
+  (e: 'action', action: HarnessSuggestedAction): void;
+  (e: 'select-session', sessionId: string): void;
+  (e: 'new-session'): void;
+  (e: 'archive-session', sessionId: string): void;
+  (e: 'restore-session', sessionId: string): void;
+  (e: 'delete-session', sessionId: string): void;
+  (e: 'select-scope', scope: ChatContextScope): void;
+  (e: 'sync-sessions'): void;
+}>();
+
+let localSeq = 0;
+
+function makeLocalId(prefix: string): string {
+  localSeq += 1;
+  return `${prefix}-${Date.now().toString(36)}-${localSeq}-${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function generateSessionId(appId: string): string {
+  const safeApp = String(appId || 'generic')
+    .trim()
+    .replace(/[^A-Za-z0-9._-]/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32) || 'generic';
+  return makeLocalId(`sess-${safeApp}`);
+}
+
+const chatBoxRef = ref<InstanceType<typeof FyraAiChatBox> | null>(null);
+const messages = ref<HarnessChatMessage[]>([]);
+const loading = ref(false);
+const streaming = ref(false);
+const streamingStatusText = ref('');
+const errorMessage = ref('');
+const memoryTurnCount = ref(0);
+const activeSessionId = ref<string>(
+  props.sessionId?.trim() || generateSessionId(props.appId),
+);
+const imperativeContext = ref<Record<string, unknown>>({});
+
+const internalSessions = ref<ChatSessionItem[]>([]);
+const internalArchivedSessions = ref<ChatSessionItem[]>([]);
+const internalSessionsLoading = ref(false);
+const internalCloudSyncLoading = ref(false);
+const internalSelectedScopeId = ref<string>(String(props.selectedScopeId || '').trim());
+const localSessionMessages = new Map<string, HarnessChatMessage[]>();
+
+let activeAbortController: AbortController | null = null;
+let activeRunId: string | null = null;
+let runGeneration = 0;
+let sessionsLoadGeneration = 0;
+let sessionDetailGeneration = 0;
+let disposed = false;
+
+const isCustomTransport = computed(() => typeof props.transport === 'function');
+const hasExternalSessions = computed(() => Array.isArray(props.sessions));
+const hasExternalArchivedSessions = computed(() => Array.isArray(props.archivedSessions));
+
+const resolvedSessions = computed<ChatSessionItem[]>(() =>
+  hasExternalSessions.value ? [...(props.sessions || [])] : internalSessions.value,
+);
+
+const resolvedArchivedSessions = computed<ChatSessionItem[]>(() =>
+  hasExternalArchivedSessions.value
+    ? [...(props.archivedSessions || [])]
+    : internalArchivedSessions.value,
+);
+
+const resolvedSessionsLoading = computed<boolean>(() =>
+  hasExternalSessions.value
+    ? Boolean(props.sessionsLoading)
+    : Boolean(props.sessionsLoading || internalSessionsLoading.value),
+);
+
+const resolvedCloudSyncLoading = computed<boolean>(() =>
+  Boolean(props.cloudSyncLoading || internalCloudSyncLoading.value),
+);
+
+const normalizedContextScopes = computed<ChatContextScope[]>(() =>
+  Array.isArray(props.contextScopes) ? [...props.contextScopes] : [],
+);
+
+const effectiveSelectedScopeId = computed<string>(() => internalSelectedScopeId.value);
+
+const activeSelectedScope = computed<ChatContextScope | null>(() => {
+  const id = effectiveSelectedScopeId.value;
+  if (!id) return null;
+  return normalizedContextScopes.value.find((scope) => scope.id === id) ?? null;
+});
+
+watch(
+  () => props.selectedScopeId,
+  (nextScopeId) => {
+    internalSelectedScopeId.value = String(nextScopeId || '').trim();
+  },
+);
+
+watch(
+  () => props.sessionId,
+  (nextId) => {
+    const trimmed = String(nextId || '').trim();
+    if (trimmed && trimmed !== activeSessionId.value) {
+      activeSessionId.value = trimmed;
+      emit('session-change', trimmed);
+    }
+  },
+);
+
+function mapSummaryToSessionItem(summary: HarnessSessionSummary): ChatSessionItem {
+  return {
+    id: summary.sessionId,
+    title: summary.title || '新对话',
+    ...(summary.preview ? { preview: summary.preview } : {}),
+    updatedAt: summary.updatedAt,
+    ...(summary.scopeLabel || summary.appId
+      ? { scopeLabel: summary.scopeLabel || summary.appId }
+      : {}),
+    ...(summary.appId ? { appId: summary.appId } : {}),
+    messageCount: summary.messageCount ?? summary.turnCount,
+    ...(summary.synced !== undefined ? { synced: summary.synced } : {}),
+  };
+}
+
+async function loadSessions(asSync = false): Promise<ChatSessionItem[]> {
+  if (hasExternalSessions.value || isCustomTransport.value) {
+    return resolvedSessions.value;
+  }
+  const gen = ++sessionsLoadGeneration;
+  internalSessionsLoading.value = true;
+  if (asSync) {
+    internalCloudSyncLoading.value = true;
+  }
+  try {
+    const client = resolveClient();
+    const list = await client.listSessions({
+      ...(props.appId ? { appId: props.appId } : {}),
+    });
+    if (disposed || gen !== sessionsLoadGeneration) {
+      return internalSessions.value;
+    }
+    const archivedIds = new Set(internalArchivedSessions.value.map((s) => s.id));
+    internalSessions.value = list
+      .map(mapSummaryToSessionItem)
+      .filter((item) => !archivedIds.has(item.id));
+    return internalSessions.value;
+  } catch (err) {
+    if (!disposed && gen === sessionsLoadGeneration && asSync) {
+      const code = err instanceof HarnessClientError ? err.code : 'sessions_load_error';
+      const message = err instanceof Error ? err.message : '加载会话列表失败';
+      emit('error', { code, message });
+    }
+    return internalSessions.value;
+  } finally {
+    if (gen === sessionsLoadGeneration) {
+      internalSessionsLoading.value = false;
+      if (asSync) {
+        internalCloudSyncLoading.value = false;
+      }
+    }
+  }
+}
+
+async function loadManagedSessionMessages(sessionId: string): Promise<void> {
+  if (isCustomTransport.value) {
+    const cached = localSessionMessages.get(sessionId);
+    messages.value = cached ? cached.map((m) => ({ ...m })) : [];
+    memoryTurnCount.value = messages.value.filter((m) => m.role === 'user').length;
+    return;
+  }
+  const gen = ++sessionDetailGeneration;
+  try {
+    const client = resolveClient();
+    const detail = await client.getSession(sessionId);
+    if (disposed || gen !== sessionDetailGeneration || activeSessionId.value !== sessionId) {
+      return;
+    }
+    messages.value = detail.messages
+      .filter((m): m is typeof m & { role: 'user' | 'assistant' } => m.role === 'user' || m.role === 'assistant')
+      .map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        ...(m.createdAt ? { createdAt: m.createdAt } : {}),
+        ...(m.engine ? { engine: m.engine } : {}),
+        ...(m.model ? { model: m.model } : {}),
+        ...(m.toolCalls ? { toolCalls: [...m.toolCalls] } : {}),
+        ...(m.attachments ? { attachments: [...m.attachments] } : {}),
+      }));
+    memoryTurnCount.value =
+      detail.turnCount > 0
+        ? detail.turnCount
+        : messages.value.filter((m) => m.role === 'user').length;
+  } catch (err) {
+    if (disposed || gen !== sessionDetailGeneration) return;
+    const code = err instanceof HarnessClientError ? err.code : 'session_load_error';
+    const message = err instanceof Error ? err.message : '加载会话历史失败';
+    errorMessage.value = message;
+    emit('error', { code, message });
+  }
+}
+
+function upsertManagedSessionAfterRun(prompt: string, reply: string): void {
+  const sid = activeSessionId.value;
+  if (isCustomTransport.value && sid) {
+    localSessionMessages.set(
+      sid,
+      messages.value.map((m) => ({ ...m })),
+    );
+  }
+  if (!props.showSessionSidebar || hasExternalSessions.value) return;
+  if (!sid) return;
+  const existing = internalSessions.value.find((s) => s.id === sid);
+  const titleCandidate = existing?.title || prompt.trim().slice(0, 32) || '新对话';
+  const scopeLabel =
+    activeSelectedScope.value?.label || existing?.scopeLabel || (props.appId !== 'generic' ? props.appId : '');
+  const updated: ChatSessionItem = {
+    id: sid,
+    title: titleCandidate,
+    ...(reply.trim() ? { preview: reply.trim().slice(0, 80) } : existing?.preview ? { preview: existing.preview } : {}),
+    updatedAt: new Date().toISOString(),
+    ...(scopeLabel ? { scopeLabel } : {}),
+    appId: activeSelectedScope.value?.appId || props.appId,
+    messageCount: messages.value.length,
+    synced: isCustomTransport.value ? false : (existing?.synced ?? true),
+  };
+  internalSessions.value = [updated, ...internalSessions.value.filter((s) => s.id !== sid)];
+}
+
+watch(
+  () => [props.showSessionSidebar, hasExternalSessions.value, isCustomTransport.value] as const,
+  ([showSidebar, external, customTransport]) => {
+    if (showSidebar && !external && !customTransport) {
+      void loadSessions();
+    }
+  },
+);
+
+const normalizedStarters = computed(() =>
+  (props.suggestedPrompts || [])
+    .map((item, idx) => {
+      if (typeof item === 'string') {
+        const text = item.trim();
+        if (!text) return null;
+        return {
+          id: `prompt-${idx + 1}`,
+          title: text,
+          desc: '',
+          prompt: text,
+        };
+      }
+      if (!item || typeof item !== 'object') return null;
+      const prompt = String(item.prompt || item.label || item.title || '').trim();
+      if (!prompt) return null;
+      const label = String(item.label || item.title || prompt).trim();
+      return {
+        id: item.id || `prompt-${idx + 1}`,
+        title: label,
+        desc: String(item.desc || '').trim(),
+        prompt,
+      };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null),
+);
+
+function resolveClient(): HarnessClient {
+  if (props.client) {
+    return props.client;
+  }
+  return createHarnessClient({
+    baseUrl: props.apiBaseUrl,
+    credentials: props.credentials,
+    headers: props.headers,
+    authHeaders: props.authHeaders,
+    getAuthHeaders: props.getAuthHeaders ?? undefined,
+    scopeContext: props.scopeContext,
+  });
+}
+
+function resolveScopeContextPayload(): Record<string, unknown> | null {
+  const base =
+    props.scopeContext && typeof props.scopeContext === 'object' && !Array.isArray(props.scopeContext)
+      ? { ...props.scopeContext }
+      : null;
+  const scope = activeSelectedScope.value;
+  if (!base && !scope) return null;
+  return {
+    ...(base ?? {}),
+    ...(scope
+      ? {
+          scopeId: scope.id,
+          scopeLabel: scope.label,
+          ...(scope.group ? { scopeGroup: scope.group } : {}),
+          ...(scope.appId ? { appId: scope.appId } : {}),
+          ...(scope.projectKey ? { projectKey: scope.projectKey } : {}),
+        }
+      : {}),
+  };
+}
+
+async function resolveActiveContext(): Promise<Record<string, unknown>> {
+  let providerCtx: Record<string, unknown> = {};
+  if (typeof props.contextProvider === 'function') {
+    const raw = await props.contextProvider();
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      providerCtx = { ...raw };
+    }
+  }
+  const scope = activeSelectedScope.value;
+  const scopeCtx: Record<string, unknown> = scope
+    ? {
+        selectedScopeId: scope.id,
+        selectedScopeLabel: scope.label,
+        ...(scope.group ? { selectedScopeGroup: scope.group } : {}),
+        ...(scope.appId ? { appId: scope.appId, targetAppId: scope.appId } : {}),
+        ...(scope.projectKey ? { projectKey: scope.projectKey } : {}),
+        selectedScope: {
+          id: scope.id,
+          label: scope.label,
+          ...(scope.group ? { group: scope.group } : {}),
+          ...(scope.appId ? { appId: scope.appId } : {}),
+          ...(scope.projectKey ? { projectKey: scope.projectKey } : {}),
+          ...(scope.badge ? { badge: scope.badge } : {}),
+        },
+      }
+    : {};
+  return {
+    appId: props.appId,
+    ...(props.agentPresetId ? { agentPresetId: props.agentPresetId } : {}),
+    ...scopeCtx,
+    ...providerCtx,
+    ...imperativeContext.value,
+  };
+}
+
+function setContext(ctx: Record<string, unknown> | null): void {
+  if (!ctx || typeof ctx !== 'object' || Array.isArray(ctx)) {
+    imperativeContext.value = {};
+    return;
+  }
+  imperativeContext.value = { ...ctx };
+}
+
+function getSessionId(): string {
+  return activeSessionId.value;
+}
+
+function getMessageAt(index: unknown): HarnessChatMessage | null {
+  if (typeof index !== 'number' || !Number.isInteger(index)) return null;
+  return messages.value[index] ?? null;
+}
+
+function focusInput(): void {
+  chatBoxRef.value?.focusInput?.();
+}
+
+function dismissProposal(messageId: string): void {
+  const target = messages.value.find((m) => m.id === messageId);
+  if (target) {
+    target.proposal = null;
+  }
+}
+
+function stop(): void {
+  runGeneration += 1;
+  const runIdToCancel = activeRunId;
+  activeRunId = null;
+
+  if (activeAbortController) {
+    try {
+      activeAbortController.abort();
+    } catch {
+      // ignore abort errors
+    }
+    activeAbortController = null;
+  }
+
+  loading.value = false;
+  streaming.value = false;
+  streamingStatusText.value = '';
+
+  const last = messages.value[messages.value.length - 1];
+  if (last && last.role === 'assistant' && last.streaming) {
+    last.streaming = false;
+    last.statusText = '';
+  }
+
+  if (runIdToCancel && !isCustomTransport.value) {
+    try {
+      const client = resolveClient();
+      void client.cancelRun(runIdToCancel, 'user_stopped').catch(() => {
+        // best-effort server cancel
+      });
+    } catch {
+      // ignore if client cannot be constructed
+    }
+  }
+}
+
+function clear(): void {
+  stop();
+  messages.value = [];
+  errorMessage.value = '';
+  memoryTurnCount.value = 0;
+  const nextId = generateSessionId(props.appId);
+  activeSessionId.value = nextId;
+  emit('session-change', nextId);
+}
+
+async function sendPrompt(
+  text: string,
+  attachments: ChatAttachment[] = [],
+): Promise<void> {
+  const prompt = String(text ?? '').trim();
+  const safeAttachments = Array.isArray(attachments) ? [...attachments] : [];
+  if (!prompt && safeAttachments.length === 0) return;
+
+  if (streaming.value || loading.value) {
+    stop();
+  }
+
+  errorMessage.value = '';
+
+  let client: HarnessClient | null = null;
+  if (!isCustomTransport.value) {
+    try {
+      client = resolveClient();
+    } catch (err) {
+      const code = err instanceof HarnessClientError ? err.code : 'client_init_error';
+      const message = err instanceof Error ? err.message : '无法初始化 FyraHarness 客户端';
+      errorMessage.value = message;
+      emit('error', { code, message });
+      return;
+    }
+  }
+
+  let activeContext: Record<string, unknown>;
+  try {
+    activeContext = await resolveActiveContext();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : '读取当前页面上下文失败';
+    errorMessage.value = message;
+    emit('error', { code: 'context_provider_error', message });
+    return;
+  }
+
+  const resolvedScope = resolveScopeContextPayload();
+
+  const generation = ++runGeneration;
+  const controller = new AbortController();
+  activeAbortController = controller;
+  activeRunId = null;
+
+  const userMsg: HarnessChatMessage = {
+    id: makeLocalId('u'),
+    role: 'user',
+    content: prompt,
+    createdAt: new Date().toISOString(),
+    ...(safeAttachments.length > 0 ? { attachments: safeAttachments } : {}),
+  };
+
+  const initialStatus = isCustomTransport.value ? '正在思考…' : '正在连接 FyraHarness…';
+  const assistantMsg: HarnessChatMessage = {
+    id: makeLocalId('a'),
+    role: 'assistant',
+    content: '',
+    createdAt: new Date().toISOString(),
+    streaming: true,
+    statusText: initialStatus,
+    toolCalls: [],
+    actions: [],
+    proposal: null,
+  };
+
+  messages.value = [...messages.value, userMsg, assistantMsg];
+  loading.value = true;
+  streaming.value = true;
+  streamingStatusText.value = initialStatus;
+
+  emit('sent', {
+    prompt,
+    attachments: safeAttachments,
+    sessionId: activeSessionId.value,
+    context: activeContext,
+  });
+
+  const getAssistant = (): HarnessChatMessage | undefined =>
+    messages.value.find((m) => m.id === assistantMsg.id);
+
+  try {
+    const effectiveAppId = activeSelectedScope.value?.appId || props.appId;
+
+    if (typeof props.transport === 'function') {
+      const result = await props.transport({
+        prompt,
+        sessionId: activeSessionId.value,
+        attachments: safeAttachments,
+        appId: effectiveAppId,
+        agentPresetId: props.agentPresetId || undefined,
+        context: activeContext,
+        scopeContext: resolvedScope,
+        signal: controller.signal,
+        emitDelta(delta: string) {
+          if (disposed || generation !== runGeneration) return;
+          const target = getAssistant();
+          if (!target || !delta) return;
+          loading.value = false;
+          target.statusText = '';
+          streamingStatusText.value = '';
+          target.content += delta;
+        },
+        emitStatus(label: string, phase?: string) {
+          if (disposed || generation !== runGeneration) return;
+          const target = getAssistant();
+          if (!target) return;
+          target.statusText = label;
+          streamingStatusText.value = label;
+          emit('tool', { phase: 'status', toolName: phase || 'status', label });
+        },
+        emitTool(toolEvt: HarnessToolEventPayload) {
+          if (disposed || generation !== runGeneration) return;
+          const target = getAssistant();
+          if (target) {
+            const nextCalls = [...(target.toolCalls || [])];
+            if (toolEvt.phase === 'call') {
+              nextCalls.push({
+                tool: toolEvt.toolName,
+                callId: toolEvt.callId,
+                summary: toolEvt.summary || '执行中',
+              });
+            } else if (toolEvt.phase === 'result') {
+              const idx = nextCalls.findIndex(
+                (tc) =>
+                  (toolEvt.callId && tc.callId === toolEvt.callId) ||
+                  (!toolEvt.callId && tc.tool === toolEvt.toolName),
+              );
+              const updated: HarnessToolSummary = {
+                tool: toolEvt.toolName,
+                callId: toolEvt.callId,
+                summary: toolEvt.summary || (toolEvt.ok === false ? '失败' : '已完成'),
+                ok: toolEvt.ok !== false,
+              };
+              if (idx >= 0) nextCalls[idx] = updated;
+              else nextCalls.push(updated);
+            }
+            target.toolCalls = nextCalls;
+          }
+          emit('tool', toolEvt);
+        },
+        emitProposal(proposal: HarnessProposal) {
+          if (disposed || generation !== runGeneration) return;
+          const safeProposal: HarnessProposal = Object.freeze({
+            ...proposal,
+            canApply: false as const,
+            sandboxOnly: true as const,
+          });
+          const target = getAssistant();
+          if (target) {
+            target.proposal = safeProposal;
+          }
+          emit('proposal', safeProposal);
+        },
+      });
+
+      if (disposed || generation !== runGeneration) return;
+      const target = getAssistant();
+      if (target) {
+        if (result && typeof result === 'object') {
+          const finalReply = result.text ?? result.reply;
+          if (typeof finalReply === 'string' && finalReply.length > 0 && !target.content) {
+            target.content = finalReply;
+          }
+          if (result.model) target.model = result.model;
+          if (result.provider) target.provider = result.provider;
+          if (result.engine || result.provider || result.model) {
+            target.engine = result.engine || result.provider || result.model;
+          }
+          if (Array.isArray(result.toolCalls) && result.toolCalls.length > 0 && (!target.toolCalls || target.toolCalls.length === 0)) {
+            target.toolCalls = [...result.toolCalls];
+          }
+          if (Array.isArray(result.actions) && result.actions.length > 0) {
+            target.actions = [...result.actions];
+          }
+        }
+        target.streaming = false;
+        target.statusText = '';
+        memoryTurnCount.value = messages.value.filter((m) => m.role === 'user').length;
+        upsertManagedSessionAfterRun(prompt, target.content);
+      }
+      return;
+    }
+
+    const pageIdFromCtx =
+      typeof activeContext.pageId === 'string'
+        ? activeContext.pageId
+        : typeof activeContext.page_id === 'string'
+          ? activeContext.page_id
+          : undefined;
+    const selectedNodeFromCtx =
+      typeof activeContext.selectedNodeId === 'string'
+        ? activeContext.selectedNodeId
+        : typeof activeContext.selected_node_id === 'string'
+          ? activeContext.selected_node_id
+          : undefined;
+
+    const stream =
+      props.streamEndpoint === 'run'
+        ? client!.streamRun(
+            {
+              sessionId: activeSessionId.value,
+              prompt,
+              appId: effectiveAppId,
+              agentPresetId: props.agentPresetId || undefined,
+              pageId: pageIdFromCtx,
+              selectedNodeId: selectedNodeFromCtx,
+              attachments: safeAttachments,
+              activeAppContext: activeContext,
+              ...(resolvedScope ? { scopeContext: resolvedScope } : {}),
+            },
+            { signal: controller.signal },
+          )
+        : client!.streamChat(
+            {
+              sessionId: activeSessionId.value,
+              prompt,
+              appId: effectiveAppId,
+              agentPresetId: props.agentPresetId || undefined,
+              pageId: pageIdFromCtx,
+              selectedNodeId: selectedNodeFromCtx,
+              attachments: safeAttachments,
+              activeAppContext: activeContext,
+              ...(resolvedScope ? { scopeContext: resolvedScope } : {}),
+            },
+            { signal: controller.signal },
+          );
+
+    for await (const event of stream) {
+      if (disposed || generation !== runGeneration) break;
+      const target = getAssistant();
+      if (!target) break;
+
+      switch (event.type) {
+        case 'session.meta': {
+          if (event.sessionId && event.sessionId !== activeSessionId.value) {
+            activeSessionId.value = event.sessionId;
+            emit('session-change', event.sessionId);
+          }
+          break;
+        }
+
+        case 'run.started': {
+          if (event.runId) activeRunId = event.runId;
+          if (event.sessionId && event.sessionId !== activeSessionId.value) {
+            activeSessionId.value = event.sessionId;
+            emit('session-change', event.sessionId);
+          }
+          if (event.engine) target.engine = event.engine;
+          if (event.model) target.model = event.model;
+          target.statusText = 'AI 正在思考并规划工具调用…';
+          streamingStatusText.value = target.statusText;
+          break;
+        }
+
+        case 'tool.status': {
+          target.statusText = event.label;
+          streamingStatusText.value = event.label;
+          emit('tool', {
+            phase: 'status',
+            toolName: event.phase || 'status',
+            label: event.label,
+          });
+          break;
+        }
+
+        case 'tool.call': {
+          target.statusText = `正在调用工具 ${event.toolName}…`;
+          streamingStatusText.value = target.statusText;
+          const nextCalls = [...(target.toolCalls || [])];
+          nextCalls.push({
+            tool: event.toolName,
+            callId: event.callId,
+            summary: event.argsSummary || '执行中',
+            readOnly: event.readOnly,
+          });
+          target.toolCalls = nextCalls;
+          emit('tool', {
+            phase: 'call',
+            toolName: event.toolName,
+            callId: event.callId,
+            summary: event.argsSummary,
+          });
+          break;
+        }
+
+        case 'tool.result': {
+          const nextCalls = [...(target.toolCalls || [])];
+          const matchIdx = nextCalls.findIndex(
+            (tc) =>
+              (event.callId && tc.callId === event.callId) ||
+              (!event.callId && tc.tool === event.toolName),
+          );
+          const updated: HarnessToolSummary = {
+            tool: event.toolName,
+            callId: event.callId,
+            summary: event.summary || (event.ok ? '已完成' : '失败'),
+            ok: event.ok,
+          };
+          if (matchIdx >= 0) {
+            nextCalls[matchIdx] = updated;
+          } else {
+            nextCalls.push(updated);
+          }
+          target.toolCalls = nextCalls;
+          emit('tool', {
+            phase: 'result',
+            toolName: event.toolName,
+            callId: event.callId,
+            ok: event.ok,
+            summary: event.summary,
+            data: event.data,
+          });
+          break;
+        }
+
+        case 'delta': {
+          loading.value = false;
+          target.statusText = '';
+          streamingStatusText.value = '';
+          target.content += event.delta;
+          break;
+        }
+
+        case 'proposal.ready': {
+          target.proposal = event.proposal;
+          emit('proposal', event.proposal);
+          break;
+        }
+
+        case 'run.completed': {
+          if (event.reply && !target.content) {
+            target.content = event.reply;
+          }
+          if (event.engine) target.engine = event.engine;
+          if (event.model) target.model = event.model;
+          if (event.toolCalls && event.toolCalls.length > 0 && (!target.toolCalls || target.toolCalls.length === 0)) {
+            target.toolCalls = [...event.toolCalls];
+          }
+          if (event.actions && event.actions.length > 0) {
+            target.actions = [...event.actions];
+          }
+          if (typeof event.memoryTurns === 'number') {
+            memoryTurnCount.value = event.memoryTurns;
+          } else {
+            memoryTurnCount.value = messages.value.filter((m) => m.role === 'user').length;
+          }
+          target.streaming = false;
+          target.statusText = '';
+          upsertManagedSessionAfterRun(prompt, target.content);
+          break;
+        }
+
+        case 'cancelled': {
+          target.streaming = false;
+          target.statusText = '';
+          break;
+        }
+
+        case 'error': {
+          target.streaming = false;
+          target.statusText = '';
+          errorMessage.value = event.message;
+          emit('error', { code: event.code, message: event.message });
+          break;
+        }
+
+        default:
+          break;
+      }
+    }
+  } catch (err) {
+    if (disposed || generation !== runGeneration) {
+      return;
+    }
+    const isAbort =
+      (err instanceof HarnessClientError && err.code === 'stream_aborted') ||
+      (err instanceof Error && err.name === 'AbortError');
+    const target = getAssistant();
+    if (target) {
+      target.streaming = false;
+      target.statusText = '';
+    }
+    if (!isAbort) {
+      const code = err instanceof HarnessClientError ? err.code : 'stream_error';
+      const message = err instanceof Error ? err.message : '流式请求发生异常';
+      errorMessage.value = message;
+      emit('error', { code, message });
+    }
+  } finally {
+    if (generation === runGeneration) {
+      loading.value = false;
+      streaming.value = false;
+      streamingStatusText.value = '';
+      activeAbortController = null;
+      activeRunId = null;
+      const target = getAssistant();
+      if (target) {
+        target.streaming = false;
+        target.statusText = '';
+      }
+    }
+  }
+}
+
+function handleChatBoxSend(payload: { prompt?: string; attachments?: ChatAttachment[] }): void {
+  void sendPrompt(payload?.prompt ?? '', payload?.attachments ?? []);
+}
+
+function handleRegenerate(assistantMsg: HarnessChatMessage): void {
+  const idx = messages.value.findIndex((m) => m.id === assistantMsg?.id);
+  for (let i = (idx >= 0 ? idx - 1 : messages.value.length - 1); i >= 0; i -= 1) {
+    const candidate = messages.value[i];
+    if (candidate && candidate.role === 'user') {
+      void sendPrompt(candidate.content, candidate.attachments ?? []);
+      return;
+    }
+  }
+}
+
+function handleAction(action: HarnessSuggestedAction): void {
+  emit('action', action);
+}
+
+function handleSelectSession(sessionId: string): void {
+  const trimmed = String(sessionId || '').trim();
+  if (!trimmed) return;
+  emit('select-session', trimmed);
+  if (!hasExternalSessions.value) {
+    stop();
+    if (trimmed !== activeSessionId.value) {
+      activeSessionId.value = trimmed;
+      emit('session-change', trimmed);
+    }
+    void loadManagedSessionMessages(trimmed);
+  }
+}
+
+function handleNewSession(): void {
+  emit('new-session');
+  if (!hasExternalSessions.value) {
+    clear();
+  }
+}
+
+function handleArchiveSession(sessionId: string): void {
+  const trimmed = String(sessionId || '').trim();
+  if (!trimmed) return;
+  emit('archive-session', trimmed);
+  if (!hasExternalSessions.value && !hasExternalArchivedSessions.value) {
+    const found = internalSessions.value.find((s) => s.id === trimmed);
+    if (found) {
+      internalSessions.value = internalSessions.value.filter((s) => s.id !== trimmed);
+      internalArchivedSessions.value = [
+        found,
+        ...internalArchivedSessions.value.filter((s) => s.id !== trimmed),
+      ];
+      if (activeSessionId.value === trimmed) {
+        clear();
+      }
+    }
+  }
+}
+
+function handleRestoreSession(sessionId: string): void {
+  const trimmed = String(sessionId || '').trim();
+  if (!trimmed) return;
+  emit('restore-session', trimmed);
+  if (!hasExternalSessions.value && !hasExternalArchivedSessions.value) {
+    const found = internalArchivedSessions.value.find((s) => s.id === trimmed);
+    if (found) {
+      internalArchivedSessions.value = internalArchivedSessions.value.filter((s) => s.id !== trimmed);
+      internalSessions.value = [
+        found,
+        ...internalSessions.value.filter((s) => s.id !== trimmed),
+      ];
+    }
+  }
+}
+
+async function deleteManagedSession(sessionId: string): Promise<void> {
+  if (isCustomTransport.value) {
+    localSessionMessages.delete(sessionId);
+    internalSessions.value = internalSessions.value.filter((s) => s.id !== sessionId);
+    internalArchivedSessions.value = internalArchivedSessions.value.filter((s) => s.id !== sessionId);
+    if (activeSessionId.value === sessionId) {
+      clear();
+    }
+    return;
+  }
+  try {
+    const client = resolveClient();
+    await client.deleteSession(sessionId);
+    if (disposed) return;
+    internalSessions.value = internalSessions.value.filter((s) => s.id !== sessionId);
+    internalArchivedSessions.value = internalArchivedSessions.value.filter((s) => s.id !== sessionId);
+    if (activeSessionId.value === sessionId) {
+      clear();
+    }
+  } catch (err) {
+    if (disposed) return;
+    const code = err instanceof HarnessClientError ? err.code : 'session_delete_error';
+    const message = err instanceof Error ? err.message : '删除会话失败';
+    errorMessage.value = message;
+    emit('error', { code, message });
+  }
+}
+
+function handleDeleteSession(sessionId: string): void {
+  const trimmed = String(sessionId || '').trim();
+  if (!trimmed) return;
+  emit('delete-session', trimmed);
+  if (!hasExternalSessions.value) {
+    void deleteManagedSession(trimmed);
+  }
+}
+
+function handleSyncSessions(): void {
+  emit('sync-sessions');
+  if (!hasExternalSessions.value && !isCustomTransport.value) {
+    void loadSessions(true);
+  }
+}
+
+function handleSelectScope(scope: ChatContextScope): void {
+  if (!scope || typeof scope !== 'object' || !scope.id) return;
+  internalSelectedScopeId.value = String(scope.id).trim();
+  emit('select-scope', scope);
+}
+
+onMounted(() => {
+  if (props.showSessionSidebar && !hasExternalSessions.value && !isCustomTransport.value) {
+    void loadSessions();
+  }
+});
+
+onBeforeUnmount(() => {
+  disposed = true;
+  stop();
+});
+
+defineExpose({
+  sendPrompt,
+  stop,
+  clear,
+  setContext,
+  getSessionId,
+  focusInput,
+  loadSessions,
+  messages,
+  streaming,
+  errorMessage,
+  activeSessionId,
+});
+</script>
+
+<style scoped>
+.fyra-harness-chat {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.fyra-hc-proposal-slot {
+  margin-top: 10px;
+}
+
+.fyra-hc-proposal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(48, 128, 255, 0.32);
+  background: #f0f6ff;
+  color: #0f172a;
+}
+
+.fyra-hc-proposal-card.is-dark {
+  border-color: rgba(96, 165, 250, 0.35);
+  background: rgba(48, 128, 255, 0.12);
+  color: #f1f5f9;
+}
+
+.fyra-hc-proposal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fyra-hc-proposal-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fyra-hc-proposal-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: #3080ff;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.fyra-hc-proposal-title {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.fyra-hc-proposal-dismiss {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 3px;
+}
+
+.fyra-hc-proposal-dismiss:hover {
+  opacity: 1;
+}
+
+.fyra-hc-proposal-summary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 0.92;
+}
+
+.fyra-hc-proposal-diffs {
+  margin: 2px 0 0;
+  padding-left: 16px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.fyra-hc-proposal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  opacity: 0.75;
+}
+</style>

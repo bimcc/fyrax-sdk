@@ -30,3 +30,10 @@ jobs:
           cd sdks/harness-plugin-kit
           npm test
           node bin/verify-plugin.mjs ../../examples/harness-plugin-minimal
+      - name: Verify Harness Web SDK, AI Chat Vue & AI Chat Widget
+        run: |
+          (cd sdks/harness-web-sdk && npm install --no-audit --no-fund && npm test)
+          corepack enable
+          (cd sdks/ai-chat-vue && pnpm install --no-frozen-lockfile && pnpm run typecheck && pnpm run build && pnpm test)
+          (cd sdks/ai-chat-widget && pnpm install --no-frozen-lockfile && pnpm run typecheck && pnpm run build && pnpm test)
+          node --check examples/standalone-ai-chat-bff/server.mjs

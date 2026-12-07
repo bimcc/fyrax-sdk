@@ -1,0 +1,50 @@
+{
+  "name": "@fyraopen/harness-web-sdk",
+  "version": "1.0.0",
+  "description": "Zero-dependency isomorphic browser and Node.js client SDK and reactive session controller for FyraHarness Server Mode (standalone or Fyra Suite).",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bimcc/fyrax-sdk.git",
+    "directory": "sdks/harness-web-sdk"
+  },
+  "homepage": "https://github.com/bimcc/fyrax-sdk#readme",
+  "bugs": {
+    "url": "https://git.bimcc.com/fyraopen/fyrax-sdk/-/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./types": {
+      "types": "./dist/types.d.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/harness-web-sdk.test.mjs",
+    "prepack": "npm run build"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "typescript": "^5.8.0",
+    "@types/node": "^22.0.0"
+  }
+}

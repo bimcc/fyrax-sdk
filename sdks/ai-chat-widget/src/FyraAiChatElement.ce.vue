@@ -1,0 +1,638 @@
+<template>
+  <div
+    ref="widgetRootRef"
+    class="fyra-widget-root"
+    :class="[
+      `is-mode-${normalizedMode}`,
+      `is-pos-${normalizedPosition}`,
+      normalizedTheme === 'dark' ? 'is-dark' : 'is-light',
+      isOpen ? 'is-open' : 'is-closed',
+    ]"
+    data-fyra-ai-chat-widget="true"
+    :data-widget-mode="normalizedMode"
+    :data-widget-theme="normalizedTheme"
+    :data-widget-open="isOpen ? 'true' : 'false'"
+    :data-widget-position="normalizedPosition"
+  >
+    <!-- Optional Floating Trigger Button (Drawer Mode only) -->
+    <button
+      v-if="normalizedMode === 'drawer' && resolvedShowTrigger && !isOpen"
+      type="button"
+      class="fyra-widget-fab"
+      :class="`is-pos-${normalizedPosition}`"
+      data-widget-trigger="true"
+      :aria-label="triggerLabel"
+      @click="openDrawer"
+    >
+      <span class="fyra-widget-fab-dot" aria-hidden="true"></span>
+      <span class="fyra-widget-fab-label">{{ triggerLabel }}</span>
+    </button>
+
+    <!-- Drawer Mode -->
+    <template v-if="normalizedMode === 'drawer'">
+      <div
+        v-show="isOpen"
+        class="fyra-widget-backdrop"
+        data-widget-backdrop="true"
+        @click="closeDrawer"
+      />
+      <aside
+        v-show="isOpen"
+        class="fyra-widget-drawer"
+        :class="`is-pos-${normalizedPosition}`"
+        role="dialog"
+        aria-modal="false"
+        :aria-label="title"
+        data-widget-drawer="true"
+      >
+        <FyraHarnessChat
+          ref="harnessRef"
+          :api-base-url="apiBase"
+          :app-id="appId"
+          :agent-preset-id="agentPreset"
+          :session-id="sessionId"
+          mode="compact"
+          :theme="normalizedTheme"
+          :title="title"
+          :subtitle="subtitle"
+          :show-header="true"
+          :show-model-pill="resolvedShowModelPill"
+          :allow-attachments="resolvedAllowAttachments"
+          :allow-archive="resolvedAllowArchive"
+          :credentials="normalizedCredentials"
+          :auth-headers="parsedAuthHeaders"
+          :get-auth-headers="resolvedGetAuthHeaders"
+          :scope-context="parsedScopeContext"
+          :transport="resolvedTransport"
+          :suggested-prompts="parsedSuggestedPrompts"
+          :client="resolvedClient"
+          @proposal="handleProposal"
+          @tool="handleTool"
+          @error="handleError"
+          @session-change="handleSessionChange"
+          @archive-session="handleArchiveSession"
+          @restore-session="handleRestoreSession"
+          @delete-session="handleDeleteSession"
+        >
+          <template #header-extra>
+            <button
+              type="button"
+              class="fyra-widget-close-btn"
+              data-widget-close="true"
+              aria-label="关闭 AI 助手"
+              title="关闭"
+              @click="closeDrawer"
+            >
+              ×
+            </button>
+          </template>
+        </FyraHarnessChat>
+      </aside>
+    </template>
+
+    <!-- Inline / Compact Embedded Mode -->
+    <div v-else class="fyra-widget-inline" data-widget-inline="true">
+      <FyraHarnessChat
+        ref="harnessRef"
+        :api-base-url="apiBase"
+        :app-id="appId"
+        :agent-preset-id="agentPreset"
+        :session-id="sessionId"
+        :mode="normalizedMode === 'compact' ? 'compact' : 'full'"
+        :theme="normalizedTheme"
+        :title="title"
+        :subtitle="subtitle"
+        :show-header="true"
+        :show-model-pill="resolvedShowModelPill"
+        :allow-attachments="resolvedAllowAttachments"
+        :allow-archive="resolvedAllowArchive"
+        :show-session-sidebar="resolvedShowSessionSidebar"
+        :credentials="normalizedCredentials"
+        :auth-headers="parsedAuthHeaders"
+        :get-auth-headers="resolvedGetAuthHeaders"
+        :scope-context="parsedScopeContext"
+        :transport="resolvedTransport"
+        :suggested-prompts="parsedSuggestedPrompts"
+        :client="resolvedClient"
+        @proposal="handleProposal"
+        @tool="handleTool"
+        @error="handleError"
+        @session-change="handleSessionChange"
+        @archive-session="handleArchiveSession"
+        @restore-session="handleRestoreSession"
+        @delete-session="handleDeleteSession"
+      />
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+  FyraHarnessChat,
+  HARNESS_DEFAULT_BASE_URL,
+  type HarnessClient,
+} from '@fyraopen/ai-chat-vue';
+import type {
+  WidgetAttachment,
+  WidgetAuthHeadersProvider,
+  WidgetClientLike,
+  WidgetCustomTransport,
+  WidgetErrorEvent,
+  WidgetImperativeApi,
+  WidgetProposal,
+  WidgetSuggestedPrompt,
+  WidgetToolEvent,
+} from './types';
+
+const props = withDefaults(
+  defineProps<{
+    apiBase?: string;
+    appId?: string;
+    agentPreset?: string;
+    sessionId?: string;
+    theme?: 'light' | 'dark' | string;
+    mode?: 'drawer' | 'inline' | 'compact' | string;
+    title?: string;
+    subtitle?: string;
+    position?: 'right' | 'left' | string;
+    open?: boolean | string;
+    showTrigger?: boolean | string;
+    triggerLabel?: string;
+    suggestedPrompts?: string | ReadonlyArray<string | WidgetSuggestedPrompt>;
+    suggestedPromptsJson?: string;
+    showModelPill?: boolean | string;
+    allowAttachments?: boolean | string;
+    /** Enable archive vs permanent delete session confirmation dialog (default true). */
+    allowArchive?: boolean | string;
+    /** Enable collapsible left session sidebar in inline mode (default false). */
+    showSessionSidebar?: boolean | string;
+    /** Fetch credentials mode: 'include' | 'same-origin' | 'omit'. */
+    credentials?: RequestCredentials | string;
+    /** Generic business domain context (JSON attribute `scope-context` or JS object property `scopeContext`). */
+    scopeContext?: string | Readonly<Record<string, unknown>> | null;
+    /** Host-app BFF/JWT auth headers (JS property `authHeaders` or JSON attribute `auth-headers`). */
+    authHeaders?: string | Readonly<Record<string, string>> | null;
+    /** Dynamic host-app BFF/JWT auth headers getter (JS property `getAuthHeaders`). */
+    getAuthHeaders?: WidgetAuthHeadersProvider | null;
+    /** Custom AI backend transport for UI-only mode without FyraHarness (JS property `transport`). */
+    transport?: WidgetCustomTransport | null;
+    client?: WidgetClientLike | null;
+  }>(),
+  {
+    apiBase: HARNESS_DEFAULT_BASE_URL,
+    appId: 'generic',
+    agentPreset: '',
+    sessionId: '',
+    theme: 'light',
+    mode: 'drawer',
+    title: 'FyraX AI 助手',
+    subtitle: '',
+    position: 'right',
+    open: false,
+    showTrigger: false,
+    triggerLabel: 'AI 助手',
+    suggestedPrompts: '',
+    suggestedPromptsJson: '',
+    showModelPill: false,
+    allowAttachments: true,
+    allowArchive: true,
+    showSessionSidebar: false,
+    credentials: 'include',
+    scopeContext: null,
+    authHeaders: null,
+    getAuthHeaders: null,
+    transport: null,
+    client: null,
+  },
+);
+
+function parseBooleanAttr(val: boolean | string | undefined, fallback: boolean): boolean {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') {
+    const lower = val.trim().toLowerCase();
+    if (lower === '' || lower === 'true' || lower === '1' || lower === 'yes') return true;
+    if (lower === 'false' || lower === '0' || lower === 'no') return false;
+  }
+  return fallback;
+}
+
+function parseJsonObjectAttr(
+  val: string | Readonly<Record<string, unknown>> | null | undefined,
+): Record<string, unknown> | null {
+  if (!val) return null;
+  if (typeof val === 'object' && !Array.isArray(val)) {
+    return { ...val };
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+const widgetRootRef = ref<HTMLElement | null>(null);
+const harnessRef = ref<InstanceType<typeof FyraHarnessChat> | null>(null);
+const isOpen = ref<boolean>(parseBooleanAttr(props.open, false));
+const pendingContext = ref<Record<string, unknown> | null>(null);
+
+const normalizedTheme = computed<'light' | 'dark'>(() =>
+  String(props.theme || '').trim().toLowerCase() === 'dark' ? 'dark' : 'light',
+);
+
+const normalizedMode = computed<'drawer' | 'inline' | 'compact'>(() => {
+  const m = String(props.mode || '').trim().toLowerCase();
+  if (m === 'inline') return 'inline';
+  if (m === 'compact') return 'compact';
+  return 'drawer';
+});
+
+const normalizedPosition = computed<'right' | 'left'>(() =>
+  String(props.position || '').trim().toLowerCase() === 'left' ? 'left' : 'right',
+);
+
+const normalizedCredentials = computed<RequestCredentials>(() => {
+  const c = String(props.credentials || '').trim().toLowerCase();
+  if (c === 'same-origin') return 'same-origin';
+  if (c === 'omit') return 'omit';
+  return 'include';
+});
+
+const resolvedShowTrigger = computed(() => parseBooleanAttr(props.showTrigger, false));
+const resolvedShowModelPill = computed(() => parseBooleanAttr(props.showModelPill, false));
+const resolvedAllowAttachments = computed(() => parseBooleanAttr(props.allowAttachments, true));
+const resolvedAllowArchive = computed(() => parseBooleanAttr(props.allowArchive, true));
+const resolvedShowSessionSidebar = computed(() => parseBooleanAttr(props.showSessionSidebar, false));
+
+const parsedScopeContext = computed<Record<string, unknown> | null>(() =>
+  parseJsonObjectAttr(props.scopeContext),
+);
+
+const parsedAuthHeaders = computed<Readonly<Record<string, string>> | undefined>(() => {
+  const raw = parseJsonObjectAttr(props.authHeaders);
+  if (!raw) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (k.trim() && v !== undefined && v !== null) {
+      out[k] = String(v);
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+});
+
+const resolvedGetAuthHeaders = computed<WidgetAuthHeadersProvider | null>(() =>
+  typeof props.getAuthHeaders === 'function' ? props.getAuthHeaders : null,
+);
+
+const resolvedTransport = computed<WidgetCustomTransport | null>(() =>
+  typeof props.transport === 'function' ? props.transport : null,
+);
+
+const resolvedClient = computed<HarnessClient | null>(
+  () => (props.client ? (props.client as unknown as HarnessClient) : null),
+);
+
+const parsedSuggestedPrompts = computed<Array<string | WidgetSuggestedPrompt>>(() => {
+  const source = props.suggestedPromptsJson || props.suggestedPrompts;
+  if (Array.isArray(source)) {
+    return [...source];
+  }
+  if (typeof source === 'string' && source.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(source);
+      if (Array.isArray(parsed)) {
+        return parsed.filter(
+          (item): item is string | WidgetSuggestedPrompt =>
+            typeof item === 'string' ||
+            (typeof item === 'object' && item !== null && 'prompt' in item),
+        );
+      }
+    } catch {
+      return [];
+    }
+  }
+  return [];
+});
+
+watch(
+  () => props.open,
+  (nextOpen) => {
+    const parsed = parseBooleanAttr(nextOpen, false);
+    if (parsed !== isOpen.value) {
+      isOpen.value = parsed;
+    }
+  },
+);
+
+function resolveHostElement(): EventTarget | null {
+  const rootEl = widgetRootRef.value;
+  if (!rootEl || typeof rootEl.getRootNode !== 'function') return rootEl;
+  const rootNode = rootEl.getRootNode();
+  if (rootNode && 'host' in rootNode) {
+    const host = (rootNode as ShadowRoot).host;
+    if (host) return host;
+  }
+  return rootEl;
+}
+
+function dispatchWidgetEvent<T>(eventName: string, detail: T): void {
+  const target = resolveHostElement();
+  if (!target || typeof target.dispatchEvent !== 'function') return;
+  target.dispatchEvent(
+    new CustomEvent<T>(eventName, {
+      detail,
+      bubbles: true,
+      composed: true,
+    }),
+  );
+}
+
+function setOpenState(nextOpen: boolean): void {
+  if (isOpen.value === nextOpen) return;
+  isOpen.value = nextOpen;
+  dispatchWidgetEvent('fyra-chat:open-change', { open: nextOpen });
+}
+
+function openDrawer(): void {
+  setOpenState(true);
+}
+
+function closeDrawer(): void {
+  setOpenState(false);
+}
+
+function toggleDrawer(): void {
+  setOpenState(!isOpen.value);
+}
+
+function setContext(ctx: Record<string, unknown> | null): void {
+  pendingContext.value = ctx ? { ...ctx } : null;
+  if (harnessRef.value) {
+    harnessRef.value.setContext(ctx);
+  }
+}
+
+async function sendPrompt(text: string, attachments: WidgetAttachment[] = []): Promise<void> {
+  if (normalizedMode.value === 'drawer' && !isOpen.value) {
+    openDrawer();
+  }
+  if (harnessRef.value) {
+    await harnessRef.value.sendPrompt(text, attachments);
+  }
+}
+
+function clearSession(): void {
+  harnessRef.value?.clear();
+}
+
+function stop(): void {
+  harnessRef.value?.stop();
+}
+
+function getSessionId(): string {
+  return harnessRef.value?.getSessionId() ?? props.sessionId ?? '';
+}
+
+function handleProposal(proposal: WidgetProposal): void {
+  dispatchWidgetEvent('fyra-chat:proposal', proposal);
+}
+
+function handleTool(event: WidgetToolEvent): void {
+  dispatchWidgetEvent('fyra-chat:tool', event);
+}
+
+function handleError(error: WidgetErrorEvent): void {
+  dispatchWidgetEvent('fyra-chat:error', error);
+}
+
+function handleSessionChange(sessionId: string): void {
+  dispatchWidgetEvent('fyra-chat:session-change', { sessionId });
+}
+
+function handleArchiveSession(sessionId: string): void {
+  dispatchWidgetEvent('fyra-chat:archive-session', { sessionId });
+}
+
+function handleRestoreSession(sessionId: string): void {
+  dispatchWidgetEvent('fyra-chat:restore-session', { sessionId });
+}
+
+function handleDeleteSession(sessionId: string): void {
+  dispatchWidgetEvent('fyra-chat:delete-session', { sessionId });
+}
+
+function handleEscapeKey(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && normalizedMode.value === 'drawer' && isOpen.value) {
+    closeDrawer();
+  }
+}
+
+onMounted(() => {
+  if (pendingContext.value && harnessRef.value) {
+    harnessRef.value.setContext(pendingContext.value);
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('keydown', handleEscapeKey);
+  }
+});
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    window.removeEventListener('keydown', handleEscapeKey);
+  }
+});
+
+const _widgetApi: WidgetImperativeApi = {
+  openDrawer,
+  closeDrawer,
+  toggleDrawer,
+  setContext,
+  sendPrompt,
+  clearSession,
+  stop,
+  getSessionId,
+};
+
+defineExpose({
+  _widgetApi,
+});
+</script>
+
+<style>
+:host {
+  --fyra-primary: #3080ff;
+  --fyra-primary-hover: #2563eb;
+  --fyra-surface: #ffffff;
+  --fyra-surface-elevated: #f8fafc;
+  --fyra-border: #e2e8f0;
+  --fyra-text: #0f172a;
+  --fyra-text-muted: #64748b;
+  --fyra-drawer-width: min(440px, 94vw);
+  --fyra-drawer-z: 2147483000;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  box-sizing: border-box;
+}
+
+.fyra-widget-root {
+  box-sizing: border-box;
+  font-family: inherit;
+  color: var(--fyra-text);
+}
+
+.fyra-widget-root *,
+.fyra-widget-root *::before,
+.fyra-widget-root *::after {
+  box-sizing: border-box;
+}
+
+.fyra-widget-root.is-dark {
+  --fyra-surface: #14161a;
+  --fyra-surface-elevated: #1c1f26;
+  --fyra-border: #2b303b;
+  --fyra-text: #f1f5f9;
+  --fyra-text-muted: #94a3b8;
+  --wb-surface: #14161a;
+  --wb-surface-muted: #1c1f26;
+  --wb-border: #2b303b;
+  --wb-border-strong: #394050;
+  --wb-text: #f1f5f9;
+  --wb-text-secondary: #cbd5e1;
+  --wb-text-muted: #94a3b8;
+  --wb-primary: #3080ff;
+  --wb-primary-soft: rgba(48, 128, 255, 0.16);
+}
+
+.fyra-widget-root.is-light {
+  --wb-surface: #ffffff;
+  --wb-surface-muted: #f8fafc;
+  --wb-border: #e2e8f0;
+  --wb-border-strong: #cbd5e1;
+  --wb-text: #0f172a;
+  --wb-text-secondary: #475569;
+  --wb-text-muted: #64748b;
+  --wb-primary: #3080ff;
+  --wb-primary-soft: #eff6ff;
+}
+
+/* Floating trigger FAB */
+.fyra-widget-fab {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: var(--fyra-drawer-z);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(48, 128, 255, 0.35);
+  background: var(--fyra-primary);
+  color: #ffffff;
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow: 0 10px 26px rgba(48, 128, 255, 0.35), 0 2px 6px rgba(15, 23, 42, 0.14);
+  cursor: pointer;
+  transition: transform 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.fyra-widget-fab.is-pos-left {
+  right: auto;
+  left: 24px;
+}
+
+.fyra-widget-fab:hover {
+  background: var(--fyra-primary-hover);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 32px rgba(48, 128, 255, 0.42), 0 4px 10px rgba(15, 23, 42, 0.18);
+}
+
+.fyra-widget-fab-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.28);
+}
+
+/* Slide-over drawer backdrop & panel */
+.fyra-widget-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--fyra-drawer-z);
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(2px);
+}
+
+.fyra-widget-drawer {
+  position: fixed;
+  top: 12px;
+  bottom: 12px;
+  right: 12px;
+  z-index: calc(var(--fyra-drawer-z) + 1);
+  width: var(--fyra-drawer-width);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: var(--fyra-surface);
+  border: 1px solid var(--fyra-border);
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.28), 0 4px 14px rgba(15, 23, 42, 0.12);
+  overflow: hidden;
+}
+
+.fyra-widget-root.is-dark .fyra-widget-drawer {
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.fyra-widget-drawer.is-pos-left {
+  right: auto;
+  left: 12px;
+}
+
+.fyra-widget-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid var(--fyra-border);
+  background: var(--fyra-surface-elevated);
+  color: var(--fyra-text-muted);
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.fyra-widget-close-btn:hover {
+  border-color: var(--fyra-primary);
+  color: var(--fyra-primary);
+}
+
+/* Inline / compact container */
+.fyra-widget-inline {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 360px;
+  background: var(--fyra-surface);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.fyra-widget-root.is-mode-compact .fyra-widget-inline {
+  min-height: 280px;
+}
+</style>

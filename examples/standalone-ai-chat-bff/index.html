@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>独立业务系统 AI 助手示例（零 FyraBase · 零框架）</title>
+    <style>
+      :root {
+        --bg: #f1f5f9;
+        --panel: #ffffff;
+        --border: #e2e8f0;
+        --text: #0f172a;
+        --muted: #64748b;
+        --primary: #2563eb;
+      }
+      :root[data-theme="dark"] {
+        --bg: #0b1120;
+        --panel: #141b2d;
+        --border: #243047;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --primary: #3b82f6;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 20px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--border);
+      }
+      .brand { font-weight: 700; font-size: 15px; }
+      .meta { font-size: 12px; color: var(--muted); }
+      .controls { display: flex; align-items: center; gap: 8px; }
+      select, button {
+        padding: 6px 10px;
+        border-radius: 7px;
+        border: 1px solid var(--border);
+        background: var(--panel);
+        color: var(--text);
+        font-size: 12.5px;
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--primary);
+        border-color: var(--primary);
+        color: #ffffff;
+        font-weight: 600;
+      }
+      main {
+        flex: 1;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: 300px 1fr;
+        gap: 14px;
+        padding: 14px;
+      }
+      .order-card {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .order-card h3 { margin: 0; font-size: 14px; }
+      .order-card pre {
+        margin: 0;
+        padding: 10px;
+        border-radius: 8px;
+        background: rgba(148, 163, 184, 0.12);
+        font-size: 11.5px;
+        overflow-x: auto;
+      }
+      .chat-host {
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      fyra-ai-chat {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div>
+        <div class="brand">ACME ERP 工单中心 · 独立接入 <code>&lt;fyra-ai-chat&gt;</code></div>
+        <div class="meta" id="authStatus">正在加载宿主登录态（零 FyraBase，纯自有 BFF + trusted-bff HMAC）…</div>
+      </div>
+      <div class="controls">
+        <label class="meta" for="orderSelect">当前工单：</label>
+        <select id="orderSelect">
+          <option value="WO-2026-0088">WO-2026-0088 · 产线 A 伺服电机检修</option>
+          <option value="WO-2026-0102">WO-2026-0102 · 冷水机组季度保养</option>
+        </select>
+        <button type="button" id="themeToggle">切换深/浅色</button>
+        <button type="button" class="primary" id="quickAsk">一键诊断当前工单</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="order-card">
+        <h3>当前业务上下文（scope_context）</h3>
+        <p class="meta">
+          切换上方工单时，前端仅更新业务 ID；用户身份与权限由后端 BFF 校验并签名
+          <code>X-Fyra-Actor / X-Fyra-Tenant / X-Fyra-Timestamp / X-Fyra-Signature</code>。
+        </p>
+        <pre id="scopePreview"></pre>
+      </section>
+
+      <section class="chat-host">
+        <!-- Single custom element: zero Vue/React in host page, zero FyraBase! -->
+        <fyra-ai-chat
+          id="erpChat"
+          mode="inline"
+          api-base="/api/dsh/v1"
+          app-id="erp-workorder"
+          credentials="same-origin"
+          title="ACME ERP 智能助手"
+          subtitle="独立 BFF · trusted-bff HMAC"
+          show-session-sidebar="true"
+          allow-archive="true"
+          scope-context='{"domain":"erp","module":"work-order","orderId":"WO-2026-0088"}'
+          suggested-prompts='[{"label":"排查缺件风险","prompt":"分析当前工单的备件缺口并给出采购建议"},{"label":"生成维保检查单","prompt":"为当前工单生成标准安全点检清单"}]'
+        ></fyra-ai-chat>
+      </section>
+    </main>
+
+    <!-- Self-contained Shadow DOM Web Component bundle -->
+    <script src="/assets/fyra-ai-chat-widget.iife.js"></script>
+    <script>
+      const ORDERS = {
+        'WO-2026-0088': {
+          domain: 'erp',
+          module: 'work-order',
+          orderId: 'WO-2026-0088',
+          equipment: '产线 A 伺服电机',
+          priority: 'P1',
+        },
+        'WO-2026-0102': {
+          domain: 'erp',
+          module: 'work-order',
+          orderId: 'WO-2026-0102',
+          equipment: '2# 离心冷水机组',
+          priority: 'P2',
+        },
+      };
+
+      const chatEl = document.getElementById('erpChat');
+      const orderSelect = document.getElementById('orderSelect');
+      const scopePreview = document.getElementById('scopePreview');
+      const authStatus = document.getElementById('authStatus');
+      const themeToggle = document.getElementById('themeToggle');
+      const quickAsk = document.getElementById('quickAsk');
+
+      function applyScope(orderId) {
+        const ctx = ORDERS[orderId] || ORDERS['WO-2026-0088'];
+        chatEl.scopeContext = ctx;
+        scopePreview.textContent = JSON.stringify(ctx, null, 2);
+      }
+
+      orderSelect.addEventListener('change', () => applyScope(orderSelect.value));
+      applyScope(orderSelect.value);
+
+      themeToggle.addEventListener('click', () => {
+        const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = next;
+        chatEl.setAttribute('theme', next);
+      });
+
+      quickAsk.addEventListener('click', () => {
+        chatEl.sendPrompt(`请结合当前工单 ${orderSelect.value} 评估交付与备件风险`);
+      });
+
+      fetch('/api/demo-auth/me')
+        .then((r) => r.json())
+        .then((data) => {
+          authStatus.textContent =
+            `当前宿主用户：${data.user.displayName} (${data.user.actor}) · 租户 ${data.user.tenant} · ` +
+            (data.mockHarness ? '模拟 SSE 模式 (MOCK_HARNESS=1)' : `实时代理 -> ${data.upstream}`);
+        })
+        .catch(() => {
+          authStatus.textContent = '无法获取演示 BFF 状态';
+        });
+    </script>
+  </body>
+</html>

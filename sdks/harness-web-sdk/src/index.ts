@@ -1,0 +1,1553 @@
+import type {
+  ActiveAppContext,
+  AttachmentValidationResult,
+  HarnessApplicationDescriptor,
+  HarnessAttachment,
+  HarnessAuthHeadersProvider,
+  HarnessCancelResponse,
+  HarnessControllerMessage,
+  HarnessControllerSendOptions,
+  HarnessControllerState,
+  HarnessCredentialsMode,
+  HarnessDeleteSessionResponse,
+  HarnessFetchLike,
+  HarnessHealthResponse,
+  HarnessPortalManifest,
+  HarnessPortalManifestInput,
+  HarnessPreset,
+  HarnessProposal,
+  HarnessProposalChange,
+  HarnessProposalDecision,
+  HarnessRenameSessionResponse,
+  HarnessRequestOptions,
+  HarnessScopeContext,
+  HarnessScopeContextProvider,
+  HarnessSessionController,
+  HarnessSessionControllerOptions,
+  HarnessSessionDetail,
+  HarnessSessionFilter,
+  HarnessSessionMessage,
+  HarnessSessionSummary,
+  HarnessSseEvent,
+  HarnessSyncPullOptions,
+  HarnessSyncPullResult,
+  HarnessSyncPushPayload,
+  HarnessSyncPushResult,
+  HarnessToolDescriptor,
+  HarnessToolTrace,
+  HarnessWebClient,
+  HarnessWebClientOptions,
+  StreamChatParams,
+  StreamResult,
+  StreamRunParams,
+} from './types.js'
+
+export type {
+  ActiveAppContext,
+  AttachmentValidationResult,
+  HarnessApplicationDescriptor,
+  HarnessAttachment,
+  HarnessAuthHeadersProvider,
+  HarnessCancelResponse,
+  HarnessContextProvider,
+  HarnessControllerMessage,
+  HarnessControllerSendOptions,
+  HarnessControllerState,
+  HarnessCredentialsMode,
+  HarnessDeleteSessionResponse,
+  HarnessFetchLike,
+  HarnessHealthResponse,
+  HarnessPortalBrand,
+  HarnessPortalConfig,
+  HarnessPortalDefaultTab,
+  HarnessPortalManifest,
+  HarnessPortalManifestInput,
+  HarnessPortalManifestSchemaVersion,
+  HarnessPortalMode,
+  HarnessPortalNavigation,
+  HarnessPreset,
+  HarnessProposal,
+  HarnessProposalChange,
+  HarnessProposalDecision,
+  HarnessRenameSessionResponse,
+  HarnessRequestOptions,
+  HarnessScopeContext,
+  HarnessScopeContextProvider,
+  HarnessSessionController,
+  HarnessSessionControllerOptions,
+  HarnessSessionDetail,
+  HarnessSessionFilter,
+  HarnessSessionMessage,
+  HarnessSessionSummary,
+  HarnessSseEvent,
+  HarnessStorageTelemetry,
+  HarnessSyncedSession,
+  HarnessSyncEvent,
+  HarnessSyncEventRole,
+  HarnessSyncPullOptions,
+  HarnessSyncPullResult,
+  HarnessSyncPushPayload,
+  HarnessSyncPushResult,
+  HarnessSyncSourceClient,
+  HarnessToolDescriptor,
+  HarnessToolMode,
+  HarnessToolTrace,
+  HarnessWebClient,
+  HarnessWebClientOptions,
+  StreamChatParams,
+  StreamResult,
+  StreamRunParams,
+} from './types.js'
+
+/**
+ * Raw LLM provider API key header names unconditionally forbidden in ALL browser/SDK channels,
+ * including `authHeaders` / `getAuthHeaders()`.
+ */
+export const FORBIDDEN_PROVIDER_API_KEY_HEADERS: readonly string[] = Object.freeze([
+  'x-api-key',
+  'api-key',
+  'x-openai-api-key',
+  'openai-api-key',
+  'x-anthropic-api-key',
+  'anthropic-api-key',
+  'x-deepseek-api-key',
+  'deepseek-api-key',
+  'x-supplier-key',
+  'x-llm-api-key',
+])
+
+/**
+ * Browser-side header names strictly forbidden in ordinary `headers` requests to FyraHarness Server Mode.
+ * For standalone non-FyraBase deployments that pass host BFF/JWT tokens, use `authHeaders` or `getAuthHeaders()`.
+ */
+export const FORBIDDEN_BROWSER_HEADERS: readonly string[] = Object.freeze([
+  'authorization',
+  'proxy-authorization',
+  ...FORBIDDEN_PROVIDER_API_KEY_HEADERS,
+])
+
+const FORBIDDEN_HEADER_SET = new Set<string>(FORBIDDEN_BROWSER_HEADERS)
+const FORBIDDEN_PROVIDER_HEADER_SET = new Set<string>(FORBIDDEN_PROVIDER_API_KEY_HEADERS)
+
+const FORBIDDEN_CREDENTIAL_VALUE_RE =
+  /(?:\bBearer\s+\S+|\b(?:Basic|Digest)\s+[a-z0-9+/=]{6,}|\bsk-[a-z0-9_-]{6,}\b)/i
+
+const FORBIDDEN_PROVIDER_KEY_VALUE_RE =
+  /(?:\b(?:sk|pk|rk|ak|tk)-[a-z0-9_-]{6,}\b|\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{12,}\b|\bAKIA[0-9A-Z]{16}\b|\bLTAI[A-Za-z0-9]{12,}\b)/i
+
+const MAX_IMAGE_OR_TEXT_BYTES = 2 * 1024 * 1024
+const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
+const MAX_ATTACHMENT_NAME_LEN = 120
+
+const IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/
+
+const BLOCKED_EXTENSIONS = new Set<string>([
+  '.exe',
+  '.bat',
+  '.ps1',
+  '.sh',
+  '.cmd',
+  '.dll',
+  '.msi',
+  '.vbs',
+  '.com',
+  '.scr',
+  '.pif',
+  '.jar',
+])
+
+const ALLOWED_IMAGE_MIMES = new Set<string>([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+])
+
+const ALLOWED_TEXT_MIMES = new Set<string>([
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'text/tab-separated-values',
+  'application/json',
+  'application/csv',
+  'application/yaml',
+  'application/x-yaml',
+  'application/xml',
+  'application/sql',
+  'application/x-sql',
+])
+
+const ALLOWED_DOCUMENT_MIMES = new Set<string>([
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.oasis.opendocument.text',
+  'application/vnd.oasis.opendocument.spreadsheet',
+  'application/vnd.oasis.opendocument.presentation',
+  'application/rtf',
+])
+
+const BLOCKED_MIMES = new Set<string>([
+  'text/html',
+  'text/javascript',
+  'text/ecmascript',
+  'text/vbscript',
+  'application/javascript',
+  'application/x-javascript',
+  'application/x-msdownload',
+  'application/x-sh',
+  'application/x-executable',
+])
+
+const DEFAULT_BASE_URL = '/api/dsh/v1'
+const DEFAULT_CREDENTIALS: HarnessCredentialsMode = 'include'
+
+let localIdCounter = 0
+
+function createLocalId(prefix: string): string {
+  localIdCounter += 1
+  const timePart = Date.now().toString(36)
+  const randPart = Math.floor(Math.random() * 0x1_0000_0000).toString(36)
+  return `${prefix}-${timePart}-${localIdCounter.toString(36)}-${randPart}`
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function readStringField(record: Record<string, unknown>, ...keys: readonly string[]): string | undefined {
+  for (const key of keys) {
+    const val = record[key]
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return val.trim()
+    }
+  }
+  return undefined
+}
+
+function normalizeBaseUrl(raw?: string): string {
+  const candidate = typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : DEFAULT_BASE_URL
+  return candidate.replace(/\/+$/, '') || DEFAULT_BASE_URL
+}
+
+/**
+ * Reject raw LLM provider API key headers or secret key values in `authHeaders` / `getAuthHeaders()`.
+ * Permits host-app BFF/JWT headers such as `Authorization: Bearer <jwt>` or `X-CSRF-Token`.
+ */
+export function assertSafeAuthHeaders(headers?: Readonly<Record<string, string>> | null): void {
+  if (!headers) return
+  for (const [rawKey, rawValue] of Object.entries(headers)) {
+    const lower = rawKey.trim().toLowerCase()
+    if (
+      FORBIDDEN_PROVIDER_HEADER_SET.has(lower)
+      || lower.includes('api-key')
+      || lower.includes('apikey')
+      || lower.includes('provider-key')
+      || lower.includes('supplier-key')
+    ) {
+      throw new Error(
+        `Forbidden provider API key header "${rawKey}" cannot be sent from browser/SDK code; keep model keys on the server.`,
+      )
+    }
+    if (FORBIDDEN_PROVIDER_KEY_VALUE_RE.test(String(rawValue ?? ''))) {
+      throw new Error(
+        `Forbidden provider API key value detected in header "${rawKey}"; raw supplier keys must never be sent from browser code.`,
+      )
+    }
+  }
+}
+
+/**
+ * Reject forbidden credential headers or supplier API keys in ordinary browser/SDK `headers`.
+ * Throws immediately when any header name or value carries forbidden credentials.
+ */
+export function assertSafeBrowserHeaders(headers?: Readonly<Record<string, string>>): void {
+  if (!headers) return
+  for (const [rawKey, rawValue] of Object.entries(headers)) {
+    const lower = rawKey.trim().toLowerCase()
+    if (lower === 'cookie') continue
+    if (
+      FORBIDDEN_HEADER_SET.has(lower)
+      || lower.includes('api-key')
+      || lower.includes('apikey')
+      || lower.includes('secret')
+    ) {
+      throw new Error(
+        `Forbidden credential header "${rawKey}" cannot be sent from browser/SDK code; route through a same-origin BFF or use authHeaders/getAuthHeaders for host JWTs.`,
+      )
+    }
+    if (FORBIDDEN_CREDENTIAL_VALUE_RE.test(rawValue)) {
+      throw new Error(
+        `Forbidden credential value detected in header "${rawKey}"; supplier keys and bearer tokens must never be sent in ordinary headers.`,
+      )
+    }
+  }
+}
+
+function extractExtension(filename: string): string {
+  const clean = filename.trim().toLowerCase()
+  const dotIdx = clean.lastIndexOf('.')
+  if (dotIdx <= 0 || dotIdx === clean.length - 1) return ''
+  return clean.slice(dotIdx)
+}
+
+/**
+ * Validate an attachment before sending it to FyraHarness Server Mode.
+ * Enforces safe extensions, MIME allowlist, and size limits (2 MiB for images/text, 10 MiB for documents).
+ */
+export function validateAttachment(attachment: HarnessAttachment): AttachmentValidationResult {
+  const name = typeof attachment.name === 'string' ? attachment.name.trim() : ''
+  if (name.length === 0 || name.length > MAX_ATTACHMENT_NAME_LEN) {
+    return { ok: false, reason: `Attachment name must be 1..${MAX_ATTACHMENT_NAME_LEN} characters.` }
+  }
+  if (name.includes('\0') || name.includes('..') || name.includes('/') || name.includes('\\')) {
+    return { ok: false, reason: 'Attachment name contains unsafe path characters.' }
+  }
+
+  const ext = extractExtension(name)
+  if (ext.length > 0 && BLOCKED_EXTENSIONS.has(ext)) {
+    return { ok: false, reason: `Executable or script file extension "${ext}" is blocked.` }
+  }
+
+  const rawMime = attachment.mimeType ?? attachment.mime_type ?? ''
+  const mime = rawMime.split(';')[0]?.trim().toLowerCase() ?? ''
+  if (mime.length === 0) {
+    return { ok: false, reason: 'Attachment MIME type is required.' }
+  }
+  if (BLOCKED_MIMES.has(mime)) {
+    return { ok: false, reason: `MIME type "${mime}" is blocked for security reasons.` }
+  }
+
+  const isImage = ALLOWED_IMAGE_MIMES.has(mime)
+  const isText = ALLOWED_TEXT_MIMES.has(mime)
+  const isDocument = ALLOWED_DOCUMENT_MIMES.has(mime)
+  if (!isImage && !isText && !isDocument) {
+    return { ok: false, reason: `Unsupported MIME type "${mime}".` }
+  }
+
+  const rawSize = attachment.sizeBytes ?? attachment.size_bytes ?? 0
+  if (typeof rawSize !== 'number' || !Number.isFinite(rawSize) || rawSize < 0) {
+    return { ok: false, reason: 'Attachment sizeBytes must be a non-negative finite number.' }
+  }
+
+  const maxBytes = isDocument ? MAX_DOCUMENT_BYTES : MAX_IMAGE_OR_TEXT_BYTES
+  if (rawSize > maxBytes) {
+    const limitLabel = isDocument ? '10 MiB' : '2 MiB'
+    return { ok: false, reason: `Attachment "${name}" exceeds the ${limitLabel} size limit.` }
+  }
+
+  const rawDataUrl = attachment.dataUrl ?? attachment.data_url
+  if (rawDataUrl !== undefined && rawDataUrl.length > 0) {
+    if (!isImage) {
+      return { ok: false, reason: 'dataUrl preview is only permitted for allowed image attachments.' }
+    }
+    if (rawDataUrl.length > MAX_IMAGE_OR_TEXT_BYTES || !IMAGE_DATA_URL_RE.test(rawDataUrl)) {
+      return { ok: false, reason: 'Image dataUrl must be a valid base64 PNG/JPEG/WebP/GIF within 2 MiB.' }
+    }
+  }
+
+  return { ok: true }
+}
+
+function serializeAttachmentForWire(attachment: HarnessAttachment): Record<string, unknown> {
+  const mime = (attachment.mimeType ?? attachment.mime_type ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
+  const sizeBytes = attachment.sizeBytes ?? attachment.size_bytes ?? 0
+  const textExcerpt = attachment.textExcerpt ?? attachment.text_excerpt
+  const dataUrl = attachment.dataUrl ?? attachment.data_url
+  const payload: Record<string, unknown> = {
+    ...(attachment.id ? { id: attachment.id } : {}),
+    name: attachment.name.trim(),
+    mime_type: mime,
+    size_bytes: Math.floor(sizeBytes),
+    ...(attachment.kind ? { kind: attachment.kind } : {}),
+    ...(textExcerpt !== undefined && textExcerpt.length > 0 ? { text_excerpt: textExcerpt } : {}),
+    ...(dataUrl !== undefined && dataUrl.length > 0 ? { data_url: dataUrl } : {}),
+  }
+  return payload
+}
+
+function serializeActiveAppContext(ctx: ActiveAppContext | null | undefined): Record<string, unknown> | undefined {
+  if (!ctx) return undefined
+  const appId = ctx.appId ?? ctx.app_id
+  if (!appId || appId.trim().length === 0) return undefined
+  const routePath = ctx.routePath ?? ctx.route_path
+  const aiPresetId = ctx.aiPresetId ?? ctx.ai_preset_id
+  return {
+    app_id: appId.trim(),
+    ...(ctx.title ? { title: ctx.title } : {}),
+    ...(ctx.category ? { category: ctx.category } : {}),
+    ...(routePath ? { route_path: routePath } : {}),
+    ...(aiPresetId ? { ai_preset_id: aiPresetId } : {}),
+  }
+}
+
+function mergePlainObjects(
+  ...objects: ReadonlyArray<Readonly<Record<string, unknown>> | null | undefined>
+): Record<string, unknown> | undefined {
+  const merged: Record<string, unknown> = {}
+  let hasEntries = false
+  for (const obj of objects) {
+    if (!isRecord(obj)) continue
+    for (const [k, v] of Object.entries(obj)) {
+      if (v !== undefined) {
+        merged[k] = v
+        hasEntries = true
+      }
+    }
+  }
+  return hasEntries ? merged : undefined
+}
+
+function parseRawSseFrame(block: string): HarnessSseEvent | 'DONE' | null {
+  const lines = block.split('\n')
+  let eventName = 'message'
+  const dataLines: string[] = []
+  for (const rawLine of lines) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    if (line.length === 0 || line.startsWith(':')) continue
+    if (line.startsWith('event:')) {
+      const candidate = line.slice(6).trim()
+      if (candidate.length > 0) eventName = candidate
+    } else if (line.startsWith('data:')) {
+      const value = line.slice(5)
+      dataLines.push(value.startsWith(' ') ? value.slice(1) : value)
+    }
+  }
+  if (dataLines.length === 0) return null
+  const rawData = dataLines.join('\n')
+  if (rawData.trim() === '[DONE]') return 'DONE'
+  let parsed: unknown = rawData
+  try {
+    parsed = JSON.parse(rawData)
+  } catch {
+    parsed = rawData
+  }
+  return {
+    event: eventName,
+    data: parsed,
+    rawData,
+  }
+}
+
+/**
+ * Incrementally parse a UTF-8 Server-Sent Events HTTP response stream.
+ * Handles chunk splits across UTF-8 code points, `\r\n` and `\n`, multiline `data:`,
+ * `event:` headers, `[DONE]` sentinels, and `AbortSignal` cancellation.
+ */
+export async function parseSseStream(
+  response: Response,
+  onEvent: (event: HarnessSseEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (signal?.aborted) return
+  const body = response.body
+  if (!body) {
+    const text = await response.text()
+    const normalized = text.replaceAll('\r\n', '\n')
+    for (const block of normalized.split('\n\n')) {
+      if (signal?.aborted) return
+      const trimmed = block.trim()
+      if (trimmed.length === 0) continue
+      const parsed = parseRawSseFrame(trimmed)
+      if (parsed === 'DONE') return
+      if (parsed !== null) onEvent(parsed)
+    }
+    return
+  }
+
+  const reader = body.getReader()
+  const decoder = new TextDecoder('utf-8')
+  let buffer = ''
+  let doneSentinel = false
+
+  const onAbort = (): void => {
+    void reader.cancel().catch(() => {})
+  }
+  signal?.addEventListener('abort', onAbort, { once: true })
+
+  const drainBuffer = (): boolean => {
+    let sepIdx = buffer.indexOf('\n\n')
+    while (sepIdx !== -1 && !signal?.aborted) {
+      const rawBlock = buffer.slice(0, sepIdx)
+      buffer = buffer.slice(sepIdx + 2)
+      const parsed = parseRawSseFrame(rawBlock)
+      if (parsed === 'DONE') {
+        return true
+      }
+      if (parsed !== null) {
+        onEvent(parsed)
+      }
+      sepIdx = buffer.indexOf('\n\n')
+    }
+    return false
+  }
+
+  try {
+    while (!doneSentinel && !signal?.aborted) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer = (buffer + decoder.decode(value, { stream: true })).replaceAll('\r\n', '\n')
+      if (drainBuffer()) {
+        doneSentinel = true
+      }
+    }
+    if (!doneSentinel && !signal?.aborted) {
+      buffer = (buffer + decoder.decode()).replaceAll('\r\n', '\n')
+      if (!drainBuffer()) {
+        const trailing = buffer.trim()
+        if (trailing.length > 0) {
+          const parsed = parseRawSseFrame(trailing)
+          if (parsed !== null && parsed !== 'DONE') {
+            onEvent(parsed)
+          }
+        }
+      }
+    }
+  } catch (err: unknown) {
+    if (signal?.aborted) return
+    throw err
+  } finally {
+    signal?.removeEventListener('abort', onAbort)
+    try {
+      reader.releaseLock()
+    } catch {
+      // Ignore already released stream reader locks.
+    }
+  }
+}
+
+function normalizeProposal(raw: unknown): HarnessProposal | undefined {
+  if (!isRecord(raw)) return undefined
+  const proposalId = readStringField(raw, 'proposalId', 'proposal_id')
+  if (!proposalId) return undefined
+  const rawBaseRev = raw.baseRevision ?? raw.base_revision
+  const baseRevision: string | number =
+    typeof rawBaseRev === 'number' || typeof rawBaseRev === 'string' ? rawBaseRev : 1
+  const rawOps = Array.isArray(raw.operations) ? raw.operations : []
+  const operations = rawOps.filter((op): op is Record<string, unknown> => isRecord(op))
+  const rawHighlights = Array.isArray(raw.highlightedNodeIds) ? raw.highlightedNodeIds : []
+  const highlightedNodeIds = rawHighlights.filter((id): id is string => typeof id === 'string')
+  const rawChanges = Array.isArray(raw.changes) ? raw.changes : undefined
+  const changes: HarnessProposalChange[] | undefined = rawChanges
+    ? rawChanges
+      .filter((entry): entry is Record<string, unknown> => isRecord(entry))
+      .map((entry, idx) => ({
+        id: readStringField(entry, 'id') ?? `chg-${idx + 1}`,
+        category: readStringField(entry, 'category') ?? 'component',
+        operation: readStringField(entry, 'operation') ?? 'update',
+        targetLabel: readStringField(entry, 'targetLabel') ?? 'node',
+        detailZh: readStringField(entry, 'detailZh') ?? '',
+      }))
+    : undefined
+  const riskLevel = readStringField(raw, 'riskLevel', 'risk_level')
+  const rollbackPlanZh = readStringField(raw, 'rollbackPlanZh', 'rollback_plan_zh')
+  const compiler = readStringField(raw, 'compiler')
+  const compilerHealed = typeof raw.compilerHealed === 'boolean' ? raw.compilerHealed : undefined
+
+  // Client-side defense in depth: proposals are strictly read-only sandbox previews.
+  return {
+    proposalId,
+    baseRevision,
+    canApply: false,
+    sandboxOnly: true,
+    operationCount: typeof raw.operationCount === 'number' ? raw.operationCount : operations.length,
+    highlightedNodeIds,
+    operations,
+    ...(changes ? { changes } : {}),
+    summaryZh: readStringField(raw, 'summaryZh', 'summary') ?? '',
+    ...(riskLevel ? { riskLevel } : {}),
+    ...(rollbackPlanZh ? { rollbackPlanZh } : {}),
+    ...(compiler ? { compiler } : {}),
+    ...(compilerHealed !== undefined ? { compilerHealed } : {}),
+    status: 'pending',
+  }
+}
+
+function normalizeSessionDetail(raw: unknown): HarnessSessionDetail | undefined {
+  if (!isRecord(raw)) return undefined
+  const sessionId = readStringField(raw, 'session_id', 'sessionId')
+  if (!sessionId) return undefined
+  const rawMessages = Array.isArray(raw.messages) ? raw.messages : []
+  const messages: HarnessSessionMessage[] = rawMessages
+    .filter((entry): entry is Record<string, unknown> => isRecord(entry))
+    .map((entry, idx) => {
+      const role = entry.role === 'assistant' ? 'assistant' : 'user'
+      const kind = readStringField(entry, 'kind')
+      const proposalId = readStringField(entry, 'proposal_id')
+      const engine = readStringField(entry, 'engine')
+      const operationId = readStringField(entry, 'operation_id')
+      const compiler = readStringField(entry, 'compiler')
+      const toolCalls = Array.isArray(entry.tool_calls)
+        ? entry.tool_calls.filter((t): t is string => typeof t === 'string')
+        : undefined
+      const attachments = Array.isArray(entry.attachments)
+        ? (entry.attachments.filter(isRecord) as unknown as HarnessAttachment[])
+        : undefined
+      return {
+        id: readStringField(entry, 'id') ?? `m-${idx + 1}`,
+        role,
+        content: typeof entry.content === 'string' ? entry.content : '',
+        created_at: readStringField(entry, 'created_at') ?? new Date().toISOString(),
+        ...(kind ? { kind } : {}),
+        ...(attachments && attachments.length > 0 ? { attachments } : {}),
+        ...(proposalId ? { proposal_id: proposalId } : {}),
+        ...(engine ? { engine } : {}),
+        ...(operationId ? { operation_id: operationId } : {}),
+        ...(compiler ? { compiler } : {}),
+        ...(isRecord(entry.active_app_context) ? { active_app_context: entry.active_app_context } : {}),
+        ...(toolCalls && toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+      }
+    })
+  const appId = readStringField(raw, 'app_id', 'appId')
+  const agentPresetId = readStringField(raw, 'agent_preset_id', 'agentPresetId')
+  return {
+    session_id: sessionId,
+    page_id: typeof raw.page_id === 'string' ? raw.page_id : '',
+    ...(appId ? { app_id: appId } : {}),
+    ...(agentPresetId ? { agent_preset_id: agentPresetId } : {}),
+    title: typeof raw.title === 'string' ? raw.title : sessionId,
+    messages,
+    memory_summary_zh: typeof raw.memory_summary_zh === 'string' ? raw.memory_summary_zh : '',
+    turn_count: typeof raw.turn_count === 'number' ? raw.turn_count : 0,
+    created_at: typeof raw.created_at === 'string' ? raw.created_at : null,
+    updated_at: typeof raw.updated_at === 'string' ? raw.updated_at : null,
+    storage: typeof raw.storage === 'string' ? raw.storage : 'jsonl',
+  }
+}
+
+async function readErrorMessage(response: Response): Promise<string> {
+  try {
+    const body: unknown = await response.json()
+    if (isRecord(body)) {
+      const msg = readStringField(body, 'error', 'message')
+      const code = readStringField(body, 'code')
+      if (msg && code) return `${code}: ${msg}`
+      if (msg) return msg
+    }
+  } catch {
+    // Fall back to HTTP status text.
+  }
+  return `FyraHarness Server Mode HTTP ${response.status}`
+}
+
+/**
+ * Create a zero-dependency isomorphic HTTP/SSE client for FyraHarness Server Mode (`/api/dsh/v1/*`).
+ * Supports both same-origin cookie BFFs (`credentials: 'include'`) and standalone non-FyraBase deployments
+ * via configurable `credentials`, `authHeaders` / `getAuthHeaders()`, and generic `scopeContext`.
+ */
+export function createHarnessWebClient(options: HarnessWebClientOptions = {}): HarnessWebClient {
+  assertSafeBrowserHeaders(options.headers)
+  assertSafeAuthHeaders(options.authHeaders)
+
+  const baseUrl = normalizeBaseUrl(options.baseUrl)
+  const defaultCredentials: HarnessCredentialsMode = options.credentials ?? DEFAULT_CREDENTIALS
+  const defaultAppId = options.appId?.trim() || undefined
+  const defaultAgentPresetId = options.agentPresetId?.trim() || undefined
+  const defaultTenantId = options.tenantId?.trim() || undefined
+  const defaultUserId = options.userId?.trim() || undefined
+  const baseHeaders: Readonly<Record<string, string>> = options.headers ? { ...options.headers } : {}
+  const baseAuthHeaders: Readonly<Record<string, string>> = options.authHeaders ? { ...options.authHeaders } : {}
+  const getAuthHeaders: HarnessAuthHeadersProvider | undefined = options.getAuthHeaders
+  const defaultScopeContext = options.scopeContext
+  const scopeContextProvider: HarnessScopeContextProvider | undefined = options.scopeContextProvider
+  const defaultWorkspaceContext = options.workspaceContext
+  const contextProvider = options.contextProvider
+
+  const resolveFetch = (): HarnessFetchLike => {
+    if (options.fetchImpl) return options.fetchImpl
+    const globalFetch = globalThis.fetch
+    return (input: string, init?: RequestInit) => globalFetch(input, init)
+  }
+
+  const buildHeaders = async (
+    extraHeaders?: Readonly<Record<string, string>>,
+    appIdOverride?: string,
+    acceptHeader?: string,
+    hasJsonBody?: boolean,
+    tenantIdOverride?: string,
+    userIdOverride?: string,
+  ): Promise<Record<string, string>> => {
+    assertSafeBrowserHeaders(extraHeaders)
+    const dynamicAuth = getAuthHeaders ? await getAuthHeaders() : undefined
+    assertSafeAuthHeaders(dynamicAuth)
+
+    const merged: Record<string, string> = {
+      ...baseAuthHeaders,
+      ...(dynamicAuth ?? {}),
+      ...baseHeaders,
+      ...(extraHeaders ?? {}),
+    }
+    const effectiveAppId = appIdOverride ?? defaultAppId
+    if (effectiveAppId) {
+      merged['X-Fyra-App-Id'] = effectiveAppId
+    }
+    const effectiveTenantId = tenantIdOverride ?? defaultTenantId
+    if (effectiveTenantId) {
+      merged['X-Fyra-Tenant-Id'] = effectiveTenantId
+    }
+    const effectiveUserId = userIdOverride ?? defaultUserId
+    if (effectiveUserId) {
+      merged['X-Fyra-User-Id'] = effectiveUserId
+    }
+    if (acceptHeader) {
+      merged.Accept = acceptHeader
+    }
+    if (hasJsonBody) {
+      merged['Content-Type'] = 'application/json'
+    }
+    assertSafeAuthHeaders(merged)
+    return merged
+  }
+
+  const requestJson = async <T>(
+    path: string,
+    init: {
+      readonly method?: string
+      readonly body?: unknown
+      readonly headers?: Readonly<Record<string, string>>
+      readonly appId?: string
+      readonly tenantId?: string
+      readonly userId?: string
+      readonly signal?: AbortSignal
+    } = {},
+  ): Promise<T> => {
+    const hasBody = init.body !== undefined
+    const fetchFn = resolveFetch()
+    const resolvedHeaders = await buildHeaders(
+      init.headers,
+      init.appId,
+      'application/json',
+      hasBody,
+      init.tenantId,
+      init.userId,
+    )
+    const response = await fetchFn(`${baseUrl}${path}`, {
+      method: init.method ?? 'GET',
+      credentials: defaultCredentials,
+      headers: resolvedHeaders,
+      ...(hasBody ? { body: JSON.stringify(init.body) } : {}),
+      ...(init.signal ? { signal: init.signal } : {}),
+    })
+    if (!response.ok) {
+      throw new Error(await readErrorMessage(response))
+    }
+    return (await response.json()) as T
+  }
+
+  const resolveContext = async (
+    explicitContext: ActiveAppContext | null | undefined,
+  ): Promise<ActiveAppContext | null | undefined> => {
+    if (explicitContext !== undefined) return explicitContext
+    if (!contextProvider) return undefined
+    return await contextProvider()
+  }
+
+  const resolveScopeContext = async (
+    explicitScope: HarnessScopeContext | null | undefined,
+  ): Promise<Record<string, unknown> | undefined> => {
+    if (explicitScope === null) return undefined
+    const provided = scopeContextProvider ? await scopeContextProvider() : undefined
+    return mergePlainObjects(defaultScopeContext, provided, explicitScope)
+  }
+
+  const resolveWorkspaceContext = (
+    explicitWorkspace: Readonly<Record<string, unknown>> | null | undefined,
+  ): Record<string, unknown> | undefined => {
+    if (explicitWorkspace === null) return undefined
+    return mergePlainObjects(defaultWorkspaceContext, explicitWorkspace)
+  }
+
+  const validateAttachmentsOrThrow = (attachments?: readonly HarnessAttachment[]): readonly Record<string, unknown>[] | undefined => {
+    if (!attachments || attachments.length === 0) return undefined
+    const serialized: Record<string, unknown>[] = []
+    for (const item of attachments) {
+      const verdict = validateAttachment(item)
+      if (!verdict.ok) {
+        throw new Error(verdict.reason)
+      }
+      serialized.push(serializeAttachmentForWire(item))
+    }
+    return serialized
+  }
+
+  const executeStreamRequest = async (opts: {
+    readonly endpointPath: string
+    readonly sessionId: string
+    readonly payload: Record<string, unknown>
+    readonly appId?: string
+    readonly headers?: Readonly<Record<string, string>>
+    readonly signal?: AbortSignal
+    readonly onEvent?: (event: HarnessSseEvent) => void
+    readonly onDelta?: (delta: string) => void
+    readonly onToolCall?: (trace: HarnessToolTrace) => void
+    readonly onToolResult?: (trace: HarnessToolTrace) => void
+    readonly onProposal?: (proposal: HarnessProposal) => void
+  }): Promise<StreamResult> => {
+    const fetchFn = resolveFetch()
+    const resolvedHeaders = await buildHeaders(opts.headers, opts.appId, 'text/event-stream', true)
+    const response = await fetchFn(`${baseUrl}${opts.endpointPath}`, {
+      method: 'POST',
+      credentials: defaultCredentials,
+      headers: resolvedHeaders,
+      body: JSON.stringify(opts.payload),
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    })
+
+    if (!response.ok) {
+      throw new Error(await readErrorMessage(response))
+    }
+
+    const events: HarnessSseEvent[] = []
+    const traceMap = new Map<string, HarnessToolTrace>()
+    let runId: string | undefined
+    let operationId: string | undefined
+    let resolvedAppId: string | undefined = opts.appId
+    let resolvedPresetId: string | undefined = typeof opts.payload.agent_preset_id === 'string'
+      ? opts.payload.agent_preset_id
+      : undefined
+    let engine: string | undefined
+    let accumulatedText = ''
+    let doneReplyText = ''
+    let cancelled = Boolean(opts.signal?.aborted)
+    let proposal: HarnessProposal | undefined
+    let session: HarnessSessionDetail | undefined
+    let streamError: string | undefined
+
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
+    if (!contentType.includes('text/event-stream')) {
+      const jsonBody: unknown = await response.json()
+      if (isRecord(jsonBody)) {
+        operationId = readStringField(jsonBody, 'operation_id')
+        resolvedAppId = readStringField(jsonBody, 'app_id') ?? resolvedAppId
+        resolvedPresetId = readStringField(jsonBody, 'agent_preset_id') ?? resolvedPresetId
+        engine = readStringField(jsonBody, 'engine')
+        doneReplyText = readStringField(jsonBody, 'reply_zh', 'reply') ?? ''
+        session = normalizeSessionDetail(jsonBody.session)
+      }
+      return {
+        ok: true,
+        sessionId: opts.sessionId,
+        ...(runId ? { runId } : {}),
+        ...(operationId ? { operationId } : {}),
+        ...(resolvedAppId ? { appId: resolvedAppId } : {}),
+        ...(resolvedPresetId ? { agentPresetId: resolvedPresetId } : {}),
+        ...(engine ? { engine } : {}),
+        text: doneReplyText,
+        cancelled,
+        toolTraces: [],
+        ...(session ? { session } : {}),
+        events,
+      }
+    }
+
+    const handleFrame = (frame: HarnessSseEvent): void => {
+      events.push(frame)
+      opts.onEvent?.(frame)
+      const data = isRecord(frame.data) ? frame.data : undefined
+      if (!data) return
+
+      const frameRunId = readStringField(data, 'run_id', 'runId')
+      if (frameRunId) runId = frameRunId
+      const frameOpId = readStringField(data, 'operation_id', 'operationId')
+      if (frameOpId) operationId = frameOpId
+      const frameAppId = readStringField(data, 'app_id', 'appId')
+      if (frameAppId) resolvedAppId = frameAppId
+      const framePresetId = readStringField(data, 'agent_preset_id', 'agentPresetId')
+      if (framePresetId) resolvedPresetId = framePresetId
+      const frameEngine = readStringField(data, 'engine')
+      if (frameEngine) engine = frameEngine
+
+      switch (frame.event) {
+        case 'message.delta':
+        case 'text.delta':
+        case 'delta': {
+          const delta = typeof data.delta === 'string'
+            ? data.delta
+            : (typeof data.content === 'string' ? data.content : '')
+          if (delta.length > 0) {
+            accumulatedText += delta
+            opts.onDelta?.(delta)
+          }
+          break
+        }
+        case 'tool.call': {
+          const toolName = readStringField(data, 'tool_name', 'toolName') ?? 'tool'
+          const callId = readStringField(data, 'call_id', 'callId') ?? createLocalId('call')
+          const trace: HarnessToolTrace = {
+            callId,
+            toolName,
+            status: 'running',
+            readOnly: data.read_only !== false,
+            data,
+          }
+          traceMap.set(callId, trace)
+          opts.onToolCall?.(trace)
+          break
+        }
+        case 'tool.result': {
+          const toolName = readStringField(data, 'tool_name', 'toolName') ?? 'tool'
+          const callId = readStringField(data, 'call_id', 'callId') ?? createLocalId('call')
+          const existing = traceMap.get(callId)
+          const okFlag = data.ok !== false
+          const traceSummary = readStringField(data, 'title', 'summary')
+          const trace: HarnessToolTrace = {
+            callId,
+            toolName: existing?.toolName ?? toolName,
+            status: okFlag ? 'completed' : 'failed',
+            readOnly: existing?.readOnly ?? true,
+            ...(traceSummary ? { summary: traceSummary } : {}),
+            data,
+          }
+          traceMap.set(callId, trace)
+          opts.onToolResult?.(trace)
+          break
+        }
+        case 'proposal.ready': {
+          const parsedProposal = normalizeProposal(data.proposal ?? data)
+          if (parsedProposal) {
+            proposal = parsedProposal
+            opts.onProposal?.(parsedProposal)
+          }
+          break
+        }
+        case 'run.completed':
+        case 'message.done':
+        case 'completed':
+        case 'done': {
+          const replyText = readStringField(data, 'reply_zh', 'reply')
+          if (replyText) doneReplyText = replyText
+          const parsedSession = normalizeSessionDetail(data.session)
+          if (parsedSession) session = parsedSession
+          break
+        }
+        case 'cancelled': {
+          cancelled = true
+          break
+        }
+        case 'error':
+        case 'failed': {
+          const errMsg = readStringField(data, 'message', 'error') ?? 'FyraHarness SSE stream failed.'
+          const errCode = readStringField(data, 'code')
+          streamError = errCode ? `${errCode}: ${errMsg}` : errMsg
+          break
+        }
+        default:
+          break
+      }
+    }
+
+    await parseSseStream(response, handleFrame, opts.signal)
+    if (opts.signal?.aborted) {
+      cancelled = true
+    }
+    if (streamError && !cancelled) {
+      throw new Error(streamError)
+    }
+
+    const finalText = accumulatedText.length > 0 ? accumulatedText : doneReplyText
+    return {
+      ok: !cancelled && !streamError,
+      sessionId: opts.sessionId,
+      ...(runId ? { runId } : {}),
+      ...(operationId ? { operationId } : {}),
+      ...(resolvedAppId ? { appId: resolvedAppId } : {}),
+      ...(resolvedPresetId ? { agentPresetId: resolvedPresetId } : {}),
+      ...(engine ? { engine } : {}),
+      text: finalText,
+      cancelled,
+      toolTraces: [...traceMap.values()],
+      ...(proposal ? { proposal } : {}),
+      ...(session ? { session } : {}),
+      events,
+    }
+  }
+
+  return {
+    async healthz(): Promise<HarnessHealthResponse> {
+      return await requestJson<HarnessHealthResponse>('/healthz')
+    },
+
+    async listApplications(): Promise<readonly HarnessApplicationDescriptor[]> {
+      const data = await requestJson<{ readonly applications?: readonly HarnessApplicationDescriptor[] }>('/applications')
+      return data.applications ?? []
+    },
+
+    async listPresets(appId?: string): Promise<readonly HarnessPreset[]> {
+      const effectiveAppId = appId?.trim()
+      const query = effectiveAppId ? `?app_id=${encodeURIComponent(effectiveAppId)}` : ''
+      const data = await requestJson<{ readonly presets?: readonly HarnessPreset[] }>(`/presets${query}`)
+      return data.presets ?? []
+    },
+
+    async listTools(appId?: string): Promise<readonly HarnessToolDescriptor[]> {
+      const effectiveAppId = appId?.trim()
+      const query = effectiveAppId ? `?app_id=${encodeURIComponent(effectiveAppId)}` : ''
+      const data = await requestJson<{ readonly tools?: readonly HarnessToolDescriptor[] }>(`/tools${query}`)
+      return data.tools ?? []
+    },
+
+    async listSessions(filter?: HarnessSessionFilter): Promise<readonly HarnessSessionSummary[]> {
+      const params = new URLSearchParams()
+      const effectiveAppId = filter?.appId?.trim()
+      const effectivePageId = filter?.pageId?.trim()
+      if (effectiveAppId) params.set('app_id', effectiveAppId)
+      if (effectivePageId) params.set('page_id', effectivePageId)
+      const qs = params.toString()
+      const path = qs.length > 0 ? `/sessions?${qs}` : '/sessions'
+      const data = await requestJson<{ readonly sessions?: readonly HarnessSessionSummary[] }>(path)
+      return data.sessions ?? []
+    },
+
+    async getSession(sessionId: string): Promise<HarnessSessionDetail> {
+      const data = await requestJson<{ readonly session?: unknown }>(
+        `/sessions/${encodeURIComponent(sessionId)}`,
+      )
+      const normalized = normalizeSessionDetail(data.session)
+      if (!normalized) {
+        throw new Error(`Invalid session payload returned for session "${sessionId}".`)
+      }
+      return normalized
+    },
+
+    async renameSession(sessionId: string, title: string): Promise<HarnessRenameSessionResponse> {
+      return await requestJson<HarnessRenameSessionResponse>(
+        `/sessions/${encodeURIComponent(sessionId)}`,
+        {
+          method: 'PATCH',
+          body: { title },
+        },
+      )
+    },
+
+    async deleteSession(sessionId: string): Promise<HarnessDeleteSessionResponse> {
+      return await requestJson<HarnessDeleteSessionResponse>(
+        `/sessions/${encodeURIComponent(sessionId)}`,
+        { method: 'DELETE' },
+      )
+    },
+
+    async streamChat(params: StreamChatParams): Promise<StreamResult> {
+      assertSafeBrowserHeaders(params.headers)
+      const wireAttachments = validateAttachmentsOrThrow(params.attachments)
+      const activeContext = await resolveContext(params.activeAppContext)
+      const wireContext = serializeActiveAppContext(activeContext)
+      const wireScopeContext = await resolveScopeContext(params.scopeContext)
+      const wireWorkspaceContext = resolveWorkspaceContext(params.workspaceContext)
+      const effectiveAppId = params.appId?.trim() || defaultAppId
+      const effectivePresetId = params.agentPresetId?.trim() || defaultAgentPresetId
+
+      const payload: Record<string, unknown> = {
+        prompt: params.prompt,
+        stream: true,
+        ...(params.pageId ? { page_id: params.pageId } : {}),
+        ...(params.selectedNodeId ? { selected_node_id: params.selectedNodeId } : {}),
+        ...(effectiveAppId ? { app_id: effectiveAppId } : {}),
+        ...(effectivePresetId ? { agent_preset_id: effectivePresetId } : {}),
+        ...(wireContext ? { active_app_context: wireContext } : {}),
+        ...(wireScopeContext ? { scope_context: wireScopeContext } : {}),
+        ...(wireWorkspaceContext ? { workspace_context: wireWorkspaceContext } : {}),
+        ...(wireAttachments ? { attachments: wireAttachments } : {}),
+      }
+
+      return await executeStreamRequest({
+        endpointPath: `/sessions/${encodeURIComponent(params.sessionId)}/chat`,
+        sessionId: params.sessionId,
+        payload,
+        ...(effectiveAppId ? { appId: effectiveAppId } : {}),
+        ...(params.headers ? { headers: params.headers } : {}),
+        ...(params.signal ? { signal: params.signal } : {}),
+        ...(params.onEvent ? { onEvent: params.onEvent } : {}),
+        ...(params.onDelta ? { onDelta: params.onDelta } : {}),
+        ...(params.onToolCall ? { onToolCall: params.onToolCall } : {}),
+        ...(params.onToolResult ? { onToolResult: params.onToolResult } : {}),
+      })
+    },
+
+    async streamRun(params: StreamRunParams): Promise<StreamResult> {
+      assertSafeBrowserHeaders(params.headers)
+      const wireAttachments = validateAttachmentsOrThrow(params.attachments)
+      const activeContext = await resolveContext(params.activeAppContext)
+      const wireContext = serializeActiveAppContext(activeContext)
+      const wireScopeContext = await resolveScopeContext(params.scopeContext)
+      const wireWorkspaceContext = resolveWorkspaceContext(params.workspaceContext)
+      const effectiveAppId = params.appId?.trim() || defaultAppId
+      const effectivePresetId = params.agentPresetId?.trim() || defaultAgentPresetId
+
+      const payload: Record<string, unknown> = {
+        session_id: params.sessionId,
+        page_id: params.pageId,
+        prompt: params.prompt,
+        ...(params.selectedNodeId ? { selected_node_id: params.selectedNodeId } : {}),
+        ...(params.baseRevision !== undefined ? { base_revision: params.baseRevision } : {}),
+        ...(params.committedRevision !== undefined ? { committed_revision: params.committedRevision } : {}),
+        ...(params.document ? { document: params.document } : {}),
+        ...(params.appFlow ? { app_flow: params.appFlow } : {}),
+        ...(effectiveAppId ? { app_id: effectiveAppId } : {}),
+        ...(effectivePresetId ? { agent_preset_id: effectivePresetId } : {}),
+        ...(wireContext ? { active_app_context: wireContext } : {}),
+        ...(wireScopeContext ? { scope_context: wireScopeContext } : {}),
+        ...(wireWorkspaceContext ? { workspace_context: wireWorkspaceContext } : {}),
+        ...(wireAttachments ? { attachments: wireAttachments } : {}),
+      }
+
+      return await executeStreamRequest({
+        endpointPath: '/runs',
+        sessionId: params.sessionId,
+        payload,
+        ...(effectiveAppId ? { appId: effectiveAppId } : {}),
+        ...(params.headers ? { headers: params.headers } : {}),
+        ...(params.signal ? { signal: params.signal } : {}),
+        ...(params.onEvent ? { onEvent: params.onEvent } : {}),
+        ...(params.onDelta ? { onDelta: params.onDelta } : {}),
+        ...(params.onToolCall ? { onToolCall: params.onToolCall } : {}),
+        ...(params.onToolResult ? { onToolResult: params.onToolResult } : {}),
+        ...(params.onProposal ? { onProposal: params.onProposal } : {}),
+      })
+    },
+
+    async cancelRun(runId: string, reason?: string): Promise<HarnessCancelResponse> {
+      return await requestJson<HarnessCancelResponse>(
+        `/runs/${encodeURIComponent(runId)}/cancel`,
+        {
+          method: 'POST',
+          body: reason ? { reason } : {},
+        },
+      )
+    },
+
+    async syncPush(payload: HarnessSyncPushPayload): Promise<HarnessSyncPushResult> {
+      assertSafeBrowserHeaders(payload.headers)
+      const effectiveTenantId = payload.tenantId?.trim() || defaultTenantId
+      const effectiveUserId = payload.userId?.trim() || defaultUserId
+      const body: Record<string, unknown> = {
+        ...(effectiveTenantId ? { tenantId: effectiveTenantId } : {}),
+        ...(effectiveUserId ? { userId: effectiveUserId } : {}),
+        sessionId: payload.sessionId,
+        ...(payload.appScopeKey !== undefined ? { appScopeKey: payload.appScopeKey } : {}),
+        ...(payload.title !== undefined ? { title: payload.title } : {}),
+        ...(payload.baseVersion !== undefined ? { baseVersion: payload.baseVersion } : {}),
+        ...(payload.lastSeq !== undefined ? { lastSeq: payload.lastSeq } : {}),
+        ...(payload.sourceClient !== undefined ? { sourceClient: payload.sourceClient } : {}),
+        events: payload.events,
+      }
+      return await requestJson<HarnessSyncPushResult>('/sync/push', {
+        method: 'POST',
+        body,
+        ...(payload.headers ? { headers: payload.headers } : {}),
+        ...(effectiveTenantId ? { tenantId: effectiveTenantId } : {}),
+        ...(effectiveUserId ? { userId: effectiveUserId } : {}),
+        ...(payload.signal ? { signal: payload.signal } : {}),
+      })
+    },
+
+    async syncPull(pullOptions: HarnessSyncPullOptions = {}): Promise<HarnessSyncPullResult> {
+      assertSafeBrowserHeaders(pullOptions.headers)
+      const effectiveTenantId = pullOptions.tenantId?.trim() || defaultTenantId
+      const effectiveUserId = pullOptions.userId?.trim() || defaultUserId
+      const params = new URLSearchParams()
+      if (pullOptions.sinceVersion !== undefined) {
+        params.set('sinceVersion', String(pullOptions.sinceVersion))
+      }
+      const effectiveScopeKey = pullOptions.appScopeKey?.trim()
+      if (effectiveScopeKey) {
+        params.set('appScopeKey', effectiveScopeKey)
+      }
+      if (effectiveTenantId) {
+        params.set('tenantId', effectiveTenantId)
+      }
+      if (effectiveUserId) {
+        params.set('userId', effectiveUserId)
+      }
+      const qs = params.toString()
+      const endpoint = qs.length > 0 ? `/sync/pull?${qs}` : '/sync/pull'
+      return await requestJson<HarnessSyncPullResult>(endpoint, {
+        ...(pullOptions.headers ? { headers: pullOptions.headers } : {}),
+        ...(effectiveTenantId ? { tenantId: effectiveTenantId } : {}),
+        ...(effectiveUserId ? { userId: effectiveUserId } : {}),
+        ...(pullOptions.signal ? { signal: pullOptions.signal } : {}),
+      })
+    },
+
+    async getPortalManifest(
+      tenantId?: string,
+      reqOptions?: HarnessRequestOptions,
+    ): Promise<HarnessPortalManifest> {
+      assertSafeBrowserHeaders(reqOptions?.headers)
+      const effectiveTenantId = tenantId?.trim() || defaultTenantId
+      const qs = effectiveTenantId ? `?tenantId=${encodeURIComponent(effectiveTenantId)}` : ''
+      const data = await requestJson<{ readonly manifest?: HarnessPortalManifest }>(
+        `/portal-manifest${qs}`,
+        {
+          ...(reqOptions?.headers ? { headers: reqOptions.headers } : {}),
+          ...(effectiveTenantId ? { tenantId: effectiveTenantId } : {}),
+          ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
+        },
+      )
+      if (!data.manifest) {
+        throw new Error('Invalid portal manifest response returned by FyraHarness Server Mode.')
+      }
+      return data.manifest
+    },
+
+    async savePortalManifest(
+      manifest: HarnessPortalManifestInput,
+      tenantId?: string,
+      reqOptions?: HarnessRequestOptions,
+    ): Promise<HarnessPortalManifest> {
+      assertSafeBrowserHeaders(reqOptions?.headers)
+      const effectiveTenantId = tenantId?.trim() || manifest.tenantId?.trim() || defaultTenantId
+      const qs = effectiveTenantId ? `?tenantId=${encodeURIComponent(effectiveTenantId)}` : ''
+      const body: Record<string, unknown> = {
+        ...manifest,
+        ...(effectiveTenantId ? { tenantId: effectiveTenantId } : {}),
+      }
+      const data = await requestJson<{ readonly manifest?: HarnessPortalManifest }>(
+        `/portal-manifest${qs}`,
+        {
+          method: 'PUT',
+          body,
+          ...(reqOptions?.headers ? { headers: reqOptions.headers } : {}),
+          ...(effectiveTenantId ? { tenantId: effectiveTenantId } : {}),
+          ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
+        },
+      )
+      if (!data.manifest) {
+        throw new Error('Invalid portal manifest save response returned by FyraHarness Server Mode.')
+      }
+      return data.manifest
+    },
+  }
+}
+
+function mapDetailMessages(messages: readonly HarnessSessionMessage[]): HarnessControllerMessage[] {
+  return messages.map(msg => ({
+    id: msg.id,
+    role: msg.role,
+    content: msg.content,
+    createdAt: msg.created_at,
+    streaming: false,
+    ...(msg.attachments && msg.attachments.length > 0 ? { attachments: msg.attachments } : {}),
+    ...(msg.operation_id ? { operationId: msg.operation_id } : {}),
+    ...(msg.engine ? { engine: msg.engine } : {}),
+  }))
+}
+
+/**
+ * Create a framework-agnostic reactive session controller over `HarnessWebClient`.
+ * Manages message streaming, session switching, cancellation, and read-only proposal decisions.
+ */
+export function createHarnessSessionController(
+  options: HarnessSessionControllerOptions = {},
+): HarnessSessionController {
+  const client = options.client ?? createHarnessWebClient(options)
+  const listeners = new Set<(state: HarnessControllerState) => void>()
+
+  let activeAbortController: AbortController | null = null
+  let state: HarnessControllerState = {
+    sessionId: options.initialSessionId?.trim() || createLocalId('sess'),
+    ...(options.appId ? { appId: options.appId } : {}),
+    ...(options.agentPresetId ? { agentPresetId: options.agentPresetId } : {}),
+    sessions: [],
+    messages: [],
+    toolTraces: [],
+    proposals: [],
+    streaming: false,
+    activeRunId: null,
+    error: null,
+  }
+
+  const publish = (next: HarnessControllerState): void => {
+    state = next
+    for (const listener of listeners) {
+      listener(state)
+    }
+  }
+
+  const upsertTrace = (traces: readonly HarnessToolTrace[], incoming: HarnessToolTrace): readonly HarnessToolTrace[] => {
+    const idx = traces.findIndex(item => item.callId === incoming.callId)
+    if (idx === -1) return [...traces, incoming]
+    const copy = [...traces]
+    copy[idx] = incoming
+    return copy
+  }
+
+  const updateAssistantMessage = (
+    assistantId: string,
+    updater: (msg: HarnessControllerMessage) => HarnessControllerMessage,
+  ): void => {
+    const messages = state.messages.map(msg => (msg.id === assistantId ? updater(msg) : msg))
+    publish({ ...state, messages })
+  }
+
+  const stop = async (reason?: string): Promise<void> => {
+    const runIdToCancel = state.activeRunId
+    if (activeAbortController) {
+      activeAbortController.abort()
+      activeAbortController = null
+    }
+    publish({
+      ...state,
+      streaming: false,
+      activeRunId: null,
+      messages: state.messages.map(msg => (msg.streaming ? { ...msg, streaming: false } : msg)),
+    })
+    if (runIdToCancel) {
+      try {
+        await client.cancelRun(runIdToCancel, reason)
+      } catch {
+        // Best-effort remote cancellation after local abort.
+      }
+    }
+  }
+
+  return {
+    getState(): HarnessControllerState {
+      return state
+    },
+
+    subscribe(listener: (current: HarnessControllerState) => void): () => void {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+
+    async loadSessions(filter?: HarnessSessionFilter): Promise<readonly HarnessSessionSummary[]> {
+      const effectiveAppId = filter?.appId ?? state.appId
+      const effectivePageId = filter?.pageId ?? options.pageId
+      const sessions = await client.listSessions({
+        ...(effectiveAppId ? { appId: effectiveAppId } : {}),
+        ...(effectivePageId ? { pageId: effectivePageId } : {}),
+      })
+      publish({ ...state, sessions, error: null })
+      return sessions
+    },
+
+    async switchSession(sessionId: string): Promise<HarnessSessionDetail> {
+      if (state.streaming) {
+        await stop('Switched session')
+      }
+      const detail = await client.getSession(sessionId)
+      const nextAppId = detail.app_id ?? state.appId
+      const nextPresetId = detail.agent_preset_id ?? state.agentPresetId
+      publish({
+        ...state,
+        sessionId: detail.session_id,
+        ...(nextAppId ? { appId: nextAppId } : {}),
+        ...(nextPresetId ? { agentPresetId: nextPresetId } : {}),
+        messages: mapDetailMessages(detail.messages),
+        toolTraces: [],
+        streaming: false,
+        activeRunId: null,
+        error: null,
+      })
+      return detail
+    },
+
+    async send(message: string, opts: HarnessControllerSendOptions = {}): Promise<StreamResult> {
+      const trimmed = message.trim()
+      if (trimmed.length === 0 && (!opts.attachments || opts.attachments.length === 0)) {
+        throw new Error('Message content or at least one attachment is required.')
+      }
+      if (state.streaming) {
+        await stop('Superseded by new turn')
+      }
+
+      const nowIso = new Date().toISOString()
+      const userMsg: HarnessControllerMessage = {
+        id: createLocalId('msg-u'),
+        role: 'user',
+        content: trimmed,
+        createdAt: nowIso,
+        streaming: false,
+        ...(opts.attachments && opts.attachments.length > 0 ? { attachments: opts.attachments } : {}),
+      }
+      const assistantId = createLocalId('msg-a')
+      const assistantMsg: HarnessControllerMessage = {
+        id: assistantId,
+        role: 'assistant',
+        content: '',
+        createdAt: nowIso,
+        streaming: true,
+        toolTraces: [],
+      }
+
+      const controller = new AbortController()
+      activeAbortController = controller
+
+      publish({
+        ...state,
+        messages: [...state.messages, userMsg, assistantMsg],
+        toolTraces: [],
+        streaming: true,
+        activeRunId: null,
+        error: null,
+      })
+
+      const onEvent = (event: HarnessSseEvent): void => {
+        if (isRecord(event.data)) {
+          const runId = readStringField(event.data, 'run_id', 'runId')
+          if (runId && state.activeRunId !== runId) {
+            publish({ ...state, activeRunId: runId })
+          }
+        }
+      }
+
+      const onDelta = (delta: string): void => {
+        updateAssistantMessage(assistantId, msg => ({
+          ...msg,
+          content: `${msg.content}${delta}`,
+        }))
+      }
+
+      const onToolUpdate = (trace: HarnessToolTrace): void => {
+        const nextTraces = upsertTrace(state.toolTraces, trace)
+        const nextMessages = state.messages.map(msg =>
+          msg.id === assistantId
+            ? { ...msg, toolTraces: upsertTrace(msg.toolTraces ?? [], trace) }
+            : msg,
+        )
+        publish({ ...state, toolTraces: nextTraces, messages: nextMessages })
+      }
+
+      const onProposal = (proposal: HarnessProposal): void => {
+        const nextProposals = [...state.proposals.filter(p => p.proposalId !== proposal.proposalId), proposal]
+        const nextMessages = state.messages.map(msg =>
+          msg.id === assistantId ? { ...msg, proposal } : msg,
+        )
+        publish({ ...state, proposals: nextProposals, messages: nextMessages })
+      }
+
+      const effectivePageId = opts.pageId ?? options.pageId
+      const effectiveAppId = opts.appId ?? state.appId
+      const effectivePresetId = opts.agentPresetId ?? state.agentPresetId
+
+      try {
+        const result = opts.mode === 'run'
+          ? await client.streamRun({
+            sessionId: state.sessionId,
+            pageId: effectivePageId ?? 'default-page',
+            prompt: trimmed,
+            ...(opts.selectedNodeId ? { selectedNodeId: opts.selectedNodeId } : {}),
+            ...(opts.baseRevision !== undefined ? { baseRevision: opts.baseRevision } : {}),
+            ...(opts.document ? { document: opts.document } : {}),
+            ...(effectiveAppId ? { appId: effectiveAppId } : {}),
+            ...(effectivePresetId ? { agentPresetId: effectivePresetId } : {}),
+            ...(opts.activeAppContext !== undefined ? { activeAppContext: opts.activeAppContext } : {}),
+            ...(opts.scopeContext !== undefined ? { scopeContext: opts.scopeContext } : {}),
+            ...(opts.workspaceContext !== undefined ? { workspaceContext: opts.workspaceContext } : {}),
+            ...(opts.attachments ? { attachments: opts.attachments } : {}),
+            signal: controller.signal,
+            onEvent,
+            onDelta,
+            onToolCall: onToolUpdate,
+            onToolResult: onToolUpdate,
+            onProposal,
+          })
+          : await client.streamChat({
+            sessionId: state.sessionId,
+            prompt: trimmed,
+            ...(effectivePageId ? { pageId: effectivePageId } : {}),
+            ...(opts.selectedNodeId ? { selectedNodeId: opts.selectedNodeId } : {}),
+            ...(effectiveAppId ? { appId: effectiveAppId } : {}),
+            ...(effectivePresetId ? { agentPresetId: effectivePresetId } : {}),
+            ...(opts.activeAppContext !== undefined ? { activeAppContext: opts.activeAppContext } : {}),
+            ...(opts.scopeContext !== undefined ? { scopeContext: opts.scopeContext } : {}),
+            ...(opts.workspaceContext !== undefined ? { workspaceContext: opts.workspaceContext } : {}),
+            ...(opts.attachments ? { attachments: opts.attachments } : {}),
+            signal: controller.signal,
+            onEvent,
+            onDelta,
+            onToolCall: onToolUpdate,
+            onToolResult: onToolUpdate,
+          })
+
+        if (activeAbortController === controller) {
+          activeAbortController = null
+        }
+
+        const finalizedMessages = state.messages.map((msg): HarnessControllerMessage => {
+          if (msg.id !== assistantId) return msg
+          return {
+            ...msg,
+            content: msg.content.length > 0 ? msg.content : result.text,
+            streaming: false,
+            ...(result.operationId ? { operationId: result.operationId } : {}),
+            ...(result.engine ? { engine: result.engine } : {}),
+            ...(result.proposal ? { proposal: result.proposal } : {}),
+          }
+        })
+
+        publish({
+          ...state,
+          messages: finalizedMessages,
+          streaming: false,
+          activeRunId: null,
+          error: null,
+        })
+        return result
+      } catch (err: unknown) {
+        if (activeAbortController === controller) {
+          activeAbortController = null
+        }
+        const errorMessage = err instanceof Error ? err.message : String(err)
+        const finalizedMessages = state.messages.map(msg =>
+          msg.id === assistantId ? { ...msg, streaming: false } : msg,
+        )
+        publish({
+          ...state,
+          messages: finalizedMessages,
+          streaming: false,
+          activeRunId: null,
+          error: controller.signal.aborted ? null : errorMessage,
+        })
+        throw err
+      }
+    },
+
+    stop,
+
+    async clear(): Promise<void> {
+      if (state.streaming) {
+        await stop('Session cleared')
+      }
+      await client.deleteSession(state.sessionId)
+      publish({
+        ...state,
+        sessions: state.sessions.filter(item => item.session_id !== state.sessionId),
+        messages: [],
+        toolTraces: [],
+        proposals: [],
+        streaming: false,
+        activeRunId: null,
+        error: null,
+      })
+    },
+
+    resolveProposal(proposalId: string, decision: HarnessProposalDecision): HarnessProposal | null {
+      const target = state.proposals.find(p => p.proposalId === proposalId)
+      if (!target) return null
+      const updated: HarnessProposal = {
+        ...target,
+        canApply: false,
+        sandboxOnly: true,
+        status: decision,
+      }
+      const nextProposals = state.proposals.map(p => (p.proposalId === proposalId ? updated : p))
+      const nextMessages = state.messages.map(msg =>
+        msg.proposal?.proposalId === proposalId ? { ...msg, proposal: updated } : msg,
+      )
+      publish({
+        ...state,
+        proposals: nextProposals,
+        messages: nextMessages,
+      })
+      options.onProposalResolved?.(updated, decision)
+      return updated
+    },
+  }
+}

@@ -1,0 +1,575 @@
+/** Fetch credential mode used for BFF or standalone requests. */
+export type HarnessCredentialsMode = 'include' | 'same-origin' | 'omit'
+
+/** Minimal isomorphic fetch signature accepted by the client. */
+export type HarnessFetchLike = (input: string, init?: RequestInit) => Promise<Response>
+
+/** Read-only context describing the active embedded or web business application. */
+export interface ActiveAppContext {
+  readonly appId?: string
+  readonly app_id?: string
+  readonly title?: string
+  readonly category?: string
+  readonly routePath?: string
+  readonly route_path?: string
+  readonly aiPresetId?: string
+  readonly ai_preset_id?: string
+}
+
+/** Optional callback supplying the active application context on each turn. */
+export type HarnessContextProvider = () =>
+  ActiveAppContext | null | undefined | Promise<ActiveAppContext | null | undefined>
+
+/** Generic business scope context (for non-FyraBase domains like ERP/tickets/projects). */
+export type HarnessScopeContext = Readonly<Record<string, unknown>>
+
+/** Optional callback supplying dynamic business `scope_context` on each turn. */
+export type HarnessScopeContextProvider = () =>
+  HarnessScopeContext | null | undefined | Promise<HarnessScopeContext | null | undefined>
+
+/** Optional callback returning host-application BFF/JWT auth headers per request. */
+export type HarnessAuthHeadersProvider = () =>
+  | Readonly<Record<string, string>>
+  | null
+  | undefined
+  | Promise<Readonly<Record<string, string>> | null | undefined>
+
+/** Configuration options for creating a FyraHarness Web SDK client. */
+export interface HarnessWebClientOptions {
+  readonly baseUrl?: string
+  readonly appId?: string
+  readonly agentPresetId?: string
+  readonly tenantId?: string
+  readonly userId?: string
+  readonly credentials?: HarnessCredentialsMode
+  readonly headers?: Readonly<Record<string, string>>
+  /** Host-app BFF/JWT auth headers for standalone deployments (raw provider API keys are still blocked). */
+  readonly authHeaders?: Readonly<Record<string, string>>
+  /** Async/sync provider for per-request host-app BFF/JWT auth headers (raw provider API keys are still blocked). */
+  readonly getAuthHeaders?: HarnessAuthHeadersProvider
+  /** Generic business domain context forwarded as `scope_context` on chat/run payloads. */
+  readonly scopeContext?: HarnessScopeContext | null
+  /** Optional dynamic provider for `scope_context`. */
+  readonly scopeContextProvider?: HarnessScopeContextProvider
+  /** Workspace context forwarded as `workspace_context` on chat/run payloads. */
+  readonly workspaceContext?: Readonly<Record<string, unknown>> | null
+  readonly fetchImpl?: HarnessFetchLike
+  readonly contextProvider?: HarnessContextProvider
+}
+
+/** Sanitized multimodal attachment metadata sent with a chat or run turn. */
+export interface HarnessAttachment {
+  readonly id?: string
+  readonly name: string
+  readonly mimeType?: string
+  readonly mime_type?: string
+  readonly sizeBytes?: number
+  readonly size_bytes?: number
+  readonly kind?: 'image' | 'text' | 'file'
+  readonly textExcerpt?: string
+  readonly text_excerpt?: string
+  readonly dataUrl?: string
+  readonly data_url?: string
+  readonly hasImagePreview?: boolean
+  readonly has_image_preview?: boolean
+}
+
+/** Validation verdict returned by `validateAttachment`. */
+export type AttachmentValidationResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: string }
+
+/** Storage telemetry included in Server Mode `/healthz` responses. */
+export interface HarnessStorageTelemetry {
+  readonly storage: string
+  readonly session_count: number
+  readonly review_lens_count: number
+  readonly wal_mode: boolean
+}
+
+/** Health response returned by `GET /api/dsh/v1/healthz`. */
+export interface HarnessHealthResponse {
+  readonly status: string
+  readonly service: string
+  readonly protocol: string
+  readonly mode: string
+  readonly dsh_base_version: string
+  readonly session_store: string
+  readonly storage_telemetry?: HarnessStorageTelemetry
+  readonly review_lenses_supported?: boolean
+  readonly multi_turn_memory?: boolean
+  readonly multimodal_attachments?: boolean
+  readonly catalog_apps?: number
+  readonly presets_count?: number
+  readonly tools_count?: number
+  readonly multi_app_routing?: boolean
+  readonly compiler?: string
+  readonly governed_service?: string
+  readonly active_app_context_supported?: boolean
+}
+
+/** Read-only application catalog descriptor returned by `GET /api/dsh/v1/applications`. */
+export interface HarnessApplicationDescriptor {
+  readonly id: string
+  readonly title: string
+  readonly description: string
+  readonly availability: string
+  readonly reason: string
+  readonly intendedModes: readonly string[]
+  readonly category?: string
+  readonly hostMode?: string
+  readonly capabilities?: readonly string[]
+  readonly aiPresetId?: string
+  readonly webOriginHint?: string
+}
+
+/** Governed agent preset returned by `GET /api/dsh/v1/presets`. */
+export interface HarnessPreset {
+  readonly id: string
+  readonly appId: string
+  readonly title: string
+  readonly description: string
+  readonly suggestedPrompts: readonly string[]
+  readonly allowedToolIds: readonly string[]
+  readonly readonlyOnly: true
+}
+
+/** Governance mode for a built-in or dynamically registered business/MCP tool. */
+export type HarnessToolMode = 'read_only' | 'governed_proposal'
+
+/** Tool descriptor returned by `GET /api/dsh/v1/tools`. */
+export interface HarnessToolDescriptor {
+  readonly id: string
+  readonly appId: string
+  readonly name: string
+  readonly description: string
+  readonly mode: HarnessToolMode
+  readonly canApply: false
+  readonly builtin?: boolean
+  readonly mcpEndpoint?: string
+  readonly inputSchema?: Readonly<Record<string, unknown>>
+  readonly registeredAt?: string
+}
+
+/** Optional filter parameters for listing persisted sessions. */
+export interface HarnessSessionFilter {
+  readonly appId?: string
+  readonly pageId?: string
+}
+
+/** Persisted session summary returned by `GET /api/dsh/v1/sessions`. */
+export interface HarnessSessionSummary {
+  readonly session_id: string
+  readonly page_id: string
+  readonly app_id?: string
+  readonly agent_preset_id?: string
+  readonly title: string
+  readonly turn_count: number
+  readonly message_count: number
+  readonly preview: string
+  readonly created_at: string | null
+  readonly updated_at: string | null
+}
+
+/** Single persisted message entry within a session detail payload. */
+export interface HarnessSessionMessage {
+  readonly id: string
+  readonly role: 'user' | 'assistant'
+  readonly content: string
+  readonly created_at: string
+  readonly kind?: string
+  readonly attachments?: readonly HarnessAttachment[]
+  readonly proposal_id?: string
+  readonly engine?: string
+  readonly operation_id?: string
+  readonly compiler?: string
+  readonly active_app_context?: ActiveAppContext
+  readonly tool_calls?: readonly string[]
+}
+
+/** Full session detail payload returned by `GET /api/dsh/v1/sessions/:id`. */
+export interface HarnessSessionDetail {
+  readonly session_id: string
+  readonly page_id: string
+  readonly app_id?: string
+  readonly agent_preset_id?: string
+  readonly title: string
+  readonly messages: readonly HarnessSessionMessage[]
+  readonly memory_summary_zh: string
+  readonly turn_count: number
+  readonly created_at: string | null
+  readonly updated_at: string | null
+  readonly storage: string
+}
+
+/** Parsed Server-Sent Event frame emitted by `rafter.dsh.sse.v1` endpoints. */
+export interface HarnessSseEvent {
+  readonly event: string
+  readonly data: unknown
+  readonly rawData: string
+}
+
+/** Tool execution trace observed over SSE `tool.call` and `tool.result` frames. */
+export interface HarnessToolTrace {
+  readonly callId: string
+  readonly toolName: string
+  readonly status: 'running' | 'completed' | 'failed'
+  readonly readOnly: boolean
+  readonly summary?: string
+  readonly data?: Readonly<Record<string, unknown>>
+}
+
+/** Human-readable change entry inside a read-only proposal. */
+export interface HarnessProposalChange {
+  readonly id: string
+  readonly category: string
+  readonly operation: string
+  readonly targetLabel: string
+  readonly detailZh: string
+}
+
+/** Local user decision tracked by the session controller for a read-only proposal. */
+export type HarnessProposalDecision = 'accepted' | 'rejected'
+
+/** Read-only governed proposal snapshot; `canApply` is always `false`. */
+export interface HarnessProposal {
+  readonly proposalId: string
+  readonly baseRevision: string | number
+  readonly canApply: false
+  readonly sandboxOnly: true
+  readonly operationCount: number
+  readonly highlightedNodeIds: readonly string[]
+  readonly operations: readonly Readonly<Record<string, unknown>>[]
+  readonly changes?: readonly HarnessProposalChange[]
+  readonly summaryZh: string
+  readonly riskLevel?: string
+  readonly rollbackPlanZh?: string
+  readonly compiler?: string
+  readonly compilerHealed?: boolean
+  readonly status?: 'pending' | HarnessProposalDecision
+}
+
+/** Parameters for streaming a multi-turn chat request via `POST /sessions/:id/chat`. */
+export interface StreamChatParams {
+  readonly sessionId: string
+  readonly prompt: string
+  readonly pageId?: string
+  readonly selectedNodeId?: string
+  readonly appId?: string
+  readonly agentPresetId?: string
+  readonly activeAppContext?: ActiveAppContext | null
+  readonly scopeContext?: HarnessScopeContext | null
+  readonly workspaceContext?: Readonly<Record<string, unknown>> | null
+  readonly attachments?: readonly HarnessAttachment[]
+  readonly headers?: Readonly<Record<string, string>>
+  readonly signal?: AbortSignal
+  readonly onEvent?: (event: HarnessSseEvent) => void
+  readonly onDelta?: (delta: string) => void
+  readonly onToolCall?: (trace: HarnessToolTrace) => void
+  readonly onToolResult?: (trace: HarnessToolTrace) => void
+}
+
+/** Parameters for streaming a proposal run via `POST /runs`. */
+export interface StreamRunParams {
+  readonly sessionId: string
+  readonly pageId: string
+  readonly prompt: string
+  readonly selectedNodeId?: string
+  readonly baseRevision?: number
+  readonly committedRevision?: number | string
+  readonly document?: Readonly<Record<string, unknown>>
+  readonly appFlow?: Readonly<Record<string, unknown>>
+  readonly appId?: string
+  readonly agentPresetId?: string
+  readonly activeAppContext?: ActiveAppContext | null
+  readonly scopeContext?: HarnessScopeContext | null
+  readonly workspaceContext?: Readonly<Record<string, unknown>> | null
+  readonly attachments?: readonly HarnessAttachment[]
+  readonly headers?: Readonly<Record<string, string>>
+  readonly signal?: AbortSignal
+  readonly onEvent?: (event: HarnessSseEvent) => void
+  readonly onDelta?: (delta: string) => void
+  readonly onToolCall?: (trace: HarnessToolTrace) => void
+  readonly onToolResult?: (trace: HarnessToolTrace) => void
+  readonly onProposal?: (proposal: HarnessProposal) => void
+}
+
+/** Aggregated result returned once a chat or proposal stream settles. */
+export interface StreamResult {
+  readonly ok: boolean
+  readonly runId?: string
+  readonly sessionId: string
+  readonly operationId?: string
+  readonly appId?: string
+  readonly agentPresetId?: string
+  readonly engine?: string
+  readonly text: string
+  readonly cancelled: boolean
+  readonly toolTraces: readonly HarnessToolTrace[]
+  readonly proposal?: HarnessProposal
+  readonly session?: HarnessSessionDetail
+  readonly events: readonly HarnessSseEvent[]
+}
+
+/** Response returned by `POST /api/dsh/v1/runs/:runId/cancel`. */
+export interface HarnessCancelResponse {
+  readonly ok: boolean
+  readonly run_id: string
+  readonly cancelled: boolean
+  readonly status?: string
+}
+
+/** Response returned by `PATCH /api/dsh/v1/sessions/:sessionId`. */
+export interface HarnessRenameSessionResponse {
+  readonly ok: boolean
+  readonly storage: string
+  readonly session_id: string
+  readonly title: string
+  readonly summary: HarnessSessionSummary
+  readonly session: HarnessSessionDetail
+}
+
+/** Response returned by `DELETE /api/dsh/v1/sessions/:sessionId`. */
+export interface HarnessDeleteSessionResponse {
+  readonly ok: boolean
+  readonly session_id: string
+  readonly cleared: boolean
+}
+
+/** Client origin identifier recorded on synced cloud session records. */
+export type HarnessSyncSourceClient = 'fyrax-desktop' | 'fyrax-web' | 'fyrax-mobile'
+
+/** Message role permitted inside incremental cloud session sync events. */
+export type HarnessSyncEventRole = 'user' | 'assistant' | 'system' | 'tool'
+
+/** Single sanitized event entry stored in `/api/dsh/v1/sync/*`. */
+export interface HarnessSyncEvent {
+  readonly seq: number
+  readonly role: HarnessSyncEventRole
+  readonly text: string
+  readonly timestamp: string
+  readonly toolSummary?: string
+}
+
+/** Payload submitted to `POST /api/dsh/v1/sync/push`. */
+export interface HarnessSyncPushPayload {
+  readonly tenantId?: string
+  readonly userId?: string
+  readonly sessionId: string
+  readonly appScopeKey?: string
+  readonly title?: string
+  readonly baseVersion?: number
+  readonly lastSeq?: number
+  readonly sourceClient?: HarnessSyncSourceClient
+  readonly events: readonly HarnessSyncEvent[]
+  readonly headers?: Readonly<Record<string, string>>
+  readonly signal?: AbortSignal
+}
+
+/** Result returned by `POST /api/dsh/v1/sync/push` (normal merge or non-destructive conflict fork). */
+export type HarnessSyncPushResult =
+  | {
+    readonly ok: true
+    readonly conflict: false
+    readonly sessionId: string
+    readonly sessionVersion: number
+    readonly syncVersion: number
+    readonly lastSeq: number
+  }
+  | {
+    readonly ok: true
+    readonly conflict: true
+    readonly sessionId: string
+    readonly forkSessionId: string
+    readonly serverVersion: number
+    readonly syncVersion: number
+    readonly lastSeq: number
+  }
+
+/** Synced session record returned by `GET /api/dsh/v1/sync/pull`. */
+export interface HarnessSyncedSession {
+  readonly tenantId: string
+  readonly userId: string
+  readonly sessionId: string
+  readonly appScopeKey: string
+  readonly title: string
+  readonly syncVersion: number
+  readonly sessionVersion: number
+  readonly lastSeq: number
+  readonly sourceClient: HarnessSyncSourceClient
+  readonly forkedFrom: string | null
+  readonly events: readonly HarnessSyncEvent[]
+  readonly updatedAt: string
+}
+
+/** Query options for `GET /api/dsh/v1/sync/pull`. */
+export interface HarnessSyncPullOptions {
+  readonly sinceVersion?: number
+  readonly appScopeKey?: string
+  readonly tenantId?: string
+  readonly userId?: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly signal?: AbortSignal
+}
+
+/** Incremental sync pull response returned by `GET /api/dsh/v1/sync/pull`. */
+export interface HarnessSyncPullResult {
+  readonly ok?: boolean
+  readonly storage?: string
+  readonly syncVersion: number
+  readonly sessions: readonly HarnessSyncedSession[]
+  readonly bindings: Readonly<Record<string, string>>
+}
+
+/** Schema version identifier for enterprise portal manifests. */
+export type HarnessPortalManifestSchemaVersion = 'fyra.portal-manifest.v1'
+
+/** Supported enterprise portal delivery modes. */
+export type HarnessPortalMode =
+  | 'standard_plaza'
+  | 'single_app'
+  | 'external_portal'
+  | 'fyraxcode_portal'
+
+/** Supported default navigation tabs in a portal manifest. */
+export type HarnessPortalDefaultTab = 'portal' | 'ai_home' | 'chat' | 'filebox' | 'apps'
+
+/** Brand presentation metadata inside a portal manifest. */
+export interface HarnessPortalBrand {
+  readonly name: string
+  readonly tagline: string
+  readonly accentColor: string
+}
+
+/** Navigation visibility and landing-tab configuration inside a portal manifest. */
+export interface HarnessPortalNavigation {
+  readonly showAiHome: boolean
+  readonly showChat: boolean
+  readonly showFileBox: boolean
+  readonly showApps: boolean
+  readonly defaultTab: HarnessPortalDefaultTab
+}
+
+/** Pluggable portal target metadata inside a portal manifest. */
+export interface HarnessPortalConfig {
+  readonly title: string
+  readonly appKey: string
+  readonly releaseId: string
+  readonly runtimeUrl: string
+  readonly externalUrl: string
+}
+
+/** Persisted tenant enterprise portal manifest (`fyra.portal-manifest.v1`). */
+export interface HarnessPortalManifest {
+  readonly schemaVersion: HarnessPortalManifestSchemaVersion
+  readonly tenantId: string
+  readonly mode: HarnessPortalMode
+  readonly brand: HarnessPortalBrand
+  readonly navigation: HarnessPortalNavigation
+  readonly portal: HarnessPortalConfig
+  readonly updatedAt: string
+  readonly updatedBy: string
+}
+
+/** Input payload accepted by `PUT /api/dsh/v1/portal-manifest`. */
+export interface HarnessPortalManifestInput {
+  readonly schemaVersion: HarnessPortalManifestSchemaVersion
+  readonly tenantId?: string
+  readonly mode: HarnessPortalMode
+  readonly brand?: Partial<HarnessPortalBrand>
+  readonly navigation?: Partial<HarnessPortalNavigation>
+  readonly portal?: Partial<HarnessPortalConfig>
+  readonly updatedBy?: string
+}
+
+/** Optional per-request overrides for portal manifest calls. */
+export interface HarnessRequestOptions {
+  readonly headers?: Readonly<Record<string, string>>
+  readonly signal?: AbortSignal
+}
+
+/** Low-level isomorphic HTTP/SSE client for FyraHarness Server Mode. */
+export interface HarnessWebClient {
+  healthz(): Promise<HarnessHealthResponse>
+  listApplications(): Promise<readonly HarnessApplicationDescriptor[]>
+  listPresets(appId?: string): Promise<readonly HarnessPreset[]>
+  listTools(appId?: string): Promise<readonly HarnessToolDescriptor[]>
+  listSessions(filter?: HarnessSessionFilter): Promise<readonly HarnessSessionSummary[]>
+  getSession(sessionId: string): Promise<HarnessSessionDetail>
+  renameSession(sessionId: string, title: string): Promise<HarnessRenameSessionResponse>
+  deleteSession(sessionId: string): Promise<HarnessDeleteSessionResponse>
+  streamChat(params: StreamChatParams): Promise<StreamResult>
+  streamRun(params: StreamRunParams): Promise<StreamResult>
+  cancelRun(runId: string, reason?: string): Promise<HarnessCancelResponse>
+  syncPush(payload: HarnessSyncPushPayload): Promise<HarnessSyncPushResult>
+  syncPull(options?: HarnessSyncPullOptions): Promise<HarnessSyncPullResult>
+  getPortalManifest(tenantId?: string, options?: HarnessRequestOptions): Promise<HarnessPortalManifest>
+  savePortalManifest(
+    manifest: HarnessPortalManifestInput,
+    tenantId?: string,
+    options?: HarnessRequestOptions,
+  ): Promise<HarnessPortalManifest>
+}
+
+/** Message record held inside `HarnessControllerState`. */
+export interface HarnessControllerMessage {
+  readonly id: string
+  readonly role: 'user' | 'assistant'
+  readonly content: string
+  readonly createdAt: string
+  readonly streaming?: boolean
+  readonly attachments?: readonly HarnessAttachment[]
+  readonly toolTraces?: readonly HarnessToolTrace[]
+  readonly proposal?: HarnessProposal
+  readonly operationId?: string
+  readonly engine?: string
+}
+
+/** Immutable snapshot published by `HarnessSessionController`. */
+export interface HarnessControllerState {
+  readonly sessionId: string
+  readonly appId?: string
+  readonly agentPresetId?: string
+  readonly sessions: readonly HarnessSessionSummary[]
+  readonly messages: readonly HarnessControllerMessage[]
+  readonly toolTraces: readonly HarnessToolTrace[]
+  readonly proposals: readonly HarnessProposal[]
+  readonly streaming: boolean
+  readonly activeRunId: string | null
+  readonly error: string | null
+}
+
+/** Per-send overrides accepted by `HarnessSessionController.send`. */
+export interface HarnessControllerSendOptions {
+  readonly mode?: 'chat' | 'run'
+  readonly pageId?: string
+  readonly selectedNodeId?: string
+  readonly baseRevision?: number
+  readonly document?: Readonly<Record<string, unknown>>
+  readonly activeAppContext?: ActiveAppContext | null
+  readonly scopeContext?: HarnessScopeContext | null
+  readonly workspaceContext?: Readonly<Record<string, unknown>> | null
+  readonly attachments?: readonly HarnessAttachment[]
+  readonly appId?: string
+  readonly agentPresetId?: string
+}
+
+/** Options for creating a framework-agnostic reactive session controller. */
+export interface HarnessSessionControllerOptions extends HarnessWebClientOptions {
+  readonly client?: HarnessWebClient
+  readonly initialSessionId?: string
+  readonly pageId?: string
+  readonly onProposalResolved?: (proposal: HarnessProposal, decision: HarnessProposalDecision) => void
+}
+
+/** Framework-agnostic reactive state machine for embedded AI chat panels and widgets. */
+export interface HarnessSessionController {
+  getState(): HarnessControllerState
+  subscribe(listener: (state: HarnessControllerState) => void): () => void
+  loadSessions(filter?: HarnessSessionFilter): Promise<readonly HarnessSessionSummary[]>
+  switchSession(sessionId: string): Promise<HarnessSessionDetail>
+  send(message: string, opts?: HarnessControllerSendOptions): Promise<StreamResult>
+  stop(reason?: string): Promise<void>
+  clear(): Promise<void>
+  resolveProposal(proposalId: string, decision: HarnessProposalDecision): HarnessProposal | null
+}

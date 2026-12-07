@@ -41,7 +41,36 @@ run(
   ROOT
 );
 
-// 4. Repository-wide secret leak scan
+// 4. Harness Web SDK (zero-dependency SSE client)
+const webSdkDir = path.join(ROOT, "sdks", "harness-web-sdk");
+if (!fs.existsSync(path.join(webSdkDir, "node_modules"))) {
+  run("npm install --no-audit --no-fund", webSdkDir);
+}
+run("npm test", webSdkDir);
+
+// 5. AI Chat Vue 3 Component Library (@fyraopen/ai-chat-vue)
+const chatVueDir = path.join(ROOT, "sdks", "ai-chat-vue");
+if (!fs.existsSync(path.join(chatVueDir, "node_modules"))) {
+  run("pnpm install --prefer-offline", chatVueDir);
+}
+run("pnpm run typecheck", chatVueDir);
+run("pnpm run build", chatVueDir);
+run("pnpm test", chatVueDir);
+
+// 6. AI Chat Zero-Framework Web Component (@fyraopen/ai-chat-widget)
+const chatWidgetDir = path.join(ROOT, "sdks", "ai-chat-widget");
+if (!fs.existsSync(path.join(chatWidgetDir, "node_modules"))) {
+  run("pnpm install --prefer-offline", chatWidgetDir);
+}
+run("pnpm run typecheck", chatWidgetDir);
+run("pnpm run build", chatWidgetDir);
+run("pnpm test", chatWidgetDir);
+
+// 7. Standalone Non-FyraBase BFF Example syntax check + SSE schema JSON check
+run(`node --check "${path.join(ROOT, "examples", "standalone-ai-chat-bff", "server.mjs")}"`, ROOT);
+JSON.parse(fs.readFileSync(path.join(ROOT, "contracts", "harness-sse-v1.schema.json"), "utf8"));
+
+// 8. Repository-wide secret leak scan
 const SECRET_PATTERNS = [
   /glpat-[A-Za-z0-9_-]{18,}/,
   /ghp_[A-Za-z0-9]{24,}/,

@@ -1,0 +1,63 @@
+{
+  "name": "@fyraopen/ai-chat-widget",
+  "version": "1.0.0",
+  "license": "MIT",
+  "type": "module",
+  "description": "FyraX Zero-Framework AI Chat Web Component (<fyra-ai-chat>) with Shadow DOM Encapsulation, Standalone Non-FyraBase Props, and Single-Script IIFE Bundle",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bimcc/fyrax-sdk.git",
+    "directory": "sdks/ai-chat-widget"
+  },
+  "homepage": "https://github.com/bimcc/fyrax-sdk#readme",
+  "bugs": {
+    "url": "https://git.bimcc.com/fyraopen/fyrax-sdk/-/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./standalone": "./dist/fyra-ai-chat-widget.iife.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "build": "vite build && vite build -c vite.standalone.config.ts && vue-tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "prepack": "npm run build"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "peerDependenciesMeta": {
+    "vue": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@fyraopen/ai-chat-vue": "file:../ai-chat-vue",
+    "@types/node": "^22.0.0",
+    "@vitejs/plugin-vue": "^6.0.6",
+    "happy-dom": "^20.0.11",
+    "typescript": "^5.9.3",
+    "vite": "^8.0.10",
+    "vitest": "^4.0.15",
+    "vue": "^3.5.33",
+    "vue-tsc": "^3.2.7"
+  }
+}

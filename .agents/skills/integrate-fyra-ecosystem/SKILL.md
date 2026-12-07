@@ -17,8 +17,11 @@ whenToUse: "Use whenever integrating an application or service into Fyraxbase, F
    - **Go 后端**（零依赖）：`go get github.com/bimcc/fyrax-sdk/sdks/go@v1.0.0`
    - **TypeScript / Node / 浏览器**（零依赖，含 FyraBox `./embed` 桥）：`sdks/ts`（`@fyraopen/fyrax-sdk`）
    - **FyraHarness 插件自检与 MCP 规范**：`sdks/harness-plugin-kit`（`npx fyrax-verify-plugin <dir>`）
+   - **FyraHarness Web SSE 客户端（零依赖）**：`sdks/harness-web-sdk`（`@fyraopen/harness-web-sdk`）
+   - **统一 AI 对话组件（Vue 3 / 跨框架 Web Component，零 FyraBase 耦合）**：`sdks/ai-chat-vue`（`@fyraopen/ai-chat-vue`）与 `sdks/ai-chat-widget`（`@fyraopen/ai-chat-widget`）
    - **OpenAPI 3.1.0 唯一契约**：`contracts/openapi-v2-core.yaml`
    - **FyraBox iframe 协议契约**：`contracts/fyra-mfe-v1.schema.json`
+   - **FyraHarness SSE 协议契约**：`contracts/harness-sse-v1.schema.json`
 3. **跨仓需求统一在 `fyrax-sdk` 提交 Issue 工单**：
    - 使用 `.gitlab/issue_templates/agent_integration_request.md`（或 `.github/ISSUE_TEMPLATE/agent_integration_request.md`）按 `fyra.agent-handoff.request.v1` 模板发单（标签 `agent-handoff, integration`）。
    - 严禁在 Issue、代码或前端构建产物中粘贴任何 `client_secret`、私钥或 API Key。
@@ -42,7 +45,9 @@ whenToUse: "Use whenever integrating an application or service into Fyraxbase, F
   - 收到 `MFE_INIT_CONTEXT` 后把 30s 一次性 `ticket` 发往**自身后端**，由自身后端持 `client_id + client_secret` 调 `POST /api/v1/oauth2/embed-tickets:verify` 原子消费；
   - 监听 `onThemeChange` 同步亮/暗主题，嵌入模式隐藏重复顶栏/侧栏。
 
-### Step 4：按需接入 FyraHarness（MCP / Cordis Bundle）
+### Step 4：按需接入 FyraHarness（AI 对话组件 / MCP / Cordis Bundle / 脱离 FyraBase 独立模式）
+- **AI 对话 UI 组件**：Vue 3 应用直接安装 `@fyraopen/ai-chat-vue`，非 Vue / React / 老系统直接嵌入 `@fyraopen/ai-chat-widget`（`<fyra-ai-chat>`）。
+- **不使用 FyraBase 的独立系统**：按 `docs/standalone-ai-integration-guide.md` 与 `examples/standalone-ai-chat-bff` 实现薄 BFF 代理，后端使用 `HARNESS_AUTH_MODE=trusted-bff`（HMAC-SHA256 断言头）或 `oidc`（自有 JWKS），模型出口配 `HARNESS_LLM_MODE=openai-compatible`，业务数据通过标准 Streamable HTTP MCP 暴露。
 - **优先档**：暴露 Streamable HTTP MCP Server，权限复用用户 Token + 业务领域鉴权，强制 `toolLoading: "on-demand"`。
 - **深度桌面工作台**：按 `examples/harness-plugin-minimal` 编写自包含 Cordis Bundle，并用 `sdks/harness-plugin-kit` 校验零 `workspace:*` 依赖、清单完整且无明文密钥。
 - 提交前跑通业务仓库全部测试及安全核对清单（无前端密钥、防重放、防跨租户越权、幂等通知）。

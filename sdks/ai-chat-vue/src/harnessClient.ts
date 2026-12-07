@@ -1,0 +1,1376 @@
+/**
+ * Zero-dependency browser-safe TypeScript client for FyraHarness Server Mode
+ * (`rafter.dsh.sse.v1` / `/api/dsh/v1/*`) — supports both Fyra Suite and standalone
+ * non-FyraBase deployments.
+ *
+ * Security invariants:
+ * - Zero `node:*` imports, zero `eval` / `new Function`, zero browser-held LLM API keys.
+ * - Strictly rejects `Authorization`, `x-api-key`, `x-openai-api-key`,
+ *   `x-anthropic-api-key`, `x-deepseek-api-key`, or `sk-...` in ordinary `headers`.
+ * - Explicit `authHeaders` / `getAuthHeaders()` allow host-app BFF/JWT auth headers
+ *   while STILL unconditionally rejecting raw LLM provider API keys (`x-deepseek-api-key`, `sk-...`, etc.).
+ * - Every `proposal.ready` event is normalized with `canApply: false` and `sandboxOnly: true`.
+ */
+
+export const HARNESS_DEFAULT_BASE_URL = '/api/dsh/v1' as const;
+export const DSH_SSE_PROTOCOL = 'rafter.dsh.sse.v1' as const;
+export const HARNESS_SSE_MAX_FRAME_BYTES = 262_144 as const; // 256 KiB
+
+export const FORBIDDEN_PROVIDER_API_KEY_HEADERS = Object.freeze([
+  'x-api-key',
+  'api-key',
+  'x-openai-api-key',
+  'openai-api-key',
+  'x-anthropic-api-key',
+  'anthropic-api-key',
+  'x-deepseek-api-key',
+  'deepseek-api-key',
+  'x-supplier-key',
+  'x-llm-api-key',
+] as const);
+
+export const FORBIDDEN_CREDENTIAL_HEADERS = Object.freeze([
+  'authorization',
+  'proxy-authorization',
+  ...FORBIDDEN_PROVIDER_API_KEY_HEADERS,
+] as const);
+
+const FORBIDDEN_HEADER_SET = new Set<string>(FORBIDDEN_CREDENTIAL_HEADERS);
+const FORBIDDEN_PROVIDER_HEADER_SET = new Set<string>(FORBIDDEN_PROVIDER_API_KEY_HEADERS);
+const SAFE_IDENTIFIER_RE = /^(?!.*__)(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const CREDENTIAL_VALUE_RE =
+  /(?:\bBearer\s+[A-Za-z0-9._~+/=-]{6,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}\b|\b(?:sk|pk|rk|ak|tk)-[A-Za-z0-9_-]{6,}\b|\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{12,}\b|\bAKIA[0-9A-Z]{16}\b)/i;
+const PROVIDER_API_KEY_VALUE_RE =
+  /(?:\b(?:sk|pk|rk|ak|tk)-[A-Za-z0-9_-]{6,}\b|\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{12,}\b|\bAKIA[0-9A-Z]{16}\b|\bLTAI[A-Za-z0-9]{12,}\b)/i;
+
+export type HarnessClientErrorCode =
+  | 'forbidden_credential_header'
+  | 'invalid_base_url'
+  | 'invalid_request_payload'
+  | 'http_error'
+  | 'sse_frame_too_large'
+  | 'stream_aborted'
+  | 'stream_truncated_eof'
+  | 'missing_fetch';
+
+export class HarnessClientError extends Error {
+  readonly code: HarnessClientErrorCode;
+  readonly status?: number;
+  readonly details?: unknown;
+
+  constructor(
+    code: HarnessClientErrorCode,
+    message: string,
+    status?: number,
+    details?: unknown,
+  ) {
+    super(message);
+    this.name = 'HarnessClientError';
+    this.code = code;
+    this.status = status;
+    this.details = details;
+  }
+}
+
+export interface ChatAttachment {
+  readonly id?: string;
+  readonly name: string;
+  readonly mime_type?: string;
+  readonly size_bytes?: number;
+  readonly kind: 'image' | 'text' | 'file';
+  readonly data_url?: string;
+  readonly text_excerpt?: string;
+}
+
+export interface HarnessToolSummary {
+  readonly tool: string;
+  readonly callId?: string;
+  readonly summary?: string;
+  readonly ok?: boolean;
+  readonly readOnly?: boolean;
+}
+
+export interface HarnessSuggestedAction {
+  readonly label: string;
+  readonly type: string;
+  readonly target?: string;
+  readonly payload?: Record<string, unknown>;
+}
+
+export interface HarnessProposal {
+  readonly proposalId: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly canApply: false;
+  readonly sandboxOnly: true;
+  readonly riskLevel?: string;
+  readonly uiDiffDigest?: string;
+  readonly operations?: readonly Record<string, unknown>[];
+  readonly diffLines?: readonly string[];
+  readonly raw: Readonly<Record<string, unknown>>;
+}
+
+export interface HarnessPreset {
+  readonly id: string;
+  readonly name: string;
+  readonly appId?: string;
+  readonly description?: string;
+  readonly model?: string;
+  readonly tools?: readonly string[];
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+export interface HarnessSessionSummary {
+  readonly sessionId: string;
+  readonly appId?: string;
+  readonly pageId?: string;
+  readonly title: string;
+  readonly preview?: string;
+  readonly scopeLabel?: string;
+  readonly turnCount: number;
+  readonly messageCount?: number;
+  readonly updatedAt: string | null;
+  readonly createdAt?: string | null;
+  readonly synced?: boolean;
+}
+
+export interface HarnessSessionMessage {
+  readonly id: string;
+  readonly role: 'user' | 'assistant' | 'system';
+  readonly content: string;
+  readonly createdAt?: string;
+  readonly engine?: string;
+  readonly model?: string;
+  readonly toolCalls?: readonly HarnessToolSummary[];
+  readonly attachments?: readonly ChatAttachment[];
+}
+
+export interface HarnessSessionDetail extends HarnessSessionSummary {
+  readonly messages: readonly HarnessSessionMessage[];
+  readonly memorySummaryZh?: string;
+}
+
+export interface HarnessSessionListFilter {
+  readonly appId?: string;
+  readonly pageId?: string;
+  readonly limit?: number;
+  readonly cursor?: string;
+}
+
+export interface HarnessChatRequest {
+  readonly sessionId: string;
+  readonly prompt: string;
+  readonly appId?: string;
+  readonly agentPresetId?: string;
+  readonly pageId?: string;
+  readonly selectedNodeId?: string | null;
+  readonly attachments?: readonly ChatAttachment[];
+  readonly activeAppContext?: Readonly<Record<string, unknown>> | null;
+  /** Generic business domain context forwarded as `scope_context` (e.g. ERP/ticket/project scope). */
+  readonly scopeContext?: Readonly<Record<string, unknown>> | null;
+  /** Optional workspace context forwarded as `workspace_context`. */
+  readonly workspaceContext?: Readonly<Record<string, unknown>> | null;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+export interface HarnessRunRequest {
+  readonly sessionId: string;
+  readonly prompt: string;
+  readonly appId?: string;
+  readonly agentPresetId?: string;
+  readonly pageId?: string;
+  readonly baseRevision?: number;
+  readonly selectedNodeId?: string | null;
+  readonly mode?: string;
+  readonly attachments?: readonly ChatAttachment[];
+  readonly activeAppContext?: Readonly<Record<string, unknown>> | null;
+  /** Generic business domain context forwarded as `scope_context`. */
+  readonly scopeContext?: Readonly<Record<string, unknown>> | null;
+  /** Optional workspace context forwarded as `workspace_context`. */
+  readonly workspaceContext?: Readonly<Record<string, unknown>> | null;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+export interface HarnessRequestOptions {
+  readonly signal?: AbortSignal;
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
+export interface HarnessStreamOptions extends HarnessRequestOptions {
+  readonly maxFrameBytes?: number;
+}
+
+export interface HarnessUsage {
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+}
+
+export type HarnessSseEvent =
+  | { readonly type: 'keepalive'; readonly comment: string }
+  | {
+      readonly type: 'session.meta';
+      readonly sessionId: string;
+      readonly title?: string;
+      readonly pageId?: string;
+      readonly appId?: string;
+    }
+  | {
+      readonly type: 'run.started';
+      readonly runId: string;
+      readonly sessionId: string;
+      readonly appId?: string;
+      readonly presetId?: string;
+      readonly engine?: string;
+      readonly model?: string;
+    }
+  | { readonly type: 'delta'; readonly delta: string; readonly confirmed: false }
+  | { readonly type: 'tool.status'; readonly phase?: string; readonly label: string }
+  | {
+      readonly type: 'tool.call';
+      readonly toolName: string;
+      readonly callId: string;
+      readonly argsSummary?: string;
+      readonly readOnly: boolean;
+    }
+  | {
+      readonly type: 'tool.result';
+      readonly toolName: string;
+      readonly callId: string;
+      readonly ok: boolean;
+      readonly summary?: string;
+      readonly data?: unknown;
+    }
+  | {
+      readonly type: 'proposal.ready';
+      readonly proposal: HarnessProposal;
+      readonly canApply: false;
+    }
+  | {
+      readonly type: 'run.completed';
+      readonly runId?: string;
+      readonly sessionId?: string;
+      readonly reply?: string;
+      readonly engine?: string;
+      readonly model?: string;
+      readonly toolCalls?: readonly HarnessToolSummary[];
+      readonly actions?: readonly HarnessSuggestedAction[];
+      readonly memoryTurns?: number;
+      readonly usage?: HarnessUsage;
+      readonly confirmed: true;
+    }
+  | { readonly type: 'cancelled'; readonly runId?: string; readonly reason?: string }
+  | {
+      readonly type: 'error';
+      readonly code: string;
+      readonly message: string;
+      readonly recoverable: boolean;
+    };
+
+export type HarnessAuthHeadersProvider = () =>
+  | Readonly<Record<string, string>>
+  | null
+  | undefined
+  | Promise<Readonly<Record<string, string>> | null | undefined>;
+
+export interface HarnessClientOptions {
+  readonly baseUrl?: string;
+  readonly fetchImpl?: typeof fetch;
+  /** Fetch credential mode (defaults to `'include'`; set `'same-origin'` or `'omit'` for standalone apps). */
+  readonly credentials?: RequestCredentials;
+  readonly headers?: Readonly<Record<string, string>>;
+  /** Host-app BFF/JWT headers for non-FyraBase deployments (raw LLM provider API keys remain blocked). */
+  readonly authHeaders?: Readonly<Record<string, string>>;
+  /** Async/sync provider returning host-app BFF/JWT headers per request (raw LLM provider API keys remain blocked). */
+  readonly getAuthHeaders?: HarnessAuthHeadersProvider;
+  /** Default business domain context forwarded as `scope_context` on chat/run payloads. */
+  readonly scopeContext?: Readonly<Record<string, unknown>> | null;
+}
+
+export interface HarnessClient {
+  readonly baseUrl: string;
+  listPresets(appId?: string, options?: HarnessRequestOptions): Promise<HarnessPreset[]>;
+  listSessions(
+    filter?: HarnessSessionListFilter,
+    options?: HarnessRequestOptions,
+  ): Promise<HarnessSessionSummary[]>;
+  getSession(id: string, options?: HarnessRequestOptions): Promise<HarnessSessionDetail>;
+  deleteSession(
+    id: string,
+    options?: HarnessRequestOptions,
+  ): Promise<{ readonly ok: boolean; readonly sessionId: string; readonly cleared: boolean }>;
+  streamChat(
+    request: HarnessChatRequest,
+    options?: HarnessStreamOptions,
+  ): AsyncGenerator<HarnessSseEvent>;
+  streamRun(
+    request: HarnessRunRequest,
+    options?: HarnessStreamOptions,
+  ): AsyncGenerator<HarnessSseEvent>;
+  cancelRun(
+    runId: string,
+    reason?: string,
+    options?: HarnessRequestOptions,
+  ): Promise<{ readonly ok: boolean; readonly runId: string; readonly status?: string }>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function readString(obj: Record<string, unknown>, ...keys: string[]): string {
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      return val.trim();
+    }
+  }
+  return '';
+}
+
+function readRawString(obj: Record<string, unknown>, ...keys: string[]): string {
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'string') {
+      return val;
+    }
+  }
+  return '';
+}
+
+function mergePlainRecords(
+  ...items: ReadonlyArray<Readonly<Record<string, unknown>> | null | undefined>
+): Record<string, unknown> | undefined {
+  const out: Record<string, unknown> = {};
+  let hasKeys = false;
+  for (const item of items) {
+    if (!isRecord(item)) continue;
+    for (const [k, v] of Object.entries(item)) {
+      if (v !== undefined) {
+        out[k] = v;
+        hasKeys = true;
+      }
+    }
+  }
+  return hasKeys ? out : undefined;
+}
+
+/**
+ * Security guard for `authHeaders` / `getAuthHeaders()`: allows host-app BFF/JWT headers
+ * (such as `Authorization: Bearer <host-jwt>` or `X-CSRF-Token`) while strictly rejecting
+ * raw LLM provider API keys (`x-deepseek-api-key`, `x-openai-api-key`, `x-api-key`, `sk-...`, etc.).
+ */
+export function assertNoProviderApiKeyHeaders(
+  headers?: Readonly<Record<string, string>> | null,
+): Readonly<Record<string, string>> {
+  if (!headers) return Object.freeze({});
+  const sanitized: Record<string, string> = {};
+  for (const [rawKey, rawVal] of Object.entries(headers)) {
+    const key = rawKey.trim();
+    if (!key) continue;
+    const lowerKey = key.toLowerCase();
+    const value = String(rawVal ?? '');
+
+    if (
+      FORBIDDEN_PROVIDER_HEADER_SET.has(lowerKey) ||
+      lowerKey.includes('api-key') ||
+      lowerKey.includes('apikey') ||
+      lowerKey.includes('provider-key') ||
+      lowerKey.includes('supplier-key')
+    ) {
+      throw new HarnessClientError(
+        'forbidden_credential_header',
+        `Provider API key header "${key}" is forbidden in browser requests. Keep LLM keys on the server/BFF.`,
+      );
+    }
+
+    if (PROVIDER_API_KEY_VALUE_RE.test(value)) {
+      throw new HarnessClientError(
+        'forbidden_credential_header',
+        `Header "${key}" contains a raw supplier API key (e.g. sk-...) which is forbidden in browser requests.`,
+      );
+    }
+
+    sanitized[key] = value;
+  }
+  return Object.freeze(sanitized);
+}
+
+/**
+ * Browser security guard: rejects any custom header that carries or resembles
+ * an LLM provider key, Bearer token, or credential header.
+ */
+export function assertNoForbiddenCredentialHeaders(
+  headers?: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  if (!headers) return Object.freeze({});
+  const sanitized: Record<string, string> = {};
+  for (const [rawKey, rawVal] of Object.entries(headers)) {
+    const key = rawKey.trim();
+    const lowerKey = key.toLowerCase();
+    const value = String(rawVal ?? '');
+
+    if (
+      FORBIDDEN_HEADER_SET.has(lowerKey) ||
+      lowerKey.includes('api-key') ||
+      lowerKey.includes('apikey') ||
+      lowerKey.includes('secret')
+    ) {
+      throw new HarnessClientError(
+        'forbidden_credential_header',
+        `Header "${key}" is forbidden in browser requests. Authenticate via same-origin HttpOnly Cookie BFF or pass host JWTs via authHeaders/getAuthHeaders.`,
+      );
+    }
+
+    if (CREDENTIAL_VALUE_RE.test(value)) {
+      throw new HarnessClientError(
+        'forbidden_credential_header',
+        `Header "${key}" contains a credential-like secret token (e.g. sk-... or Bearer) which is forbidden in ordinary browser headers.`,
+      );
+    }
+
+    sanitized[key] = value;
+  }
+  return Object.freeze(sanitized);
+}
+
+function normalizeBaseUrl(rawBaseUrl?: string): string {
+  const value = String(rawBaseUrl ?? HARNESS_DEFAULT_BASE_URL).trim();
+  if (!value) {
+    return HARNESS_DEFAULT_BASE_URL;
+  }
+  if (/[?#]/.test(value)) {
+    throw new HarnessClientError(
+      'invalid_base_url',
+      `Invalid harness apiBaseUrl "${value}": query strings and hash fragments are not allowed.`,
+    );
+  }
+  if (/^(?:javascript|data|vbscript|file):/i.test(value) || value.startsWith('//')) {
+    throw new HarnessClientError(
+      'invalid_base_url',
+      `Invalid harness apiBaseUrl "${value}": unsupported URL scheme.`,
+    );
+  }
+  if (!value.startsWith('/') && !/^https?:\/\/[^/\s]+/i.test(value)) {
+    throw new HarnessClientError(
+      'invalid_base_url',
+      `Invalid harness apiBaseUrl "${value}": must be a relative path (e.g. "/api/dsh/v1") or http(s) origin path.`,
+    );
+  }
+  const normalized = value.replace(/\/+$/, '');
+  return normalized || '/';
+}
+
+function assertSafeIdentifier(value: string, fieldName: string): string {
+  const trimmed = String(value ?? '').trim();
+  if (!SAFE_IDENTIFIER_RE.test(trimmed)) {
+    throw new HarnessClientError(
+      'invalid_request_payload',
+      `${fieldName} "${trimmed}" does not match safe identifier grammar.`,
+    );
+  }
+  return trimmed;
+}
+
+function normalizeToolSummaries(raw: unknown): HarnessToolSummary[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: HarnessToolSummary[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const tool = readString(item, 'tool', 'tool_name', 'toolName', 'name');
+    if (!tool) continue;
+    const summary = readString(item, 'summary', 'label', 'message');
+    const callId = readString(item, 'call_id', 'callId', 'id');
+    out.push(
+      Object.freeze({
+        tool,
+        ...(callId ? { callId } : {}),
+        ...(summary ? { summary } : {}),
+        ...(typeof item.ok === 'boolean' ? { ok: item.ok } : {}),
+        ...(typeof item.read_only === 'boolean'
+          ? { readOnly: item.read_only }
+          : typeof item.readOnly === 'boolean'
+            ? { readOnly: item.readOnly }
+            : {}),
+      }),
+    );
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function normalizeActions(raw: unknown): HarnessSuggestedAction[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: HarnessSuggestedAction[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const label = readString(item, 'label', 'title');
+    const type = readString(item, 'type', 'action');
+    if (!label || !type) continue;
+    const target = readString(item, 'target', 'href', 'route');
+    out.push(
+      Object.freeze({
+        label,
+        type,
+        ...(target ? { target } : {}),
+        ...(isRecord(item.payload) ? { payload: { ...item.payload } } : {}),
+      }),
+    );
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function normalizeProposal(payload: Record<string, unknown>): HarnessProposal {
+  const candidate = isRecord(payload.proposal)
+    ? payload.proposal
+    : isRecord(payload.preview)
+      ? payload.preview
+      : payload;
+
+  const proposalId =
+    readString(candidate, 'proposalId', 'proposal_id', 'id') ||
+    `proposal-${Date.now().toString(36)}`;
+  const title =
+    readString(candidate, 'title', 'name', 'label') || 'AI 变更提案（沙箱预览）';
+  const summary =
+    readString(candidate, 'summary', 'summary_zh', 'description', 'humanSummary', 'message') ||
+    '请人工核对变更内容后确认执行。';
+  const riskLevel = readString(candidate, 'riskLevel', 'risk_level', 'risk');
+  const uiDiffDigest = readString(candidate, 'uiDiffDigest', 'ui_diff_digest', 'digest');
+
+  const rawOps = Array.isArray(candidate.operations)
+    ? candidate.operations
+    : Array.isArray(candidate.patch)
+      ? candidate.patch
+      : Array.isArray(candidate.changes)
+        ? candidate.changes
+        : undefined;
+  const operations = rawOps
+    ? rawOps.filter((op): op is Record<string, unknown> => isRecord(op))
+    : undefined;
+
+  const rawDiff = Array.isArray(candidate.diffLines)
+    ? candidate.diffLines
+    : Array.isArray(candidate.diff_lines)
+      ? candidate.diff_lines
+      : Array.isArray(candidate.humanDiff)
+        ? candidate.humanDiff
+        : undefined;
+  const diffLines = rawDiff
+    ? rawDiff.map((line) => String(line)).filter((line) => line.length > 0)
+    : undefined;
+
+  return Object.freeze({
+    proposalId,
+    title,
+    summary,
+    canApply: false as const,
+    sandboxOnly: true as const,
+    ...(riskLevel ? { riskLevel } : {}),
+    ...(uiDiffDigest ? { uiDiffDigest } : {}),
+    ...(operations ? { operations: Object.freeze(operations) } : {}),
+    ...(diffLines ? { diffLines: Object.freeze(diffLines) } : {}),
+    raw: Object.freeze({ ...candidate, canApply: false, sandboxOnly: true }),
+  });
+}
+
+function normalizeUsage(raw: unknown): HarnessUsage | undefined {
+  if (!isRecord(raw)) return undefined;
+  const inputTokens =
+    typeof raw.input_tokens === 'number'
+      ? raw.input_tokens
+      : typeof raw.inputTokens === 'number'
+        ? raw.inputTokens
+        : undefined;
+  const outputTokens =
+    typeof raw.output_tokens === 'number'
+      ? raw.output_tokens
+      : typeof raw.outputTokens === 'number'
+        ? raw.outputTokens
+        : undefined;
+  if (inputTokens === undefined && outputTokens === undefined) return undefined;
+  return Object.freeze({
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+  });
+}
+
+function parseSseFrameBlock(block: string): HarnessSseEvent | null {
+  const lines = block.split('\n');
+  let eventName = 'message';
+  const dataLines: string[] = [];
+  const commentLines: string[] = [];
+
+  for (const line of lines) {
+    if (line.length === 0) continue;
+    if (line.startsWith(':')) {
+      commentLines.push(line.slice(1).trim());
+      continue;
+    }
+    const colonIdx = line.indexOf(':');
+    const field = colonIdx >= 0 ? line.slice(0, colonIdx) : line;
+    const rawVal = colonIdx >= 0 ? line.slice(colonIdx + 1) : '';
+    const value = rawVal.startsWith(' ') ? rawVal.slice(1) : rawVal;
+    if (field === 'event') {
+      eventName = value.trim() || 'message';
+    } else if (field === 'data') {
+      dataLines.push(value);
+    }
+  }
+
+  if (dataLines.length === 0) {
+    if (commentLines.length > 0) {
+      return Object.freeze({
+        type: 'keepalive' as const,
+        comment: commentLines.join(' '),
+      });
+    }
+    return null;
+  }
+
+  const rawData = dataLines.join('\n').trim();
+  if (!rawData) return null;
+  if (rawData === '[DONE]') {
+    return Object.freeze({
+      type: 'run.completed' as const,
+      confirmed: true as const,
+    });
+  }
+
+  let payload: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(rawData);
+    if (!isRecord(parsed)) {
+      return Object.freeze({
+        type: 'error' as const,
+        code: 'invalid_sse_json',
+        message: `SSE event "${eventName}" payload must be a JSON object.`,
+        recoverable: false,
+      });
+    }
+    payload = parsed;
+  } catch {
+    return Object.freeze({
+      type: 'error' as const,
+      code: 'invalid_sse_json',
+      message: `SSE event "${eventName}" contained malformed JSON.`,
+      recoverable: false,
+    });
+  }
+
+  const kind =
+    eventName === 'message' && typeof payload.type === 'string'
+      ? payload.type.trim()
+      : eventName;
+
+  switch (kind) {
+    case 'session.meta':
+      return Object.freeze({
+        type: 'session.meta' as const,
+        sessionId: readString(payload, 'session_id', 'sessionId'),
+        ...(readString(payload, 'title') ? { title: readString(payload, 'title') } : {}),
+        ...(readString(payload, 'page_id', 'pageId')
+          ? { pageId: readString(payload, 'page_id', 'pageId') }
+          : {}),
+        ...(readString(payload, 'app_id', 'appId')
+          ? { appId: readString(payload, 'app_id', 'appId') }
+          : {}),
+      });
+
+    case 'run.started':
+    case 'accepted':
+      return Object.freeze({
+        type: 'run.started' as const,
+        runId: readString(payload, 'run_id', 'runId'),
+        sessionId: readString(payload, 'session_id', 'sessionId'),
+        ...(readString(payload, 'app_id', 'appId')
+          ? { appId: readString(payload, 'app_id', 'appId') }
+          : {}),
+        ...(readString(payload, 'agent_preset_id', 'preset_id', 'presetId')
+          ? { presetId: readString(payload, 'agent_preset_id', 'preset_id', 'presetId') }
+          : {}),
+        ...(readString(payload, 'engine') ? { engine: readString(payload, 'engine') } : {}),
+        ...(readString(payload, 'model') ? { model: readString(payload, 'model') } : {}),
+      });
+
+    case 'delta':
+    case 'message.delta':
+    case 'text.delta':
+      return Object.freeze({
+        type: 'delta' as const,
+        delta: readRawString(payload, 'delta', 'text', 'content'),
+        confirmed: false as const,
+      });
+
+    case 'tool.status':
+      return Object.freeze({
+        type: 'tool.status' as const,
+        ...(readString(payload, 'phase') ? { phase: readString(payload, 'phase') } : {}),
+        label: readString(payload, 'label', 'message', 'status') || '正在执行工具…',
+      });
+
+    case 'tool.call':
+      return Object.freeze({
+        type: 'tool.call' as const,
+        toolName: readString(payload, 'tool_name', 'toolName', 'tool', 'name') || 'unknown_tool',
+        callId: readString(payload, 'call_id', 'callId', 'id'),
+        ...(readString(payload, 'summary', 'args_summary', 'argsSummary')
+          ? { argsSummary: readString(payload, 'summary', 'args_summary', 'argsSummary') }
+          : {}),
+        readOnly: payload.read_only !== false && payload.readOnly !== false,
+      });
+
+    case 'tool.result':
+      return Object.freeze({
+        type: 'tool.result' as const,
+        toolName: readString(payload, 'tool_name', 'toolName', 'tool', 'name') || 'unknown_tool',
+        callId: readString(payload, 'call_id', 'callId', 'id'),
+        ok: payload.ok !== false,
+        ...(readString(payload, 'summary', 'message')
+          ? { summary: readString(payload, 'summary', 'message') }
+          : {}),
+        ...('data' in payload ? { data: payload.data } : {}),
+      });
+
+    case 'proposal.ready': {
+      const proposal = normalizeProposal(payload);
+      return Object.freeze({
+        type: 'proposal.ready' as const,
+        proposal,
+        canApply: false as const,
+      });
+    }
+
+    case 'run.completed':
+    case 'completed':
+    case 'done': {
+      const runId = readString(payload, 'run_id', 'runId');
+      const sessionId = readString(payload, 'session_id', 'sessionId');
+      const reply = readRawString(payload, 'reply', 'reply_zh', 'content', 'text');
+      const engine = readString(payload, 'engine');
+      const model = readString(payload, 'model');
+      const toolCalls = normalizeToolSummaries(payload.tool_calls ?? payload.toolCalls);
+      const actions = normalizeActions(payload.suggested_actions ?? payload.actions);
+      const memoryTurns =
+        typeof payload.memory_turns === 'number'
+          ? payload.memory_turns
+          : typeof payload.memoryTurns === 'number'
+            ? payload.memoryTurns
+            : undefined;
+      const usage = normalizeUsage(payload.usage);
+      return Object.freeze({
+        type: 'run.completed' as const,
+        ...(runId ? { runId } : {}),
+        ...(sessionId ? { sessionId } : {}),
+        ...(reply ? { reply } : {}),
+        ...(engine ? { engine } : {}),
+        ...(model ? { model } : {}),
+        ...(toolCalls ? { toolCalls } : {}),
+        ...(actions ? { actions } : {}),
+        ...(memoryTurns !== undefined ? { memoryTurns } : {}),
+        ...(usage ? { usage } : {}),
+        confirmed: true as const,
+      });
+    }
+
+    case 'cancelled':
+      return Object.freeze({
+        type: 'cancelled' as const,
+        ...(readString(payload, 'run_id', 'runId')
+          ? { runId: readString(payload, 'run_id', 'runId') }
+          : {}),
+        ...(readString(payload, 'reason', 'message')
+          ? { reason: readString(payload, 'reason', 'message') }
+          : {}),
+      });
+
+    case 'error':
+    case 'failed':
+      return Object.freeze({
+        type: 'error' as const,
+        code: readString(payload, 'code') || 'harness_stream_error',
+        message: readString(payload, 'message', 'error') || 'DSH SSE stream reported an error.',
+        recoverable: payload.recoverable === true,
+      });
+
+    default:
+      return null;
+  }
+}
+
+/**
+ * Incremental RFC 8895 SSE parser for FyraHarness `rafter.dsh.sse.v1` streams.
+ * Supports chunk-split multi-byte UTF-8, CRLF/LF/CR delimiters, AbortSignal,
+ * keepalive comments, and bounded frame memory.
+ */
+export async function* parseHarnessSseStream(
+  stream: ReadableStream<Uint8Array>,
+  options: HarnessStreamOptions = {},
+): AsyncGenerator<HarnessSseEvent> {
+  const maxFrameBytes = Math.max(
+    1024,
+    Math.min(options.maxFrameBytes ?? HARNESS_SSE_MAX_FRAME_BYTES, 1_048_576),
+  );
+  const reader = stream.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  const readNext = async (): Promise<ReadableStreamReadResult<Uint8Array>> => {
+    if (options.signal?.aborted) {
+      throw new HarnessClientError('stream_aborted', 'SSE stream aborted by caller.');
+    }
+    if (!options.signal) {
+      return reader.read();
+    }
+    let onAbort: (() => void) | undefined;
+    try {
+      return await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => {
+          onAbort = () => {
+            reject(new HarnessClientError('stream_aborted', 'SSE stream aborted by caller.'));
+          };
+          options.signal!.addEventListener('abort', onAbort, { once: true });
+        }),
+      ]);
+    } finally {
+      if (onAbort) {
+        options.signal.removeEventListener('abort', onAbort);
+      }
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await readNext();
+      if (done) {
+        buffer += decoder.decode();
+        break;
+      }
+      if (value) {
+        buffer += decoder.decode(value, { stream: true });
+        buffer = buffer.replace(/\r\n/g, '\n').replace(/\r(?!$)/g, '\n');
+
+        if (buffer.length > maxFrameBytes * 2) {
+          throw new HarnessClientError(
+            'sse_frame_too_large',
+            `SSE frame buffer exceeded maximum ${maxFrameBytes} bytes.`,
+          );
+        }
+
+        let sepIdx = buffer.indexOf('\n\n');
+        while (sepIdx >= 0) {
+          const block = buffer.slice(0, sepIdx);
+          buffer = buffer.slice(sepIdx + 2);
+          if (block.length > maxFrameBytes) {
+            throw new HarnessClientError(
+              'sse_frame_too_large',
+              `SSE frame exceeded maximum ${maxFrameBytes} bytes.`,
+            );
+          }
+          const parsed = parseSseFrameBlock(block);
+          if (parsed) {
+            yield parsed;
+          }
+          sepIdx = buffer.indexOf('\n\n');
+        }
+      }
+    }
+
+    const tail = buffer.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+    if (tail.length > 0) {
+      const parsed = parseSseFrameBlock(tail);
+      if (parsed) {
+        yield parsed;
+      }
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // ignore reader cleanup error
+    }
+  }
+}
+
+async function parseErrorMessage(response: Response): Promise<string> {
+  try {
+    const text = await response.text();
+    if (!text) return `HTTP ${response.status}`;
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (isRecord(parsed)) {
+        if (isRecord(parsed.error)) {
+          const msg = readString(parsed.error, 'message');
+          if (msg) return msg;
+        }
+        const msg = readString(parsed, 'message', 'error');
+        if (msg) return msg;
+      }
+    } catch {
+      // plain text fallback
+    }
+    return text.slice(0, 240);
+  } catch {
+    return `HTTP ${response.status}`;
+  }
+}
+
+function normalizePreset(raw: unknown): HarnessPreset | null {
+  if (!isRecord(raw)) return null;
+  const id = readString(raw, 'id', 'preset_id', 'presetId');
+  const name = readString(raw, 'name', 'title', 'label', 'display_name') || id;
+  if (!id) return null;
+  const appId = readString(raw, 'app_id', 'appId');
+  const description = readString(raw, 'description', 'summary');
+  const model = readString(raw, 'model');
+  const tools = Array.isArray(raw.tools)
+    ? raw.tools.map((t) => String(t)).filter(Boolean)
+    : undefined;
+  return Object.freeze({
+    id,
+    name,
+    ...(appId ? { appId } : {}),
+    ...(description ? { description } : {}),
+    ...(model ? { model } : {}),
+    ...(tools ? { tools: Object.freeze(tools) } : {}),
+    ...(isRecord(raw.metadata) ? { metadata: Object.freeze({ ...raw.metadata }) } : {}),
+  });
+}
+
+function normalizeSessionSummary(raw: unknown): HarnessSessionSummary | null {
+  if (!isRecord(raw)) return null;
+  const sessionId = readString(raw, 'session_id', 'sessionId', 'id');
+  if (!sessionId) return null;
+  const appId = readString(raw, 'app_id', 'appId');
+  const pageId = readString(raw, 'page_id', 'pageId');
+  const title = readString(raw, 'title') || '新对话';
+  const preview = readString(raw, 'preview', 'last_message', 'lastMessage', 'summary');
+  const scopeLabel = readString(raw, 'scope_label', 'scopeLabel');
+  const turnCount =
+    typeof raw.turn_count === 'number'
+      ? raw.turn_count
+      : typeof raw.turnCount === 'number'
+        ? raw.turnCount
+        : 0;
+  const messageCount =
+    typeof raw.message_count === 'number'
+      ? raw.message_count
+      : typeof raw.messageCount === 'number'
+        ? raw.messageCount
+        : undefined;
+  const updatedAt = readString(raw, 'updated_at', 'updatedAt') || null;
+  const createdAt = readString(raw, 'created_at', 'createdAt') || null;
+  const synced =
+    typeof raw.synced === 'boolean'
+      ? raw.synced
+      : typeof raw.cloud_synced === 'boolean'
+        ? raw.cloud_synced
+        : typeof raw.cloudSynced === 'boolean'
+          ? raw.cloudSynced
+          : undefined;
+  return Object.freeze({
+    sessionId,
+    ...(appId ? { appId } : {}),
+    ...(pageId ? { pageId } : {}),
+    title,
+    ...(preview ? { preview } : {}),
+    ...(scopeLabel ? { scopeLabel } : {}),
+    turnCount,
+    ...(messageCount !== undefined ? { messageCount } : {}),
+    updatedAt,
+    ...(createdAt ? { createdAt } : {}),
+    ...(synced !== undefined ? { synced } : {}),
+  });
+}
+
+function normalizeSessionMessage(raw: unknown, idx: number): HarnessSessionMessage | null {
+  if (!isRecord(raw)) return null;
+  const roleRaw = readString(raw, 'role').toLowerCase();
+  const role: 'user' | 'assistant' | 'system' =
+    roleRaw === 'user' ? 'user' : roleRaw === 'system' ? 'system' : 'assistant';
+  const content = readRawString(raw, 'content', 'text');
+  const id = readString(raw, 'id') || `msg-${idx}`;
+  const createdAt = readString(raw, 'created_at', 'createdAt');
+  const engine = readString(raw, 'engine');
+  const model = readString(raw, 'model');
+  const toolCalls = normalizeToolSummaries(raw.tool_calls ?? raw.toolCalls);
+  const attachments = Array.isArray(raw.attachments)
+    ? (raw.attachments.filter((item): item is ChatAttachment => isRecord(item)) as ChatAttachment[])
+    : undefined;
+  return Object.freeze({
+    id,
+    role,
+    content,
+    ...(createdAt ? { createdAt } : {}),
+    ...(engine ? { engine } : {}),
+    ...(model ? { model } : {}),
+    ...(toolCalls ? { toolCalls } : {}),
+    ...(attachments && attachments.length > 0 ? { attachments } : {}),
+  });
+}
+
+/**
+ * Create a browser-safe, zero-dependency client for FyraHarness Server Mode (`/api/dsh/v1/*`).
+ * Supports standalone non-FyraBase deployments via `credentials`, `authHeaders`, `getAuthHeaders`,
+ * and generic `scopeContext` (`scope_context`).
+ */
+export function createHarnessClient(options: HarnessClientOptions = {}): HarnessClient {
+  const baseUrl = normalizeBaseUrl(options.baseUrl);
+  const baseHeaders = assertNoForbiddenCredentialHeaders(options.headers);
+  const baseAuthHeaders = assertNoProviderApiKeyHeaders(options.authHeaders);
+  const getAuthHeaders = options.getAuthHeaders;
+  const defaultScopeContext = options.scopeContext;
+  const credentials: RequestCredentials = options.credentials ?? 'include';
+
+  const getFetch = (): typeof fetch => {
+    const fn = options.fetchImpl ?? globalThis.fetch;
+    if (typeof fn !== 'function') {
+      throw new HarnessClientError(
+        'missing_fetch',
+        'No fetch implementation available in this runtime environment.',
+      );
+    }
+    return fn;
+  };
+
+  const resolveHeaders = async (
+    extra?: Readonly<Record<string, string>>,
+    defaults: Record<string, string> = {},
+  ): Promise<Record<string, string>> => {
+    const checkedExtra = assertNoForbiddenCredentialHeaders(extra);
+    const dynamicAuthRaw = typeof getAuthHeaders === 'function' ? await getAuthHeaders() : undefined;
+    const checkedDynamicAuth = assertNoProviderApiKeyHeaders(dynamicAuthRaw);
+    const merged: Record<string, string> = {
+      ...defaults,
+      ...baseAuthHeaders,
+      ...checkedDynamicAuth,
+      ...baseHeaders,
+      ...checkedExtra,
+    };
+    assertNoProviderApiKeyHeaders(merged);
+    return merged;
+  };
+
+  return Object.freeze({
+    baseUrl,
+
+    async listPresets(
+      appId?: string,
+      requestOptions: HarnessRequestOptions = {},
+    ): Promise<HarnessPreset[]> {
+      const fetchFn = getFetch();
+      const headers = await resolveHeaders(requestOptions.headers, { Accept: 'application/json' });
+      const query = appId ? `?app_id=${encodeURIComponent(appId.trim())}` : '';
+      const response = await fetchFn(`${baseUrl}/presets${query}`, {
+        method: 'GET',
+        credentials,
+        signal: requestOptions.signal,
+        headers,
+      });
+      if (!response.ok) {
+        const msg = await parseErrorMessage(response);
+        throw new HarnessClientError('http_error', `listPresets failed: ${msg}`, response.status);
+      }
+      const payload: unknown = await response.json();
+      const rawList = Array.isArray(payload)
+        ? payload
+        : isRecord(payload)
+          ? Array.isArray(payload.presets)
+            ? payload.presets
+            : Array.isArray(payload.items)
+              ? payload.items
+              : Array.isArray(payload.data)
+                ? payload.data
+                : []
+          : [];
+      return rawList
+        .map(normalizePreset)
+        .filter((item): item is HarnessPreset => item !== null);
+    },
+
+    async listSessions(
+      filter: HarnessSessionListFilter = {},
+      requestOptions: HarnessRequestOptions = {},
+    ): Promise<HarnessSessionSummary[]> {
+      const fetchFn = getFetch();
+      const headers = await resolveHeaders(requestOptions.headers, { Accept: 'application/json' });
+      const params = new URLSearchParams();
+      if (filter.appId) params.set('app_id', filter.appId.trim());
+      if (filter.pageId) params.set('page_id', filter.pageId.trim());
+      if (typeof filter.limit === 'number' && Number.isFinite(filter.limit)) {
+        params.set('limit', String(Math.max(1, Math.floor(filter.limit))));
+      }
+      if (filter.cursor) params.set('cursor', filter.cursor.trim());
+      const qs = params.toString();
+      const response = await fetchFn(`${baseUrl}/sessions${qs ? `?${qs}` : ''}`, {
+        method: 'GET',
+        credentials,
+        signal: requestOptions.signal,
+        headers,
+      });
+      if (!response.ok) {
+        const msg = await parseErrorMessage(response);
+        throw new HarnessClientError('http_error', `listSessions failed: ${msg}`, response.status);
+      }
+      const payload: unknown = await response.json();
+      const rawList = Array.isArray(payload)
+        ? payload
+        : isRecord(payload)
+          ? Array.isArray(payload.sessions)
+            ? payload.sessions
+            : Array.isArray(payload.items)
+              ? payload.items
+              : Array.isArray(payload.data)
+                ? payload.data
+                : []
+          : [];
+      return rawList
+        .map(normalizeSessionSummary)
+        .filter((item): item is HarnessSessionSummary => item !== null);
+    },
+
+    async getSession(
+      id: string,
+      requestOptions: HarnessRequestOptions = {},
+    ): Promise<HarnessSessionDetail> {
+      const fetchFn = getFetch();
+      const sid = assertSafeIdentifier(id, 'sessionId');
+      const headers = await resolveHeaders(requestOptions.headers, { Accept: 'application/json' });
+      const response = await fetchFn(`${baseUrl}/sessions/${encodeURIComponent(sid)}`, {
+        method: 'GET',
+        credentials,
+        signal: requestOptions.signal,
+        headers,
+      });
+      if (!response.ok) {
+        const msg = await parseErrorMessage(response);
+        throw new HarnessClientError('http_error', `getSession failed: ${msg}`, response.status);
+      }
+      const payload: unknown = await response.json();
+      const rec =
+        isRecord(payload) && isRecord(payload.session)
+          ? payload.session
+          : isRecord(payload)
+            ? payload
+            : {};
+      const summary = normalizeSessionSummary({ ...rec, session_id: rec.session_id ?? sid }) ?? {
+        sessionId: sid,
+        title: '新对话',
+        turnCount: 0,
+        updatedAt: null,
+      };
+      const messages = Array.isArray(rec.messages)
+        ? rec.messages
+            .map((m, i) => normalizeSessionMessage(m, i))
+            .filter((m): m is HarnessSessionMessage => m !== null)
+        : [];
+      const memorySummaryZh = readString(rec, 'memory_summary_zh', 'memorySummaryZh');
+      return Object.freeze({
+        ...summary,
+        messages,
+        ...(memorySummaryZh ? { memorySummaryZh } : {}),
+      });
+    },
+
+    async deleteSession(
+      id: string,
+      requestOptions: HarnessRequestOptions = {},
+    ): Promise<{ readonly ok: boolean; readonly sessionId: string; readonly cleared: boolean }> {
+      const fetchFn = getFetch();
+      const sid = assertSafeIdentifier(id, 'sessionId');
+      const headers = await resolveHeaders(requestOptions.headers, { Accept: 'application/json' });
+      const response = await fetchFn(`${baseUrl}/sessions/${encodeURIComponent(sid)}`, {
+        method: 'DELETE',
+        credentials,
+        signal: requestOptions.signal,
+        headers,
+      });
+      if (!response.ok) {
+        const msg = await parseErrorMessage(response);
+        throw new HarnessClientError('http_error', `deleteSession failed: ${msg}`, response.status);
+      }
+      return Object.freeze({ ok: true, sessionId: sid, cleared: true });
+    },
+
+    async *streamChat(
+      request: HarnessChatRequest,
+      streamOptions: HarnessStreamOptions = {},
+    ): AsyncGenerator<HarnessSseEvent> {
+      const fetchFn = getFetch();
+      const sid = assertSafeIdentifier(request.sessionId, 'sessionId');
+      const prompt = String(request.prompt ?? '').trim();
+      const hasAttachments = Array.isArray(request.attachments) && request.attachments.length > 0;
+      if (!prompt && !hasAttachments) {
+        throw new HarnessClientError(
+          'invalid_request_payload',
+          'Prompt or at least one attachment is required.',
+        );
+      }
+
+      const headers = await resolveHeaders(streamOptions.headers, {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      });
+      const mergedScope =
+        request.scopeContext === null
+          ? undefined
+          : mergePlainRecords(defaultScopeContext, request.scopeContext);
+
+      const body: Record<string, unknown> = {
+        prompt,
+        stream: true,
+        ...(request.appId ? { app_id: request.appId } : {}),
+        ...(request.agentPresetId ? { agent_preset_id: request.agentPresetId } : {}),
+        ...(request.pageId ? { page_id: request.pageId } : {}),
+        ...(request.selectedNodeId ? { selected_node_id: request.selectedNodeId } : {}),
+        ...(hasAttachments ? { attachments: request.attachments } : {}),
+        ...(request.activeAppContext ? { active_app_context: request.activeAppContext } : {}),
+        ...(mergedScope ? { scope_context: mergedScope } : {}),
+        ...(request.workspaceContext ? { workspace_context: request.workspaceContext } : {}),
+        ...(request.metadata ? { metadata: request.metadata } : {}),
+      };
+
+      const response = await fetchFn(`${baseUrl}/sessions/${encodeURIComponent(sid)}/chat`, {
+        method: 'POST',
+        credentials,
+        signal: streamOptions.signal,
+        headers,
+        body: JSON.stringify(body),
+      });
+
+      if (!response.ok) {
+        const msg = await parseErrorMessage(response);
+        throw new HarnessClientError('http_error', `streamChat failed: ${msg}`, response.status);
+      }
+
+      const contentType = String(response.headers?.get?.('content-type') ?? '').toLowerCase();
+      if (contentType.includes('application/json')) {
+        const payload: unknown = await response.json();
+        if (isRecord(payload)) {
+          const reply = readRawString(payload, 'reply_zh', 'reply', 'content', 'text');
+          if (reply) {
+            yield Object.freeze({ type: 'delta' as const, delta: reply, confirmed: false as const });
+          }
+          const toolCalls = normalizeToolSummaries(payload.tool_calls ?? payload.toolCalls);
+          const actions = normalizeActions(payload.suggested_actions ?? payload.actions);
+          yield Object.freeze({
+            type: 'run.completed' as const,
+            sessionId: sid,
+            ...(reply ? { reply } : {}),
+            ...(readString(payload, 'engine') ? { engine: readString(payload, 'engine') } : {}),
+            ...(readString(payload, 'model') ? { model: readString(payload, 'model') } : {}),
+            ...(toolCalls ? { toolCalls } : {}),
+            ...(actions ? { actions } : {}),
+            confirmed: true as const,
+          });
+          return;
+        }
+      }
+
+      if (!response.body) {
+        throw new HarnessClientError(
+          'stream_truncated_eof',
+          'Harness SSE response did not include a readable body stream.',
+        );
+      }
+
+      yield* parseHarnessSseStream(response.body, streamOptions);
+    },
+
+    async *streamRun(
+      request: HarnessRunRequest,
+      streamOptions: HarnessStreamOptions = {},
+    ): AsyncGenerator<HarnessSseEvent> {
+      const fetchFn = getFetch();
+      const sid = assertSafeIdentifier(request.sessionId, 'sessionId');
+      const prompt = String(request.prompt ?? '').trim();
+      const hasAttachments = Array.isArray(request.attachments) && request.attachments.length > 0;
+      if (!prompt && !hasAttachments) {
+        throw new HarnessClientError(
+          'invalid_request_payload',
+          'Prompt or at least one attachment is required.',
+        );
+      }
+
+      const headers = await resolveHeaders(streamOptions.headers, {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      });
+      const mergedScope =
+        request.scopeContext === null
+          ? undefined
+          : mergePlainRecords(defaultScopeContext, request.scopeContext);
+
+      const body: Record<string, unknown> = {
+        session_id: sid,
+        prompt,
+        ...(request.appId ? { app_id: request.appId } : {}),
+        ...(request.agentPresetId ? { agent_preset_id: request.agentPresetId } : {}),
+        ...(request.pageId ? { page_id: request.pageId } : {}),
+        ...(typeof request.baseRevision === 'number' ? { base_revision: request.baseRevision } : {}),
+        ...(request.selectedNodeId ? { selected_node_id: request.selectedNodeId } : {}),
+        ...(request.mode ? { mode: request.mode } : {}),
+        ...(hasAttachments ? { attachments: request.attachments } : {}),
+        ...(request.activeAppContext ? { active_app_context: request.activeAppContext } : {}),
+        ...(mergedScope ? { scope_context: mergedScope } : {}),
+        ...(request.workspaceContext ? { workspace_context: request.workspaceContext } : {}),
+        ...(request.metadata ? { metadata: request.metadata } : {}),
+      };
+
+      const response = await fetchFn(`${baseUrl}/runs`, {
+        method: 'POST',
+        credentials,
+        signal: streamOptions.signal,
+        headers,
+        body: JSON.stringify(body),
+      });
+
+      if (!response.ok) {
+        const msg = await parseErrorMessage(response);
+        throw new HarnessClientError('http_error', `streamRun failed: ${msg}`, response.status);
+      }
+
+      if (!response.body) {
+        throw new HarnessClientError(
+          'stream_truncated_eof',
+          'Harness run response did not include a readable SSE stream.',
+        );
+      }
+
+      yield* parseHarnessSseStream(response.body, streamOptions);
+    },
+
+    async cancelRun(
+      runId: string,
+      reason?: string,
+      requestOptions: HarnessRequestOptions = {},
+    ): Promise<{ readonly ok: boolean; readonly runId: string; readonly status?: string }> {
+      const fetchFn = getFetch();
+      const safeRunId = assertSafeIdentifier(runId, 'runId');
+      const headers = await resolveHeaders(requestOptions.headers, {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      });
+      const response = await fetchFn(`${baseUrl}/runs/${encodeURIComponent(safeRunId)}/cancel`, {
+        method: 'POST',
+        credentials,
+        signal: requestOptions.signal,
+        headers,
+        body: JSON.stringify({
+          run_id: safeRunId,
+          ...(reason ? { reason } : {}),
+        }),
+      });
+      if (!response.ok) {
+        const msg = await parseErrorMessage(response);
+        throw new HarnessClientError('http_error', `cancelRun failed: ${msg}`, response.status);
+      }
+      const payload: unknown = await response.json().catch(() => null);
+      const status = isRecord(payload) ? readString(payload, 'status') : '';
+      return Object.freeze({
+        ok: true,
+        runId: safeRunId,
+        ...(status ? { status } : {}),
+      });
+    },
+  });
+}

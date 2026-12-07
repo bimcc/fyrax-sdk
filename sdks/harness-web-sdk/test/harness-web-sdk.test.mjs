@@ -1,0 +1,345 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  FORBIDDEN_BROWSER_HEADERS,
+  FORBIDDEN_PROVIDER_API_KEY_HEADERS,
+  assertSafeAuthHeaders,
+  assertSafeBrowserHeaders,
+  createHarnessSessionController,
+  createHarnessWebClient,
+  parseSseStream,
+  validateAttachment,
+} from '../dist/index.js'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const PKG_ROOT = resolve(__dirname, '..')
+
+function makeChunkedSseResponse(chunks) {
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(chunk)
+      }
+      controller.close()
+    },
+  })
+  return new Response(stream, {
+    status: 200,
+    headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+  })
+}
+
+function makeTextSseResponse(frames) {
+  const encoder = new TextEncoder()
+  return makeChunkedSseResponse(frames.map(f => encoder.encode(f)))
+}
+
+test('1. Purity: zero node:* imports or require() in src/', () => {
+  for (const relPath of ['src/index.ts', 'src/types.ts']) {
+    const source = readFileSync(resolve(PKG_ROOT, relPath), 'utf8')
+    assert.doesNotMatch(source, /['"]node:/u, relPath)
+    assert.doesNotMatch(source, /\brequire\s*\(/u, relPath)
+  }
+})
+
+test('2. Strict header guards block credentials in headers and block provider API keys even in authHeaders/getAuthHeaders', async () => {
+  assert.ok(FORBIDDEN_BROWSER_HEADERS.includes('authorization'))
+  assert.ok(FORBIDDEN_BROWSER_HEADERS.includes('x-deepseek-api-key'))
+  assert.ok(FORBIDDEN_PROVIDER_API_KEY_HEADERS.includes('x-deepseek-api-key'))
+  assert.ok(FORBIDDEN_PROVIDER_API_KEY_HEADERS.includes('x-openai-api-key'))
+
+  const fakeProviderKey = 'sk-' + 'demo'.repeat(7)
+
+  const forbiddenOrdinary = [
+    { Authorization: 'Bearer host-jwt-123' },
+    { 'x-api-key': 'any-key' },
+    { 'x-openai-api-key': fakeProviderKey },
+    { 'x-deepseek-api-key': fakeProviderKey },
+    { 'x-my-secret': 'hidden' },
+    { 'x-custom': fakeProviderKey },
+  ]
+  for (const hdrs of forbiddenOrdinary) {
+    assert.throws(() => assertSafeBrowserHeaders(hdrs), /Forbidden credential/i)
+    assert.throws(() => createHarnessWebClient({ headers: hdrs }), /Forbidden credential/i)
+  }
+
+  // Host BFF/JWT headers ARE allowed via explicit authHeaders / getAuthHeaders
+  assert.doesNotThrow(() =>
+    assertSafeAuthHeaders({
+      Authorization: 'Bearer host-app-session-jwt',
+      'X-CSRF-Token': 'csrf-abc',
+      'X-Tenant-Code': 'erp-acme',
+    }),
+  )
+
+  // Raw LLM provider API keys are STILL blocked in authHeaders / getAuthHeaders
+  for (const badAuth of [
+    { 'x-deepseek-api-key': 'raw-key' },
+    { 'x-openai-api-key': 'raw-key' },
+    { 'x-api-key': 'raw-key' },
+    { Authorization: `Bearer ${fakeProviderKey}` },
+  ]) {
+    assert.throws(() => assertSafeAuthHeaders(badAuth), /Forbidden provider API key/i)
+    assert.throws(() => createHarnessWebClient({ authHeaders: badAuth }), /Forbidden provider API key/i)
+  }
+
+  let fetchCalled = false
+  const clientWithBadDynamicAuth = createHarnessWebClient({
+    fetchImpl: async () => {
+      fetchCalled = true
+      return new Response('{}', { status: 200 })
+    },
+    getAuthHeaders: async () => ({ 'x-deepseek-api-key': fakeProviderKey }),
+  })
+  await assert.rejects(() => clientWithBadDynamicAuth.healthz(), /Forbidden provider API key/i)
+  assert.equal(fetchCalled, false)
+})
+
+test('3. validateAttachment enforces safe names, MIME allowlist, extension blocklist, size limits, and dataUrl', () => {
+  assert.deepEqual(
+    validateAttachment({
+      name: 'diagram.png',
+      mimeType: 'image/png',
+      sizeBytes: 256 * 1024,
+      dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    }),
+    { ok: true },
+  )
+  assert.deepEqual(
+    validateAttachment({ name: 'spec.pdf', mimeType: 'application/pdf', sizeBytes: 10 * 1024 * 1024 }),
+    { ok: true },
+  )
+  assert.equal(validateAttachment({ name: 'big.png', mimeType: 'image/png', sizeBytes: 2 * 1024 * 1024 + 1 }).ok, false)
+  assert.equal(validateAttachment({ name: 'run.exe', mimeType: 'text/plain', sizeBytes: 16 }).ok, false)
+  assert.equal(validateAttachment({ name: 'page.html', mimeType: 'text/html', sizeBytes: 16 }).ok, false)
+  assert.equal(validateAttachment({ name: '../secret.txt', mimeType: 'text/plain', sizeBytes: 16 }).ok, false)
+  assert.equal(
+    validateAttachment({ name: 'img.png', mimeType: 'image/png', sizeBytes: 64, dataUrl: 'javascript:alert(1)' }).ok,
+    false,
+  )
+})
+
+test('4. parseSseStream decodes multibyte UTF-8 split across chunks, CRLF/LF, multiline data, [DONE], and AbortSignal', async () => {
+  const encoder = new TextEncoder()
+  const payload = [
+    ': keep-alive\r\n\r\n',
+    'event: run.started\r\ndata: {"run_id":"run-1","app_id":"erp"}\r\n\r\n',
+    'event: message.delta\ndata: {"delta":"独立部署非FyraBase场景分析"}\n\n',
+    'event: note\ndata: line one\ndata: line two\n\n',
+    'data: [DONE]\n\n',
+    'event: ignored\ndata: {"nope":true}\n\n',
+  ].join('')
+
+  const bytes = encoder.encode(payload)
+  const chunks = []
+  for (let i = 0; i < bytes.length; i += 3) {
+    chunks.push(bytes.slice(i, i + 3))
+  }
+
+  const events = []
+  await parseSseStream(makeChunkedSseResponse(chunks), ev => events.push(ev))
+  assert.deepEqual(events.map(e => e.event), ['run.started', 'message.delta', 'note'])
+  assert.deepEqual(events[1].data, { delta: '独立部署非FyraBase场景分析' })
+  assert.equal(events[2].data, 'line one\nline two')
+
+  // Abort mid-stream
+  const ac = new AbortController()
+  let count = 0
+  const endless = new ReadableStream({
+    pull(controller) {
+      count += 1
+      controller.enqueue(encoder.encode(`event: delta\ndata: {"delta":"c-${count}"}\n\n`))
+    },
+  })
+  const abortedEvents = []
+  await parseSseStream(
+    new Response(endless, { status: 200, headers: { 'Content-Type': 'text/event-stream' } }),
+    (ev) => {
+      abortedEvents.push(ev)
+      if (abortedEvents.length === 2) ac.abort()
+    },
+    ac.signal,
+  )
+  assert.equal(abortedEvents.length, 2)
+})
+
+test('5. createHarnessWebClient supports standalone credentials, getAuthHeaders, scopeContext, workspaceContext, and CRUD/SSE', async () => {
+  const recorded = []
+  const fetchMock = async (url, init) => {
+    const hdrs = Object.fromEntries(new Headers(init?.headers).entries())
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+    recorded.push({ url, method: init?.method ?? 'GET', credentials: init?.credentials, headers: hdrs, body })
+
+    if (url.endsWith('/healthz')) {
+      return new Response(JSON.stringify({ status: 'ok', service: 'fyraharness', protocol: 'rafter.dsh.sse.v1', mode: 'server', dsh_base_version: '1.0.0', session_store: 'sqlite' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    if (url.includes('/sessions/sess-erp-1/chat')) {
+      return makeTextSseResponse([
+        'event: run.started\ndata: {"run_id":"run-erp-1","app_id":"erp-workorder","engine":"openai-compat"}\n\n',
+        'event: tool.call\ndata: {"tool_name":"erp_order_lookup","call_id":"c1"}\n\n',
+        'event: tool.result\ndata: {"tool_name":"erp_order_lookup","call_id":"c1","ok":true,"summary":"工单 WO-42 缺件 2 项"}\n\n',
+        'event: message.delta\ndata: {"delta":"工单 WO-42 当前缺少 2 项核心备件。"}\n\n',
+        'event: run.completed\ndata: {"run_id":"run-erp-1"}\n\n',
+      ])
+    }
+    if (url.endsWith('/runs')) {
+      return makeTextSseResponse([
+        'event: run.started\ndata: {"run_id":"run-prop-1"}\n\n',
+        'event: proposal.ready\ndata: {"proposal_id":"prop-1","canApply":true,"summaryZh":"建议创建补货申请单","operations":[{"op":"create_po"}]}\n\n',
+        'event: run.completed\ndata: {"run_id":"run-prop-1"}\n\n',
+      ])
+    }
+    if (url.endsWith('/runs/run-erp-1/cancel')) {
+      return new Response(JSON.stringify({ ok: true, run_id: 'run-erp-1', cancelled: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    if (url.includes('/sessions?')) {
+      return new Response(JSON.stringify({ sessions: [{ session_id: 'sess-erp-1', page_id: 'wo-42', title: '工单分析', turn_count: 1, message_count: 2, preview: '缺少 2 项', created_at: null, updated_at: null }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    if (url.endsWith('/sessions/sess-erp-1') && init?.method === 'DELETE') {
+      return new Response(JSON.stringify({ ok: true, session_id: 'sess-erp-1', cleared: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    return new Response('{}', { status: 404 })
+  }
+
+  let tokenSeq = 0
+  const client = createHarnessWebClient({
+    baseUrl: 'https://bff.erp.local/api/dsh/v1/',
+    credentials: 'omit',
+    appId: 'erp-workorder',
+    authHeaders: { 'X-Host-System': 'acme-erp' },
+    getAuthHeaders: async () => {
+      tokenSeq += 1
+      return { Authorization: `Bearer erp-jwt-token-${tokenSeq}` }
+    },
+    scopeContext: { domain: 'erp', tenantCode: 'acme' },
+    workspaceContext: { workspace_id: 'ws-legacy-1' },
+    fetchImpl: fetchMock,
+  })
+
+  const health = await client.healthz()
+  assert.equal(health.status, 'ok')
+  assert.equal(recorded[0].credentials, 'omit')
+  assert.equal(recorded[0].headers['authorization'], 'Bearer erp-jwt-token-1')
+  assert.equal(recorded[0].headers['x-host-system'], 'acme-erp')
+  assert.equal(recorded[0].headers['x-fyra-app-id'], 'erp-workorder')
+
+  const deltas = []
+  const chatRes = await client.streamChat({
+    sessionId: 'sess-erp-1',
+    prompt: '分析工单缺件情况',
+    scopeContext: { orderId: 'WO-42' },
+    onDelta: d => deltas.push(d),
+  })
+  assert.equal(chatRes.ok, true)
+  assert.equal(chatRes.text, '工单 WO-42 当前缺少 2 项核心备件。')
+  assert.equal(deltas.join(''), chatRes.text)
+  assert.equal(chatRes.toolTraces.length, 1)
+  assert.equal(chatRes.toolTraces[0].status, 'completed')
+
+  // Verify scope_context & workspace_context both forwarded cleanly
+  assert.deepEqual(recorded[1].body.scope_context, {
+    domain: 'erp',
+    tenantCode: 'acme',
+    orderId: 'WO-42',
+  })
+  assert.deepEqual(recorded[1].body.workspace_context, {
+    workspace_id: 'ws-legacy-1',
+  })
+
+  // streamRun clamps proposal.canApply to false and sandboxOnly to true
+  const runRes = await client.streamRun({
+    sessionId: 'sess-erp-1',
+    pageId: 'wo-42',
+    prompt: '生成采购单提案',
+  })
+  assert.equal(runRes.proposal?.proposalId, 'prop-1')
+  assert.equal(runRes.proposal?.canApply, false)
+  assert.equal(runRes.proposal?.sandboxOnly, true)
+
+  const cancelled = await client.cancelRun('run-erp-1', 'done')
+  assert.equal(cancelled.cancelled, true)
+
+  const sessions = await client.listSessions({ appId: 'erp-workorder' })
+  assert.equal(sessions.length, 1)
+
+  const del = await client.deleteSession('sess-erp-1')
+  assert.equal(del.cleared, true)
+})
+
+test('6. createHarnessSessionController manages reactive messages, proposals, stop, and clear', async () => {
+  const cancelledIds = []
+  const deletedIds = []
+
+  const fakeClient = createHarnessWebClient({
+    baseUrl: '/api/dsh/v1',
+    fetchImpl: async (url, init) => {
+      if (url.endsWith('/runs')) {
+        return makeTextSseResponse([
+          'event: run.started\ndata: {"run_id":"run-c-1"}\n\n',
+          'event: message.delta\ndata: {"delta":"已完成风险核查。"}\n\n',
+          'event: proposal.ready\ndata: {"proposal_id":"prop-c-1","summaryZh":"调整审批流","canApply":true,"operations":[{"op":"patch"}]}\n\n',
+          'event: run.completed\ndata: {"run_id":"run-c-1"}\n\n',
+        ])
+      }
+      if (url.includes('/cancel')) {
+        cancelledIds.push(url)
+        return new Response(JSON.stringify({ ok: true, run_id: 'run-c-1', cancelled: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (init?.method === 'DELETE') {
+        deletedIds.push(url)
+        return new Response(JSON.stringify({ ok: true, session_id: 'ctrl-1', cleared: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({ sessions: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    },
+  })
+
+  const decisions = []
+  const ctrl = createHarnessSessionController({
+    client: fakeClient,
+    initialSessionId: 'ctrl-1',
+    appId: 'erp-approval',
+    onProposalResolved: (p, d) => decisions.push({ id: p.proposalId, decision: d }),
+  })
+
+  const res = await ctrl.send('检查当前审批流瓶颈', {
+    mode: 'run',
+    scopeContext: { workflowId: 'wf-9' },
+  })
+  assert.equal(res.ok, true)
+  assert.equal(ctrl.getState().messages.length, 2)
+  assert.equal(ctrl.getState().proposals.length, 1)
+
+  const resolved = ctrl.resolveProposal('prop-c-1', 'accepted')
+  assert.equal(resolved?.status, 'accepted')
+  assert.equal(resolved?.canApply, false)
+  assert.deepEqual(decisions, [{ id: 'prop-c-1', decision: 'accepted' }])
+
+  await ctrl.clear()
+  assert.deepEqual(ctrl.getState().messages, [])
+  assert.deepEqual(ctrl.getState().proposals, [])
+  assert.equal(deletedIds.length, 1)
+})

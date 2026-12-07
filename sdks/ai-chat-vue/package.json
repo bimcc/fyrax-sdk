@@ -1,0 +1,58 @@
+{
+  "name": "@fyraopen/ai-chat-vue",
+  "version": "1.0.0",
+  "license": "MIT",
+  "type": "module",
+  "description": "FyraX Enterprise AI Chat Vue 3 Component Library, Safe Markdown Renderer, Active Model Pill, and Decoupled Harness/Custom-Transport SSE Client",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bimcc/fyrax-sdk.git",
+    "directory": "sdks/ai-chat-vue"
+  },
+  "homepage": "https://github.com/bimcc/fyrax-sdk#readme",
+  "bugs": {
+    "url": "https://git.bimcc.com/fyraopen/fyrax-sdk/-/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./style.css": "./dist/ai-chat-vue.css",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "build": "vite build && vue-tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "prepack": "npm run build"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@vitejs/plugin-vue": "^6.0.6",
+    "happy-dom": "^20.0.11",
+    "typescript": "^5.9.3",
+    "vite": "^8.0.10",
+    "vitest": "^4.0.15",
+    "vue": "^3.5.33",
+    "vue-tsc": "^3.2.7"
+  }
+}

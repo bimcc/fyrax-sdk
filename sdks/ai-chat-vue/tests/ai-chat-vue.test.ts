@@ -1,0 +1,1211 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createApp, defineComponent, h, nextTick, ref } from 'vue';
+import {
+  DSH_SSE_PROTOCOL,
+  FyraActiveModelPill,
+  FyraAiChatBox,
+  FyraHarnessChat,
+  FyraMarkdownContent,
+  HarnessClientError,
+  assertNoForbiddenCredentialHeaders,
+  assertNoProviderApiKeyHeaders,
+  createHarnessClient,
+  parseSafeMarkdown,
+  type ChatContextScope,
+  type ChatSessionItem,
+  type HarnessCustomTransport,
+  type HarnessProposal,
+  type HarnessToolEventPayload,
+} from '../src/index.ts';
+
+function createSseStream(chunks: string[], delayMs = 0): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    async start(controller) {
+      for (const chunk of chunks) {
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        }
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+}
+
+async function flush(rounds = 6): Promise<void> {
+  for (let i = 0; i < rounds; i += 1) {
+    await Promise.resolve();
+    await nextTick();
+  }
+}
+
+function mountVue(
+  renderFn: () => ReturnType<typeof h>,
+): { el: HTMLDivElement; unmount: () => void } {
+  const el = document.createElement('div');
+  document.body.appendChild(el);
+  const Host = defineComponent({
+    name: 'TestHost',
+    setup() {
+      return renderFn;
+    },
+  });
+  const app = createApp(Host);
+  app.mount(el);
+  return {
+    el,
+    unmount() {
+      app.unmount();
+      el.remove();
+    },
+  };
+}
+
+describe('@fyraopen/ai-chat-vue', () => {
+  it('1. Exports all core components & safe markdown parser cleanly', () => {
+    expect(FyraAiChatBox).toBeTruthy();
+    expect(FyraHarnessChat).toBeTruthy();
+    expect(FyraActiveModelPill).toBeTruthy();
+    expect(FyraMarkdownContent).toBeTruthy();
+    expect(DSH_SSE_PROTOCOL).toBe('rafter.dsh.sse.v1');
+
+    const ast = parseSafeMarkdown('### 标题\n\n- **安全** [链接](javascript:alert(1))');
+    expect(ast.length).toBe(2);
+    expect(ast[0]?.type).toBe('heading');
+    expect(ast[1]?.type).toBe('list');
+  });
+
+  it('2. FyraAiChatBox renders compact/dark modes, starters, markdown & emits send/clear/stop', async () => {
+    const sent: unknown[] = [];
+    let stopped = 0;
+    let cleared = 0;
+    const chatRef = ref<InstanceType<typeof FyraAiChatBox> | null>(null);
+    const streaming = ref(false);
+    const messages = ref<Array<Record<string, unknown>>>([]);
+
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        ref: chatRef,
+        mode: 'compact',
+        theme: 'dark',
+        title: '企业 AI 助手',
+        showModelPill: false,
+        streaming: streaming.value,
+        messages: messages.value,
+        starters: [{ id: 's1', title: '汇总文档', desc: '按目录统计', prompt: '请汇总当前目录文档' }],
+        onSend: (payload: unknown) => sent.push(payload),
+        onStop: () => {
+          stopped += 1;
+        },
+        onClear: () => {
+          cleared += 1;
+        },
+      }),
+    );
+
+    try {
+      await flush();
+      const root = mounted.el.querySelector('[data-fyra-chatbox="true"]');
+      expect(root).not.toBeNull();
+      expect(root?.classList.contains('is-compact')).toBe(true);
+      expect(root?.classList.contains('is-dark')).toBe(true);
+
+      const starterBtn = mounted.el.querySelector('[data-chatbox-starter="s1"]') as HTMLButtonElement | null;
+      expect(starterBtn).not.toBeNull();
+      starterBtn?.click();
+      await flush();
+      expect(sent).toEqual([{ prompt: '请汇总当前目录文档', attachments: [] }]);
+
+      messages.value = [
+        { id: 'u1', role: 'user', content: '**原文保持不解析**' },
+        { id: 'a1', role: 'assistant', content: '## 汇总结果\n\n共有 **12 份** 文件。', streaming: true },
+      ];
+      streaming.value = true;
+      await flush();
+
+      expect(mounted.el.querySelector('[data-fyra-markdown="true"] h2')?.textContent).toContain('汇总结果');
+      expect(mounted.el.querySelector('[data-chatbox-msg-role="user"] strong')).toBeNull();
+
+      const stopBtn = mounted.el.querySelector('[data-chatbox-stop="true"]') as HTMLButtonElement | null;
+      expect(stopBtn).not.toBeNull();
+      stopBtn?.click();
+      expect(stopped).toBe(1);
+
+      streaming.value = false;
+      await flush();
+      const clearBtn = mounted.el.querySelector('[data-chatbox-clear="true"]') as HTMLButtonElement | null;
+      clearBtn?.click();
+      expect(cleared).toBe(1);
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('3. harnessClient enforces browser credential guard against Authorization, x-api-key, supplier keys, and sk-* tokens', async () => {
+    const syntheticKey = 'sk-' + 'demo'.repeat(7);
+    const forbiddenCases: Array<Record<string, string>> = [
+      { Authorization: 'Bearer token1234567890' },
+      { 'x-api-key': 'any-value' },
+      { 'x-openai-api-key': 'any-value' },
+      { 'x-anthropic-api-key': 'any-value' },
+      { 'X-DeepSeek-API-Key': 'any-value' },
+      { 'X-Client-Secret': 'plain' },
+      { 'X-Custom-Header': syntheticKey },
+    ];
+
+    for (const headers of forbiddenCases) {
+      expect(() => assertNoForbiddenCredentialHeaders(headers)).toThrow(HarnessClientError);
+      expect(() => createHarnessClient({ headers })).toThrow(/forbidden/i);
+    }
+
+    const fetchMock = vi.fn();
+    const client = createHarnessClient({ fetchImpl: fetchMock });
+    await expect(
+      client.listPresets('fyrafilebox', { headers: { 'x-api-key': 'leaked' } }),
+    ).rejects.toThrow(HarnessClientError);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('4. harnessClient implements listPresets, sessions CRUD, streamChat, streamRun, and cancelRun', async () => {
+    const requests: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const parsedBody =
+        typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+      requests.push({ url, method, body: parsedBody });
+
+      if (url.includes('/presets')) {
+        return new Response(
+          JSON.stringify({ presets: [{ id: 'file-copilot', name: '文档知识助手', app_id: 'fyrafilebox' }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (method === 'GET' && url.endsWith('/sessions?app_id=fyrafilebox')) {
+        return new Response(
+          JSON.stringify({ sessions: [{ session_id: 'sess-1', title: '图纸问答', turn_count: 2 }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (method === 'GET' && url.endsWith('/sessions/sess-1')) {
+        return new Response(
+          JSON.stringify({
+            session: {
+              session_id: 'sess-1',
+              title: '图纸问答',
+              turn_count: 1,
+              messages: [{ id: 'm1', role: 'user', content: '查合同' }],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (method === 'DELETE' && url.endsWith('/sessions/sess-1')) {
+        return new Response(JSON.stringify({ ok: true, cleared: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (method === 'POST' && url.endsWith('/runs/run-99/cancel')) {
+        return new Response(JSON.stringify({ ok: true, run_id: 'run-99', status: 'cancelling' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (method === 'POST' && url.endsWith('/runs')) {
+        const sse = createSseStream([
+          'event: run.started\ndata: {"run_id":"run-99","session_id":"sess-1"}\n\n',
+          'event: proposal.ready\ndata: {"proposal_id":"prop-1","title":"归档提案","summary":"移动 3 个文件","canApply":true}\n\n',
+          'event: run.completed\ndata: {"run_id":"run-99"}\n\n',
+        ]);
+        return new Response(sse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const client = createHarnessClient({
+      baseUrl: '/api/dsh/v1/',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    expect(client.baseUrl).toBe('/api/dsh/v1');
+
+    const presets = await client.listPresets('fyrafilebox');
+    expect(presets).toHaveLength(1);
+    expect(presets[0]?.id).toBe('file-copilot');
+
+    const sessions = await client.listSessions({ appId: 'fyrafilebox' });
+    expect(sessions[0]?.sessionId).toBe('sess-1');
+
+    const detail = await client.getSession('sess-1');
+    expect(detail.messages).toHaveLength(1);
+
+    const deleted = await client.deleteSession('sess-1');
+    expect(deleted.cleared).toBe(true);
+
+    const runEvents = [];
+    for await (const ev of client.streamRun({
+      sessionId: 'sess-1',
+      prompt: '整理归档',
+      appId: 'fyrafilebox',
+      activeAppContext: { folderId: 'f-42' },
+    })) {
+      runEvents.push(ev);
+    }
+
+    const proposalEv = runEvents.find((e) => e.type === 'proposal.ready');
+    expect(proposalEv?.type).toBe('proposal.ready');
+    if (proposalEv?.type === 'proposal.ready') {
+      expect(proposalEv.canApply).toBe(false);
+      expect(proposalEv.proposal.canApply).toBe(false);
+      expect(proposalEv.proposal.sandboxOnly).toBe(true);
+    }
+
+    const cancelled = await client.cancelRun('run-99', 'test');
+    expect(cancelled.ok).toBe(true);
+    expect(cancelled.status).toBe('cancelling');
+  });
+
+  it('5. FyraHarnessChat streams SSE chunks, injects async contextProvider + setContext, and renders custom #proposal-confirm slot', async () => {
+    const capturedBodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (typeof init?.body === 'string') {
+        capturedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      }
+      expect(url).toMatch(/^\/api\/dsh\/v1\/sessions\/[^/]+\/chat$/);
+      expect(init?.credentials).toBe('include');
+
+      const sse = createSseStream([
+        ': keepalive\n\n',
+        'event: run.started\ndata: {"run_id":"run-chat-1","session_id":"sess-filebox-1","engine":"deepseek-agent"}\n\n',
+        'event: tool.call\ndata: {"tool_name":"filebox_search","call_id":"c1","summary":"检索当前目录"}\n\n',
+        'event: tool.result\ndata: {"tool_name":"filebox_search","call_id":"c1","ok":true,"summary":"命中 4 份文档"}\n\n',
+        'event: message.delta\ndata: {"delta":"共找到 **4 份** 相关文档"}\n\nevent: delta\n',
+        'data: {"delta":"，并已生成安全分类提案。"}\n\n',
+        'event: proposal.ready\ndata: {"proposal_id":"prop-fb-7","title":"自动打标签提案","summary":"为 4 份安全检查报告添加 [已复核] 标签","diff_lines":["+ 标签: 已复核 (4 文件)"]}\n\n',
+        'event: done\ndata: {"engine":"deepseek-agent","memory_turns":1}\n\n',
+      ]);
+      return new Response(sse, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+      });
+    });
+
+    const client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    const proposals: HarnessProposal[] = [];
+    const toolEvents: HarnessToolEventPayload[] = [];
+    const harnessRef = ref<InstanceType<typeof FyraHarnessChat> | null>(null);
+
+    const mounted = mountVue(() =>
+      h(
+        FyraHarnessChat,
+        {
+          ref: harnessRef,
+          client,
+          appId: 'fyrafilebox',
+          agentPresetId: 'file-copilot',
+          sessionId: 'sess-filebox-1',
+          mode: 'compact',
+          theme: 'light',
+          title: 'FyraFileBox AI 助手',
+          suggestedPrompts: [{ label: '总结当前目录', prompt: '总结当前目录核心文档' }],
+          contextProvider: async () => ({
+            route: '/files/folder-9',
+            folderName: '安全巡检归档',
+          }),
+          onProposal: (p: HarnessProposal) => proposals.push(p),
+          onTool: (t: HarnessToolEventPayload) => toolEvents.push(t),
+        },
+        {
+          'proposal-confirm': ({
+            proposal,
+            dismiss,
+          }: {
+            proposal: HarnessProposal;
+            dismiss: () => void;
+          }) =>
+            h('div', { 'data-custom-proposal': proposal.proposalId }, [
+              h('span', { class: 'custom-title' }, `${proposal.title} (canApply=${String(proposal.canApply)})`),
+              h('button', { type: 'button', 'data-dismiss-custom': 'true', onClick: dismiss }, '关闭'),
+            ]),
+        },
+      ),
+    );
+
+    try {
+      await flush();
+      harnessRef.value?.setContext({ selectedFileIds: ['doc-1', 'doc-2'] });
+      await harnessRef.value?.sendPrompt('总结当前目录并建议标签');
+      await flush(8);
+
+      expect(capturedBodies).toHaveLength(1);
+      expect(capturedBodies[0]?.app_id).toBe('fyrafilebox');
+      expect(capturedBodies[0]?.agent_preset_id).toBe('file-copilot');
+      expect(capturedBodies[0]?.active_app_context).toEqual({
+        appId: 'fyrafilebox',
+        agentPresetId: 'file-copilot',
+        route: '/files/folder-9',
+        folderName: '安全巡检归档',
+        selectedFileIds: ['doc-1', 'doc-2'],
+      });
+
+      expect(mounted.el.textContent).toContain('共找到');
+      expect(mounted.el.textContent).toContain('4 份');
+      expect(mounted.el.textContent).toContain('并已生成安全分类提案。');
+      expect(toolEvents.some((e) => e.phase === 'call' && e.toolName === 'filebox_search')).toBe(true);
+      expect(toolEvents.some((e) => e.phase === 'result' && e.ok === true)).toBe(true);
+      expect(proposals).toHaveLength(1);
+      expect(proposals[0]?.canApply).toBe(false);
+
+      const customCard = mounted.el.querySelector('[data-custom-proposal="prop-fb-7"]');
+      expect(customCard).not.toBeNull();
+      expect(customCard?.textContent).toContain('自动打标签提案 (canApply=false)');
+
+      const dismissBtn = mounted.el.querySelector('[data-dismiss-custom="true"]') as HTMLButtonElement | null;
+      dismissBtn?.click();
+      await flush();
+      expect(mounted.el.querySelector('[data-custom-proposal="prop-fb-7"]')).toBeNull();
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('6. FyraHarnessChat stop() aborts in-flight SSE via AbortController, invokes cancelRun, and preserves partial content', async () => {
+    let abortFired = false;
+    const cancelCalls: string[] = [];
+    let emitSecondChunk: (() => void) | null = null;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/runs/run-abort-1/cancel')) {
+        cancelCalls.push(url);
+        return new Response(JSON.stringify({ ok: true, status: 'cancelling' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      init?.signal?.addEventListener('abort', () => {
+        abortFired = true;
+      });
+
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              'event: run.started\ndata: {"run_id":"run-abort-1","session_id":"sess-abort"}\n\n' +
+                'event: delta\ndata: {"delta":"已输出的前半段内容"}\n\n',
+            ),
+          );
+          emitSecondChunk = () => {
+            try {
+              controller.enqueue(encoder.encode('event: delta\ndata: {"delta":"不应出现"}\n\n'));
+              controller.close();
+            } catch {
+              // stream already cancelled
+            }
+          };
+        },
+      });
+      return new Response(stream, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    });
+
+    const client = createHarnessClient({
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    const harnessRef = ref<InstanceType<typeof FyraHarnessChat> | null>(null);
+    const mounted = mountVue(() =>
+      h(FyraHarnessChat, {
+        ref: harnessRef,
+        client,
+        appId: 'generic',
+        sessionId: 'sess-abort',
+      }),
+    );
+
+    try {
+      await flush();
+      const sendPromise = harnessRef.value!.sendPrompt('生成一份很长的报告');
+      await flush(8);
+
+      expect(harnessRef.value?.streaming).toBe(true);
+      expect(mounted.el.textContent).toContain('已输出的前半段内容');
+
+      harnessRef.value?.stop();
+      emitSecondChunk?.();
+      await sendPromise;
+      await flush(6);
+
+      expect(abortFired).toBe(true);
+      expect(cancelCalls).toContain('/api/dsh/v1/runs/run-abort-1/cancel');
+      expect(harnessRef.value?.streaming).toBe(false);
+      expect(mounted.el.textContent).toContain('已输出的前半段内容');
+      expect(mounted.el.textContent).not.toContain('不应出现');
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('7. FyraHarnessChat renders built-in sandbox-only proposal card, handles clear() session rotation, and blocks forbidden headers', async () => {
+    const sessionChanges: string[] = [];
+    const errors: Array<{ code: string; message: string }> = [];
+
+    const fetchMock = vi.fn(async () => {
+      const sse = createSseStream([
+        'event: run.started\ndata: {"run_id":"run-def-1","session_id":"sess-default-1"}\n\n',
+        'event: delta\ndata: {"delta":"已完成分析，请审阅提案。"}\n\n',
+        'event: proposal.ready\ndata: {"proposal_id":"prop-def-1","title":"默认提案卡片","summary":"重命名 2 个文件夹","diff_lines":["- old -> new"]}\n\n',
+        'event: run.completed\ndata: {"run_id":"run-def-1"}\n\n',
+      ]);
+      return new Response(sse, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    });
+
+    const client = createHarnessClient({ fetchImpl: fetchMock as unknown as typeof fetch });
+    const harnessRef = ref<InstanceType<typeof FyraHarnessChat> | null>(null);
+    const mounted = mountVue(() =>
+      h(FyraHarnessChat, {
+        ref: harnessRef,
+        client,
+        appId: 'fyrafilebox',
+        sessionId: 'sess-default-1',
+        onSessionChange: (id: string) => sessionChanges.push(id),
+      }),
+    );
+
+    try {
+      await flush();
+      expect(harnessRef.value?.getSessionId()).toBe('sess-default-1');
+      await harnessRef.value?.sendPrompt('整理文件夹');
+      await flush(8);
+
+      const proposalEl = mounted.el.querySelector('[data-harness-proposal="true"]');
+      expect(proposalEl).not.toBeNull();
+      expect(proposalEl?.getAttribute('data-can-apply')).toBe('false');
+      expect(proposalEl?.textContent).toContain('沙箱预览 · 不可自动落库');
+      expect(proposalEl?.textContent).toContain('默认提案卡片');
+
+      harnessRef.value?.clear();
+      await flush();
+      expect(sessionChanges.length).toBeGreaterThanOrEqual(1);
+      expect(harnessRef.value?.getSessionId()).not.toBe('sess-default-1');
+    } finally {
+      mounted.unmount();
+    }
+
+    const badRef = ref<InstanceType<typeof FyraHarnessChat> | null>(null);
+    const badMounted = mountVue(() =>
+      h(FyraHarnessChat, {
+        ref: badRef,
+        headers: { Authorization: 'Bearer illegal-token-123456' },
+        onError: (e: { code: string; message: string }) => errors.push(e),
+      }),
+    );
+    try {
+      await flush();
+      await badRef.value?.sendPrompt('测试非法请求头');
+      await flush();
+      expect(errors).toHaveLength(1);
+      expect(errors[0]?.code).toBe('forbidden_credential_header');
+    } finally {
+      badMounted.unmount();
+    }
+  });
+
+  it('8. FyraAiChatBox renders collapsible left session sidebar with search, select, new, delete, collapse/expand & cloud sync', async () => {
+    const events = {
+      selected: [] as string[],
+      deleted: [] as string[],
+      created: 0,
+      synced: 0,
+    };
+    const nowIso = new Date().toISOString();
+    const sessions = ref<ChatSessionItem[]>([
+      {
+        id: 'sess-a',
+        title: 'BIM 进度周报分析',
+        preview: '已完成 Q3 关键节点偏差核算',
+        updatedAt: nowIso,
+        scopeLabel: 'FyraXCode Studio',
+        appId: 'fyraxcode-studio',
+        messageCount: 8,
+        synced: true,
+      },
+      {
+        id: 'sess-b',
+        title: '合同归档与标签整理',
+        preview: '扫描了 14 份施工补充协议',
+        updatedAt: '2026-01-15T09:30:00.000Z',
+        scopeLabel: '网盘',
+        appId: 'fyrafilebox',
+        messageCount: 3,
+      },
+    ]);
+    const activeSessionId = ref('sess-a');
+    const mode = ref<'full' | 'compact'>('full');
+    const cloudSyncLoading = ref(false);
+
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: mode.value,
+        theme: 'dark',
+        showModelPill: false,
+        showSessionSidebar: true,
+        sessions: sessions.value,
+        activeSessionId: activeSessionId.value,
+        showCloudSync: true,
+        cloudSyncLoading: cloudSyncLoading.value,
+        'onSelect-session': (id: string) => events.selected.push(id),
+        'onNew-session': () => {
+          events.created += 1;
+        },
+        'onDelete-session': (id: string) => events.deleted.push(id),
+        'onSync-sessions': () => {
+          events.synced += 1;
+        },
+      }),
+    );
+
+    try {
+      await flush();
+      const root = mounted.el.querySelector('[data-fyra-chatbox="true"]');
+      expect(root?.classList.contains('has-sidebar')).toBe(true);
+      expect(root?.classList.contains('is-dark')).toBe(true);
+
+      const sidebar = mounted.el.querySelector('[data-chatbox-sidebar="true"]');
+      expect(sidebar).not.toBeNull();
+      expect(mounted.el.querySelectorAll('[data-chatbox-session-item]').length).toBe(2);
+      expect(
+        mounted.el.querySelector('[data-chatbox-session-item="sess-a"]')?.getAttribute('data-chatbox-session-active'),
+      ).toBe('true');
+
+      const searchInput = mounted.el.querySelector('[data-chatbox-session-search="true"]') as HTMLInputElement | null;
+      searchInput!.value = '网盘';
+      searchInput!.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+      expect(mounted.el.querySelectorAll('[data-chatbox-session-item]').length).toBe(1);
+
+      searchInput!.value = '';
+      searchInput!.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+      expect(mounted.el.querySelectorAll('[data-chatbox-session-item]').length).toBe(2);
+
+      const rowBMain = mounted.el.querySelector(
+        '[data-chatbox-session-item="sess-b"] .fyra-cb-session-main',
+      ) as HTMLButtonElement | null;
+      rowBMain?.click();
+      await flush();
+      expect(events.selected).toEqual(['sess-b']);
+
+      const delBtn = mounted.el.querySelector('[data-chatbox-delete-session="sess-b"]') as HTMLButtonElement | null;
+      delBtn?.click();
+      await flush();
+      expect(events.deleted).toEqual([]);
+      expect(mounted.el.querySelector('[data-chatbox-delete-dialog="true"]')).not.toBeNull();
+      const confirmDelBtn = mounted.el.querySelector('[data-chatbox-confirm-delete="true"]') as HTMLButtonElement | null;
+      confirmDelBtn?.click();
+      await flush();
+      expect(events.deleted).toEqual(['sess-b']);
+
+      const newBtn = mounted.el.querySelector('[data-chatbox-new-session="true"]') as HTMLButtonElement | null;
+      newBtn?.click();
+      await flush();
+      expect(events.created).toBe(1);
+
+      const syncBtn = mounted.el.querySelector('[data-chatbox-sync-sessions="true"]') as HTMLButtonElement | null;
+      syncBtn?.click();
+      await flush();
+      expect(events.synced).toBe(1);
+
+      cloudSyncLoading.value = true;
+      await flush();
+      expect(syncBtn?.disabled).toBe(true);
+
+      const collapseBtn = mounted.el.querySelector('[data-chatbox-toggle-sidebar="true"]') as HTMLButtonElement | null;
+      collapseBtn?.click();
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-sidebar="true"]')).toBeNull();
+
+      const reopenBtn = mounted.el.querySelector(
+        '.fyra-cb-header-left [data-chatbox-toggle-sidebar="true"]',
+      ) as HTMLButtonElement | null;
+      reopenBtn?.click();
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-sidebar="true"]')).not.toBeNull();
+
+      sessions.value = [];
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-session-empty="true"]')).not.toBeNull();
+
+      mode.value = 'compact';
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-sidebar="true"]')).toBeNull();
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('9. FyraAiChatBox Context Scope Picker opens upward, searches (>5 items), selects, dismisses on Escape/outside click, and coexists with attachments & #composer-left slot', async () => {
+    const TINY_PNG =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+    const scopes: ChatContextScope[] = [
+      { id: 'ws-global', label: 'AI 工作台', group: '工作台', appId: 'fyrax-web', description: '跨应用通用智能体', badge: '默认' },
+      { id: 'app-studio', label: 'FyraXCode Studio', group: '业务应用', appId: 'fyraxcode-studio', description: '低代码画布与应用装配' },
+      { id: 'app-filebox', label: 'FyraFileBox 网盘', group: '业务应用', appId: 'fyrafilebox', description: '企业图纸与文档知识库' },
+      { id: 'app-chat', label: '消息协作', group: '业务应用', appId: 'fyrachat', description: '团队频道与会议纪要' },
+      { id: 'proj-alpha', label: '智慧园区一期', group: '项目', projectKey: 'PROJ-ALPHA', badge: '在建' },
+      { id: 'proj-beta', label: '地铁站房二标', group: '项目', projectKey: 'PROJ-BETA', description: '机电管综碰撞排查' },
+    ];
+
+    const selectedScopeId = ref('ws-global');
+    const selectedEvents: ChatContextScope[] = [];
+    const sentPayloads: Array<{ prompt: string; attachments: Array<Record<string, unknown>> }> = [];
+    const chatRef = ref<InstanceType<typeof FyraAiChatBox> | null>(null);
+
+    const mounted = mountVue(() =>
+      h(
+        FyraAiChatBox,
+        {
+          ref: chatRef,
+          mode: 'full',
+          theme: 'light',
+          showModelPill: false,
+          contextScopes: scopes,
+          selectedScopeId: selectedScopeId.value,
+          'onSelect-scope': (scope: ChatContextScope) => {
+            selectedEvents.push(scope);
+            selectedScopeId.value = scope.id;
+          },
+          onSend: (payload: { prompt: string; attachments: Array<Record<string, unknown>> }) => {
+            sentPayloads.push(payload);
+          },
+        },
+        {
+          'composer-left': () => h('span', { 'data-custom-composer-slot': 'true' }, '自定义工具'),
+        },
+      ),
+    );
+
+    try {
+      await flush();
+
+      expect(mounted.el.querySelector('[data-custom-composer-slot="true"]')?.textContent).toBe('自定义工具');
+      const trigger = mounted.el.querySelector('[data-chatbox-scope-picker="true"]') as HTMLButtonElement | null;
+      trigger?.click();
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-scope-menu="true"]')).not.toBeNull();
+
+      const scopeSearch = mounted.el.querySelector('[data-chatbox-scope-search="true"]') as HTMLInputElement | null;
+      scopeSearch!.value = '机电管综';
+      scopeSearch!.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+      const filteredOptions = mounted.el.querySelectorAll('[data-chatbox-scope-option]');
+      expect(filteredOptions.length).toBe(1);
+      (filteredOptions[0] as HTMLButtonElement).click();
+      await flush();
+      expect(selectedEvents[0]?.id).toBe('proj-beta');
+      expect(mounted.el.querySelector('[data-chatbox-scope-menu="true"]')).toBeNull();
+
+      trigger?.click();
+      await flush();
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-scope-menu="true"]')).toBeNull();
+
+      await chatRef.value?.addFiles([
+        { name: 'blueprint.png', type: 'image/png', size: 128, data_url: TINY_PNG },
+        { name: 'notes.md', type: 'text/markdown', size: 32, text: async () => '# 现场巡检' },
+      ]);
+      await flush();
+      expect(mounted.el.querySelectorAll('.fyra-cb-pending-item').length).toBe(2);
+
+      const submitBtn = mounted.el.querySelector('[data-chatbox-submit="true"]') as HTMLButtonElement | null;
+      submitBtn?.click();
+      await flush();
+      expect(sentPayloads).toHaveLength(1);
+      expect(sentPayloads[0]?.attachments).toHaveLength(2);
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('10. harnessClient.listSessions & deleteSession enforce safe headers and parse rich session metadata', async () => {
+    const calls: Array<{ url: string; method: string }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      calls.push({ url, method });
+      if (method === 'GET' && url.includes('/sessions')) {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                session_id: 'sess-rich-1',
+                app_id: 'fyrafilebox',
+                title: '图纸审查对话',
+                preview: '已定位 3 处标高冲突',
+                scope_label: '网盘',
+                turn_count: 2,
+                message_count: 4,
+                updated_at: '2026-12-07T06:00:00.000Z',
+                cloud_synced: true,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (method === 'DELETE' && url.endsWith('/sessions/sess-rich-1')) {
+        return new Response(null, { status: 204 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    const list = await client.listSessions({ appId: 'fyrafilebox', limit: 20 });
+    expect(calls[0]).toEqual({ url: '/api/dsh/v1/sessions?app_id=fyrafilebox&limit=20', method: 'GET' });
+    expect(list[0]).toMatchObject({
+      sessionId: 'sess-rich-1',
+      title: '图纸审查对话',
+      synced: true,
+    });
+
+    const del = await client.deleteSession('sess-rich-1');
+    expect(del).toEqual({ ok: true, sessionId: 'sess-rich-1', cleared: true });
+
+    await expect(
+      client.listSessions({ limit: 5 }, { headers: { Authorization: 'Bearer illegal-secret-token' } }),
+    ).rejects.toThrow(HarnessClientError);
+    await expect(
+      client.deleteSession('sess-rich-1', { headers: { 'x-api-key': 'sk-' + 'abc'.repeat(9) } }),
+    ).rejects.toThrow(HarnessClientError);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('11. FyraHarnessChat auto-loads sessions when showSessionSidebar=true, wires CRUD & merges selected scope into active_app_context + scope_context', async () => {
+    const chatBodies: Array<Record<string, unknown>> = [];
+    const deletedUrls: string[] = [];
+    let listCalls = 0;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+
+      if (method === 'GET' && url.includes('/sessions?')) {
+        listCalls += 1;
+        return new Response(
+          JSON.stringify({
+            sessions: [
+              {
+                session_id: 'sess-cloud-1',
+                app_id: 'fyrax-web',
+                title: '既有云端会话',
+                preview: '上次总结了 5 条待办',
+                scope_label: '工作台',
+                turn_count: 1,
+                message_count: 2,
+                updated_at: '2026-12-07T05:00:00.000Z',
+                synced: true,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (method === 'GET' && url.endsWith('/sessions/sess-cloud-1')) {
+        return new Response(
+          JSON.stringify({
+            session: {
+              session_id: 'sess-cloud-1',
+              title: '既有云端会话',
+              turn_count: 1,
+              messages: [
+                { id: 'h1', role: 'user', content: '列一下今日待办' },
+                { id: 'h2', role: 'assistant', content: '今日共有 5 条待办事项。' },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (method === 'DELETE' && url.endsWith('/sessions/sess-cloud-1')) {
+        deletedUrls.push(url);
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (method === 'POST' && url.endsWith('/chat')) {
+        if (typeof init?.body === 'string') {
+          chatBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+        }
+        const sse = createSseStream([
+          'event: run.started\ndata: {"run_id":"run-scope-1","session_id":"sess-cloud-1"}\n\n',
+          'event: delta\ndata: {"delta":"已结合所选应用上下文完成分析。"}\n\n',
+          'event: run.completed\ndata: {"run_id":"run-scope-1","memory_turns":2}\n\n',
+        ]);
+        return new Response(sse, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+
+      return new Response('{}', { status: 404 });
+    });
+
+    const client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    const forwarded = {
+      selectSession: [] as string[],
+      deleteSession: [] as string[],
+      newSession: 0,
+      syncSessions: 0,
+      selectScope: [] as ChatContextScope[],
+    };
+    const harnessRef = ref<InstanceType<typeof FyraHarnessChat> | null>(null);
+
+    const scopes: ChatContextScope[] = [
+      { id: 'scope-wb', label: 'AI 工作台', group: '工作台', appId: 'fyrax-web' },
+      { id: 'scope-fb', label: 'FyraFileBox 网盘', group: '业务应用', appId: 'fyrafilebox', projectKey: 'P-100', badge: '文档' },
+    ];
+
+    const mounted = mountVue(() =>
+      h(FyraHarnessChat, {
+        ref: harnessRef,
+        client,
+        appId: 'fyrax-web',
+        mode: 'full',
+        showSessionSidebar: true,
+        showCloudSync: true,
+        contextScopes: scopes,
+        selectedScopeId: 'scope-wb',
+        scopeContext: { domain: 'bim-portal' },
+        'onSelect-session': (id: string) => forwarded.selectSession.push(id),
+        'onDelete-session': (id: string) => forwarded.deleteSession.push(id),
+        'onNew-session': () => {
+          forwarded.newSession += 1;
+        },
+        'onSync-sessions': () => {
+          forwarded.syncSessions += 1;
+        },
+        'onSelect-scope': (scope: ChatContextScope) => forwarded.selectScope.push(scope),
+      }),
+    );
+
+    try {
+      await flush(8);
+      expect(listCalls).toBe(1);
+      expect(mounted.el.querySelector('[data-chatbox-session-item="sess-cloud-1"]')).not.toBeNull();
+
+      const sessionBtn = mounted.el.querySelector(
+        '[data-chatbox-session-item="sess-cloud-1"] .fyra-cb-session-main',
+      ) as HTMLButtonElement | null;
+      sessionBtn?.click();
+      await flush(8);
+      expect(forwarded.selectSession).toEqual(['sess-cloud-1']);
+      expect(mounted.el.textContent).toContain('今日共有 5 条待办事项。');
+
+      const scopeTrigger = mounted.el.querySelector('[data-chatbox-scope-picker="true"]') as HTMLButtonElement | null;
+      scopeTrigger?.click();
+      await flush();
+      const fbOption = mounted.el.querySelector('[data-chatbox-scope-option="scope-fb"]') as HTMLButtonElement | null;
+      fbOption?.click();
+      await flush();
+
+      await harnessRef.value?.sendPrompt('检索当前项目图纸');
+      await flush(8);
+
+      expect(chatBodies).toHaveLength(1);
+      expect(chatBodies[0]?.app_id).toBe('fyrafilebox');
+      expect(chatBodies[0]?.scope_context).toMatchObject({
+        domain: 'bim-portal',
+        scopeId: 'scope-fb',
+        projectKey: 'P-100',
+      });
+
+      const delBtn = mounted.el.querySelector('[data-chatbox-delete-session="sess-cloud-1"]') as HTMLButtonElement | null;
+      delBtn?.click();
+      await flush(2);
+      const confirmDelBtn = mounted.el.querySelector('[data-chatbox-confirm-delete="true"]') as HTMLButtonElement | null;
+      confirmDelBtn?.click();
+      await flush(6);
+      expect(forwarded.deleteSession).toEqual(['sess-cloud-1']);
+      expect(deletedUrls).toEqual(['/api/dsh/v1/sessions/sess-cloud-1']);
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('12. Archive vs permanent delete confirmation dialog archives, switches to archived tab, restores, and deletes permanently', async () => {
+    const activeSessions = ref<ChatSessionItem[]>([
+      { id: 's-1', title: '采购订单排程', preview: 'PO-101 交期分析', messageCount: 4 },
+      { id: 's-2', title: '供应商对账', preview: 'Q4 发票核对', messageCount: 2 },
+    ]);
+    const archivedSessions = ref<ChatSessionItem[]>([]);
+    const archiveEvents: string[] = [];
+    const restoreEvents: string[] = [];
+    const deleteEvents: string[] = [];
+
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: 'full',
+        showModelPill: false,
+        showSessionSidebar: true,
+        allowArchive: true,
+        sessions: activeSessions.value,
+        archivedSessions: archivedSessions.value,
+        activeSessionId: 's-1',
+        'onArchive-session': (id: string) => {
+          archiveEvents.push(id);
+          const item = activeSessions.value.find((s) => s.id === id);
+          if (item) {
+            activeSessions.value = activeSessions.value.filter((s) => s.id !== id);
+            archivedSessions.value = [item, ...archivedSessions.value];
+          }
+        },
+        'onRestore-session': (id: string) => {
+          restoreEvents.push(id);
+          const item = archivedSessions.value.find((s) => s.id === id);
+          if (item) {
+            archivedSessions.value = archivedSessions.value.filter((s) => s.id !== id);
+            activeSessions.value = [item, ...activeSessions.value];
+          }
+        },
+        'onDelete-session': (id: string) => {
+          deleteEvents.push(id);
+          activeSessions.value = activeSessions.value.filter((s) => s.id !== id);
+          archivedSessions.value = archivedSessions.value.filter((s) => s.id !== id);
+        },
+      }),
+    );
+
+    try {
+      await flush();
+
+      // 1. Click delete on s-2 -> confirmation dialog offers BOTH Archive & Permanent Delete
+      const delS2 = mounted.el.querySelector('[data-chatbox-delete-session="s-2"]') as HTMLButtonElement | null;
+      delS2?.click();
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-delete-dialog="true"]')).not.toBeNull();
+      const archiveBtn = mounted.el.querySelector('[data-chatbox-confirm-archive="true"]') as HTMLButtonElement | null;
+      expect(archiveBtn).not.toBeNull();
+      archiveBtn?.click();
+      await flush();
+
+      expect(archiveEvents).toEqual(['s-2']);
+      expect(deleteEvents).toEqual([]);
+      expect(mounted.el.querySelector('[data-chatbox-session-item="s-2"]')).toBeNull();
+
+      // 2. Archived tab appears -> switch to archived tab and see s-2
+      const archivedTab = mounted.el.querySelector('[data-chatbox-archived-toggle="true"]') as HTMLButtonElement | null;
+      expect(archivedTab).not.toBeNull();
+      expect(archivedTab?.textContent).toContain('已归档 (1)');
+      archivedTab?.click();
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-session-item="s-2"]')).not.toBeNull();
+
+      // 3. Click delete inside archived tab -> dialog shows permanent delete only (no archive button)
+      const delArchived = mounted.el.querySelector('[data-chatbox-delete-session="s-2"]') as HTMLButtonElement | null;
+      delArchived?.click();
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-confirm-archive="true"]')).toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-confirm-delete="true"]')).not.toBeNull();
+      // Cancel instead of deleting so we can test Restore
+      (mounted.el.querySelector('[data-chatbox-confirm-cancel="true"]') as HTMLButtonElement | null)?.click();
+      await flush();
+
+      // 4. Click Restore button -> s-2 returns to Active list and archived tab hides cleanly
+      const restoreBtn = mounted.el.querySelector('[data-chatbox-restore-session="s-2"]') as HTMLButtonElement | null;
+      expect(restoreBtn).not.toBeNull();
+      restoreBtn?.click();
+      await flush();
+      expect(restoreEvents).toEqual(['s-2']);
+      expect(activeSessions.value.some((s) => s.id === 's-2')).toBe(true);
+      expect(mounted.el.querySelector('[data-chatbox-archived-toggle="true"]')).toBeNull();
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('13. FyraHarnessChat custom transport standalone mode works with zero FyraBase & zero Harness backend', async () => {
+    const fetchSpy = vi.fn(() => {
+      throw new Error('fetch should NEVER be called when custom transport is provided!');
+    });
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+    const capturedScopes: Array<Record<string, unknown> | null> = [];
+    let abortObserved = false;
+    let resolveSlowTransport: (() => void) | null = null;
+
+    const customTransport: HarnessCustomTransport = async (req) => {
+      capturedScopes.push(req.scopeContext);
+      if (req.prompt.includes('流式中断')) {
+        req.emitDelta('第一段流式输出');
+        await new Promise<void>((resolve) => {
+          resolveSlowTransport = resolve;
+          req.signal.addEventListener('abort', () => {
+            abortObserved = true;
+            resolve();
+          });
+        });
+        return;
+      }
+      return {
+        text: `来自 ERP 自研后端的回复：已识别工单 ${String(req.scopeContext?.ticketId ?? '')}`,
+        model: 'qwen-max',
+        provider: 'erp-custom-llm',
+      };
+    };
+
+    const harnessRef = ref<InstanceType<typeof FyraHarnessChat> | null>(null);
+    const mounted = mountVue(() =>
+      h(FyraHarnessChat, {
+        ref: harnessRef,
+        mode: 'full',
+        title: '独立 ERP 助手',
+        showSessionSidebar: true,
+        allowArchive: true,
+        scopeContext: { domain: 'erp-ticket', ticketId: 'TK-8899' },
+        transport: customTransport,
+      }),
+    );
+
+    try {
+      await flush(6);
+      // Mounting with showSessionSidebar=true in custom transport mode must NOT call fetch!
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // 1. One-shot return value { text, model, provider }
+      await harnessRef.value?.sendPrompt('排查工单异常');
+      await flush(6);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(capturedScopes[0]).toEqual({ domain: 'erp-ticket', ticketId: 'TK-8899' });
+      expect(mounted.el.textContent).toContain('来自 ERP 自研后端的回复：已识别工单 TK-8899');
+      expect(harnessRef.value?.messages[1]?.model).toBe('qwen-max');
+      expect(harnessRef.value?.messages[1]?.provider).toBe('erp-custom-llm');
+
+      // Sidebar tracks the managed local session & supports archive + restore without backend!
+      const sid = harnessRef.value!.getSessionId();
+      expect(mounted.el.querySelector(`[data-chatbox-session-item="${sid}"]`)).not.toBeNull();
+      (mounted.el.querySelector(`[data-chatbox-delete-session="${sid}"]`) as HTMLButtonElement | null)?.click();
+      await flush();
+      (mounted.el.querySelector('[data-chatbox-confirm-archive="true"]') as HTMLButtonElement | null)?.click();
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-archived-toggle="true"]')).not.toBeNull();
+
+      // 2. Streaming emitDelta + stop() aborts AbortSignal cleanly
+      const slowPromise = harnessRef.value!.sendPrompt('测试流式中断能力');
+      await flush(6);
+      expect(harnessRef.value?.streaming).toBe(true);
+      expect(mounted.el.textContent).toContain('第一段流式输出');
+      harnessRef.value?.stop();
+      resolveSlowTransport?.();
+      await slowPromise;
+      await flush(4);
+      expect(abortObserved).toBe(true);
+      expect(harnessRef.value?.streaming).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = origFetch;
+      mounted.unmount();
+    }
+  });
+
+  it('14. createHarnessClient forwards credentials, authHeaders/getAuthHeaders (blocking provider keys), and scopeContext as scope_context', async () => {
+    const seenRequests: Array<{
+      url: string;
+      credentials: RequestCredentials | undefined;
+      headers: Record<string, string>;
+      body?: Record<string, unknown>;
+    }> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const hdrs: Record<string, string> = {};
+      new Headers(init?.headers).forEach((v, k) => {
+        hdrs[k.toLowerCase()] = v;
+      });
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+      seenRequests.push({ url: String(input), credentials: init?.credentials, headers: hdrs, body });
+      const sse = createSseStream([
+        'event: run.started\ndata: {"run_id":"run-standalone-1","session_id":"sess-s1"}\n\n',
+        'event: message.delta\ndata: {"delta":"独立 BFF 鉴权与业务上下文已生效"}\n\n',
+        'event: run.completed\ndata: {"run_id":"run-standalone-1"}\n\n',
+      ]);
+      return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    });
+
+    const client = createHarnessClient({
+      baseUrl: 'https://ai.erp.example/api/dsh/v1',
+      credentials: 'omit',
+      authHeaders: { 'X-App-Source': 'erp-web' },
+      getAuthHeaders: async () => ({
+        Authorization: 'Bearer host-bff-jwt-token',
+        'X-Tenant-Code': 'tenant-erp-01',
+      }),
+      scopeContext: { domain: 'erp', region: 'cn-east' },
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    const events = [];
+    for await (const ev of client.streamChat({
+      sessionId: 'sess-s1',
+      prompt: '核查库存',
+      scopeContext: { warehouseId: 'WH-09' },
+    })) {
+      events.push(ev);
+    }
+
+    expect(seenRequests).toHaveLength(1);
+    expect(seenRequests[0]?.credentials).toBe('omit');
+    expect(seenRequests[0]?.headers['authorization']).toBe('Bearer host-bff-jwt-token');
+    expect(seenRequests[0]?.headers['x-app-source']).toBe('erp-web');
+    expect(seenRequests[0]?.headers['x-tenant-code']).toBe('tenant-erp-01');
+    expect(seenRequests[0]?.body?.scope_context).toEqual({
+      domain: 'erp',
+      region: 'cn-east',
+      warehouseId: 'WH-09',
+    });
+    expect(events.some((e) => e.type === 'delta' && e.delta.includes('独立 BFF'))).toBe(true);
+
+    // Raw LLM provider API keys MUST STILL be blocked in authHeaders and getAuthHeaders!
+    const fakeProviderKey = 'sk-' + 'secret'.repeat(5);
+    expect(() => assertNoProviderApiKeyHeaders({ 'x-deepseek-api-key': 'raw' })).toThrow(HarnessClientError);
+    expect(() => createHarnessClient({ authHeaders: { 'x-openai-api-key': 'raw' } })).toThrow(HarnessClientError);
+    expect(() =>
+      createHarnessClient({ authHeaders: { Authorization: `Bearer ${fakeProviderKey}` } }),
+    ).toThrow(HarnessClientError);
+
+    const badDynamicClient = createHarnessClient({
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      getAuthHeaders: async () => ({ 'x-deepseek-api-key': fakeProviderKey }),
+    });
+    await expect(badDynamicClient.listSessions()).rejects.toThrow(HarnessClientError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});

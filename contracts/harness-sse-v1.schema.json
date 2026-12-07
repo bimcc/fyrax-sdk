@@ -1,0 +1,296 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bimcc/fyrax-sdk/contracts/harness-sse-v1.schema.json",
+  "title": "FyraHarness Server Mode SSE & Trusted-BFF Contract (rafter.dsh.sse.v1)",
+  "description": "Public wire contract for FyraHarness Server Mode (/api/dsh/v1/*) covering rafter.dsh.sse.v1 Server-Sent Events, generic non-FyraBase scope_context payloads, and HARNESS_AUTH_MODE=trusted-bff HMAC-SHA256 authentication headers.",
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "const": "rafter.dsh.sse.v1"
+    },
+    "trustedBffHeaders": {
+      "$ref": "#/$defs/TrustedBffHeaders"
+    },
+    "chatRequest": {
+      "$ref": "#/$defs/ChatRequest"
+    },
+    "sseEvent": {
+      "$ref": "#/$defs/SseEvent"
+    }
+  },
+  "$defs": {
+    "TrustedBffHeaders": {
+      "title": "Trusted BFF HMAC-SHA256 Authentication Headers (HARNESS_AUTH_MODE=trusted-bff)",
+      "description": "Server-to-server headers signed by a non-FyraBase host BFF when proxying browser traffic to FyraHarness Server Mode. Never expose the HMAC secret to browsers. Canonical signing payload: `${timestamp}\\n${METHOD}\\n${pathname}\\n${actor}\\n${tenant}\\n${sha256Hex(rawBody)}`.",
+      "type": "object",
+      "required": [
+        "X-Fyra-Actor",
+        "X-Fyra-Tenant",
+        "X-Fyra-Timestamp",
+        "X-Fyra-Signature"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "X-Fyra-Actor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Authenticated user identifier verified by the host system BFF (e.g. user id, username, or email)."
+        },
+        "X-Fyra-Tenant": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Tenant or organization identifier verified by the host system BFF."
+        },
+        "X-Fyra-Timestamp": {
+          "type": "string",
+          "pattern": "^[0-9]{10,13}$",
+          "description": "Unix epoch timestamp (seconds preferred) used for replay protection (recommended skew window <= 300s)."
+        },
+        "X-Fyra-Signature": {
+          "type": "string",
+          "pattern": "^(?:sha256=)?[0-9a-fA-F]{64}$",
+          "description": "Hex-encoded HMAC-SHA256 signature computed with shared HARNESS_BFF_HMAC_SECRET."
+        }
+      }
+    },
+    "ScopeContext": {
+      "title": "Generic Business Scope Context (scope_context)",
+      "description": "Free-form structured business domain context for standalone (non-FyraBase) applications such as ERP work orders, CRM accounts, support tickets, or project workspaces.",
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "domain": { "type": "string", "description": "Business domain identifier (e.g. erp, crm, ticketing, bim)." },
+        "tenant": { "type": "string" },
+        "actor": { "type": "string" },
+        "scopeId": { "type": "string" },
+        "scopeLabel": { "type": "string" },
+        "projectKey": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" }
+      }
+    },
+    "ChatAttachment": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mime_type": { "type": "string" },
+        "size_bytes": { "type": "integer", "minimum": 0, "maximum": 10485760 },
+        "kind": { "enum": ["image", "text", "file"] },
+        "text_excerpt": { "type": "string" },
+        "data_url": {
+          "type": "string",
+          "pattern": "^data:image/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$"
+        }
+      }
+    },
+    "ChatRequest": {
+      "title": "POST /api/dsh/v1/sessions/:sessionId/chat Request Body",
+      "type": "object",
+      "required": ["prompt"],
+      "properties": {
+        "prompt": { "type": "string", "minLength": 1 },
+        "stream": { "type": "boolean", "default": true },
+        "app_id": { "type": "string" },
+        "agent_preset_id": { "type": "string" },
+        "page_id": { "type": "string" },
+        "selected_node_id": { "type": ["string", "null"] },
+        "scope_context": { "$ref": "#/$defs/ScopeContext" },
+        "workspace_context": {
+          "type": "object",
+          "description": "Optional FyraBase workspace context for full-suite deployments.",
+          "additionalProperties": true
+        },
+        "active_app_context": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "attachments": {
+          "type": "array",
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/ChatAttachment" }
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "SseEvent": {
+      "title": "rafter.dsh.sse.v1 Event Union",
+      "oneOf": [
+        {
+          "title": "event: run.started",
+          "type": "object",
+          "required": ["event", "data"],
+          "properties": {
+            "event": { "const": "run.started" },
+            "data": {
+              "type": "object",
+              "required": ["run_id"],
+              "properties": {
+                "run_id": { "type": "string" },
+                "session_id": { "type": "string" },
+                "app_id": { "type": "string" },
+                "agent_preset_id": { "type": "string" },
+                "engine": { "type": "string" },
+                "model": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "title": "event: tool.status",
+          "type": "object",
+          "required": ["event", "data"],
+          "properties": {
+            "event": { "const": "tool.status" },
+            "data": {
+              "type": "object",
+              "required": ["label"],
+              "properties": {
+                "phase": { "type": "string" },
+                "label": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "title": "event: tool.call",
+          "type": "object",
+          "required": ["event", "data"],
+          "properties": {
+            "event": { "const": "tool.call" },
+            "data": {
+              "type": "object",
+              "required": ["tool_name"],
+              "properties": {
+                "tool_name": { "type": "string" },
+                "call_id": { "type": "string" },
+                "summary": { "type": "string" },
+                "read_only": { "type": "boolean", "default": true }
+              }
+            }
+          }
+        },
+        {
+          "title": "event: tool.result",
+          "type": "object",
+          "required": ["event", "data"],
+          "properties": {
+            "event": { "const": "tool.result" },
+            "data": {
+              "type": "object",
+              "required": ["tool_name"],
+              "properties": {
+                "tool_name": { "type": "string" },
+                "call_id": { "type": "string" },
+                "ok": { "type": "boolean" },
+                "summary": { "type": "string" },
+                "data": {}
+              }
+            }
+          }
+        },
+        {
+          "title": "event: message.delta",
+          "type": "object",
+          "required": ["event", "data"],
+          "properties": {
+            "event": { "enum": ["message.delta", "delta", "text.delta"] },
+            "data": {
+              "type": "object",
+              "required": ["delta"],
+              "properties": {
+                "delta": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "title": "event: proposal.ready",
+          "type": "object",
+          "required": ["event", "data"],
+          "properties": {
+            "event": { "const": "proposal.ready" },
+            "data": {
+              "type": "object",
+              "required": ["proposal_id", "canApply", "sandboxOnly"],
+              "properties": {
+                "proposal_id": { "type": "string" },
+                "title": { "type": "string" },
+                "summary": { "type": "string" },
+                "canApply": { "const": false },
+                "sandboxOnly": { "const": true },
+                "risk_level": { "type": "string" },
+                "diff_lines": { "type": "array", "items": { "type": "string" } },
+                "operations": { "type": "array", "items": { "type": "object" } }
+              }
+            }
+          }
+        },
+        {
+          "title": "event: run.completed",
+          "type": "object",
+          "required": ["event", "data"],
+          "properties": {
+            "event": { "enum": ["run.completed", "completed", "done"] },
+            "data": {
+              "type": "object",
+              "properties": {
+                "run_id": { "type": "string" },
+                "session_id": { "type": "string" },
+                "reply": { "type": "string" },
+                "engine": { "type": "string" },
+                "model": { "type": "string" },
+                "memory_turns": { "type": "integer", "minimum": 0 },
+                "usage": {
+                  "type": "object",
+                  "properties": {
+                    "input_tokens": { "type": "integer", "minimum": 0 },
+                    "output_tokens": { "type": "integer", "minimum": 0 }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "title": "event: cancelled",
+          "type": "object",
+          "required": ["event", "data"],
+          "properties": {
+            "event": { "const": "cancelled" },
+            "data": {
+              "type": "object",
+              "properties": {
+                "run_id": { "type": "string" },
+                "reason": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "title": "event: error",
+          "type": "object",
+          "required": ["event", "data"],
+          "properties": {
+            "event": { "const": "error" },
+            "data": {
+              "type": "object",
+              "required": ["code", "message"],
+              "properties": {
+                "code": { "type": "string" },
+                "message": { "type": "string" },
+                "recoverable": { "type": "boolean" }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

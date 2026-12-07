@@ -1,0 +1,306 @@
+import { describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
+import { createHarnessClient } from '@fyraopen/ai-chat-vue';
+import {
+  DEFAULT_WIDGET_TAG_NAME,
+  FyraAiChatCustomElement,
+  registerFyraAiChatElement,
+  type WidgetCustomTransport,
+} from '../src/index.ts';
+
+function createSseStream(chunks: string[]): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+}
+
+async function flush(rounds = 8): Promise<void> {
+  for (let i = 0; i < rounds; i += 1) {
+    await Promise.resolve();
+    await nextTick();
+  }
+}
+
+describe('@fyraopen/ai-chat-widget (<fyra-ai-chat>)', () => {
+  it('1. Registers <fyra-ai-chat> idempotently and rejects invalid custom element tag names', () => {
+    expect(() => registerFyraAiChatElement('invalidtag')).toThrow(/hyphen/i);
+
+    const tag1 = registerFyraAiChatElement();
+    const tag2 = registerFyraAiChatElement(DEFAULT_WIDGET_TAG_NAME);
+    expect(tag1).toBe('fyra-ai-chat');
+    expect(tag2).toBe('fyra-ai-chat');
+    expect(customElements.get('fyra-ai-chat')).toBe(FyraAiChatCustomElement);
+  });
+
+  it('2. Renders Shadow DOM encapsulated styles, attributes, FAB trigger, openDrawer/closeDrawer/toggleDrawer & composed open-change events', async () => {
+    registerFyraAiChatElement();
+    const el = document.createElement('fyra-ai-chat') as FyraAiChatCustomElement;
+    el.setAttribute('app-id', 'fyrafilebox');
+    el.setAttribute('theme', 'dark');
+    el.setAttribute('mode', 'drawer');
+    el.setAttribute('position', 'left');
+    el.setAttribute('title', 'FyraFileBox 知识助手');
+    el.setAttribute('subtitle', '基于当前目录实时检索');
+    el.setAttribute('show-trigger', 'true');
+    el.setAttribute('trigger-label', '打开文档 AI');
+    el.setAttribute(
+      'suggested-prompts',
+      JSON.stringify([{ label: '分析目录', prompt: '分析当前目录文件结构' }]),
+    );
+
+    const openEvents: Array<{ open: boolean; bubbles: boolean; composed: boolean }> = [];
+    const onOpenChange = (evt: Event) => {
+      const ce = evt as CustomEvent<{ open: boolean }>;
+      openEvents.push({
+        open: ce.detail.open,
+        bubbles: ce.bubbles,
+        composed: ce.composed,
+      });
+    };
+    document.body.addEventListener('fyra-chat:open-change', onOpenChange);
+    document.body.appendChild(el);
+
+    try {
+      await flush();
+      const shadow = el.shadowRoot;
+      expect(shadow).not.toBeNull();
+
+      // Verify Shadow DOM injects both widget styles AND @fyraopen/ai-chat-vue styles
+      const styleTexts = Array.from(shadow?.querySelectorAll('style') ?? [])
+        .map((s) => s.textContent ?? '')
+        .join('\n');
+      expect(styleTexts).toContain('.fyra-widget-drawer');
+      expect(styleTexts).toContain('.fyra-chatbox');
+
+      const root = shadow?.querySelector('[data-fyra-ai-chat-widget="true"]');
+      expect(root?.getAttribute('data-widget-theme')).toBe('dark');
+      expect(root?.getAttribute('data-widget-position')).toBe('left');
+      expect(root?.getAttribute('data-widget-open')).toBe('false');
+
+      const fab = shadow?.querySelector('[data-widget-trigger="true"]') as HTMLButtonElement | null;
+      expect(fab).not.toBeNull();
+      expect(fab?.textContent).toContain('打开文档 AI');
+
+      el.openDrawer();
+      await flush();
+      expect(root?.getAttribute('data-widget-open')).toBe('true');
+      expect(openEvents).toEqual([{ open: true, bubbles: true, composed: true }]);
+
+      const closeBtn = shadow?.querySelector('[data-widget-close="true"]') as HTMLButtonElement | null;
+      expect(closeBtn).not.toBeNull();
+      closeBtn?.click();
+      await flush();
+      expect(root?.getAttribute('data-widget-open')).toBe('false');
+      expect(openEvents[openEvents.length - 1]).toEqual({ open: false, bubbles: true, composed: true });
+
+      el.toggleDrawer();
+      await flush();
+      expect(root?.getAttribute('data-widget-open')).toBe('true');
+
+      el.closeDrawer();
+      await flush();
+      expect(root?.getAttribute('data-widget-open')).toBe('false');
+    } finally {
+      document.body.removeEventListener('fyra-chat:open-change', onOpenChange);
+      el.remove();
+    }
+  });
+
+  it('3. Handles pre-mount setContext(), sendPrompt() SSE streaming inside Shadow DOM, composed tool/proposal events, and clearSession()', async () => {
+    registerFyraAiChatElement();
+    const postedBodies: Array<Record<string, unknown>> = [];
+
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      if (typeof init?.body === 'string') {
+        postedBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      }
+      const sse = createSseStream([
+        'event: run.started\ndata: {"run_id":"run-w-1","session_id":"sess-w-1","engine":"deepseek-agent"}\n\n',
+        'event: tool.call\ndata: {"tool_name":"filebox_list_folder","call_id":"tc-1","summary":"列出 5 份文件"}\n\n',
+        'event: tool.result\ndata: {"tool_name":"filebox_list_folder","call_id":"tc-1","ok":true,"summary":"完成"}\n\n',
+        'event: delta\ndata: {"delta":"当前目录包含 **5 份合同文件**。"}\n\n',
+        'event: proposal.ready\ndata: {"proposal_id":"prop-w-1","title":"批量重命名提案","summary":"统一增加日期前缀","canApply":true}\n\n',
+        'event: run.completed\ndata: {"run_id":"run-w-1"}\n\n',
+      ]);
+      return new Response(sse, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    });
+
+    const el = document.createElement('fyra-ai-chat') as FyraAiChatCustomElement;
+    el.setAttribute('app-id', 'fyrafilebox');
+    el.setAttribute('agent-preset', 'file-copilot');
+    el.setAttribute('mode', 'drawer');
+
+    (el as unknown as { client: ReturnType<typeof createHarnessClient> }).client =
+      createHarnessClient({ fetchImpl: fetchMock as unknown as typeof fetch });
+    el.setContext({ currentFolderId: 'folder-2026', folderPath: '/财务合同' });
+
+    const receivedProposals: Array<{ detail: { proposalId: string; canApply: boolean }; composed: boolean }> = [];
+    const receivedTools: Array<{ toolName: string; phase: string }> = [];
+
+    const onProposal = (evt: Event) => {
+      const ce = evt as CustomEvent<{ proposalId: string; canApply: boolean }>;
+      receivedProposals.push({ detail: ce.detail, composed: ce.composed });
+    };
+    const onTool = (evt: Event) => {
+      const ce = evt as CustomEvent<{ toolName: string; phase: string }>;
+      receivedTools.push({ toolName: ce.detail.toolName, phase: ce.detail.phase });
+    };
+
+    document.body.addEventListener('fyra-chat:proposal', onProposal);
+    document.body.addEventListener('fyra-chat:tool', onTool);
+    document.body.appendChild(el);
+
+    try {
+      await flush();
+      const initialSessionId = el.getSessionId();
+      expect(initialSessionId).toBeTruthy();
+
+      await el.sendPrompt('列出本目录合同并给整理建议');
+      await flush(10);
+
+      expect(el.shadowRoot?.querySelector('[data-fyra-ai-chat-widget="true"]')?.getAttribute('data-widget-open')).toBe(
+        'true',
+      );
+      expect(postedBodies).toHaveLength(1);
+      expect(postedBodies[0]?.app_id).toBe('fyrafilebox');
+      expect(postedBodies[0]?.agent_preset_id).toBe('file-copilot');
+      expect(postedBodies[0]?.active_app_context).toEqual({
+        appId: 'fyrafilebox',
+        agentPresetId: 'file-copilot',
+        currentFolderId: 'folder-2026',
+        folderPath: '/财务合同',
+      });
+
+      const shadowText = el.shadowRoot?.textContent ?? '';
+      expect(shadowText).toContain('5 份合同文件');
+      expect(shadowText).toContain('批量重命名提案');
+      expect(shadowText).toContain('沙箱预览 · 不可自动落库');
+
+      expect(receivedTools.some((t) => t.toolName === 'filebox_list_folder' && t.phase === 'call')).toBe(true);
+      expect(receivedProposals).toHaveLength(1);
+      expect(receivedProposals[0]?.composed).toBe(true);
+      expect(receivedProposals[0]?.detail.proposalId).toBe('prop-w-1');
+      expect(receivedProposals[0]?.detail.canApply).toBe(false);
+
+      el.clearSession();
+      await flush();
+      expect(el.getSessionId()).not.toBe(initialSessionId);
+      expect(el.shadowRoot?.textContent ?? '').not.toContain('5 份合同文件');
+    } finally {
+      document.body.removeEventListener('fyra-chat:proposal', onProposal);
+      document.body.removeEventListener('fyra-chat:tool', onTool);
+      el.remove();
+    }
+  });
+
+  it('4. Renders inline mode directly without drawer backdrop', async () => {
+    registerFyraAiChatElement();
+    const el = document.createElement('fyra-ai-chat') as FyraAiChatCustomElement;
+    el.setAttribute('mode', 'inline');
+    el.setAttribute('title', '内嵌 AI 面板');
+    document.body.appendChild(el);
+
+    try {
+      await flush();
+      const shadow = el.shadowRoot;
+      expect(shadow?.querySelector('[data-widget-inline="true"]')).not.toBeNull();
+      expect(shadow?.querySelector('[data-widget-drawer="true"]')).toBeNull();
+      expect(shadow?.textContent ?? '').toContain('内嵌 AI 面板');
+    } finally {
+      el.remove();
+    }
+  });
+
+  it('5. Standalone entry auto-registers <fyra-ai-chat> and attaches window.FyraAiChatWidget', async () => {
+    const mod = await import('../src/standalone.ts');
+    expect(typeof mod.registerFyraAiChatElement).toBe('function');
+    expect(window.FyraAiChatWidget).toBeTruthy();
+    expect(typeof window.FyraAiChatWidget?.register).toBe('function');
+    expect(customElements.get('fyra-ai-chat')).toBe(FyraAiChatCustomElement);
+  });
+
+  it('6. Exposes standalone non-FyraBase props (credentials, scope-context, authHeaders/getAuthHeaders, allow-archive, transport)', async () => {
+    registerFyraAiChatElement();
+
+    // 6a) BFF mode with credentials="omit", scope-context JSON attribute, authHeaders & getAuthHeaders
+    const capturedCalls: Array<{
+      credentials?: RequestCredentials;
+      headers: Record<string, string>;
+      body?: Record<string, unknown>;
+    }> = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const hdrs: Record<string, string> = {};
+      new Headers(init?.headers).forEach((v, k) => {
+        hdrs[k.toLowerCase()] = v;
+      });
+      capturedCalls.push({
+        credentials: init?.credentials,
+        headers: hdrs,
+        body: typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined,
+      });
+      const sse = createSseStream([
+        'event: run.started\ndata: {"run_id":"run-standalone-w1"}\n\n',
+        'event: delta\ndata: {"delta":"ERP 独立助手已响应"}\n\n',
+        'event: run.completed\ndata: {"run_id":"run-standalone-w1"}\n\n',
+      ]);
+      return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+    }) as unknown as typeof fetch;
+
+    const el = document.createElement('fyra-ai-chat') as FyraAiChatCustomElement & {
+      authHeaders?: Record<string, string>;
+      getAuthHeaders?: () => Promise<Record<string, string>>;
+      scopeContext?: Record<string, unknown>;
+      transport?: WidgetCustomTransport;
+    };
+    el.setAttribute('mode', 'inline');
+    el.setAttribute('api-base', 'https://erp.example/api/dsh/v1');
+    el.setAttribute('app-id', 'erp-workorder');
+    el.setAttribute('credentials', 'omit');
+    el.setAttribute('allow-archive', 'true');
+    el.setAttribute('scope-context', JSON.stringify({ domain: 'erp', orderId: 'WO-88' }));
+    el.authHeaders = { 'X-Host-App': 'acme-erp' };
+    el.getAuthHeaders = async () => ({ Authorization: 'Bearer erp-session-jwt' });
+    document.body.appendChild(el);
+
+    try {
+      await flush();
+      await el.sendPrompt('分析工单状态');
+      await flush(10);
+
+      expect(capturedCalls).toHaveLength(1);
+      expect(capturedCalls[0]?.credentials).toBe('omit');
+      expect(capturedCalls[0]?.headers['authorization']).toBe('Bearer erp-session-jwt');
+      expect(capturedCalls[0]?.headers['x-host-app']).toBe('acme-erp');
+      expect(capturedCalls[0]?.body?.scope_context).toEqual({ domain: 'erp', orderId: 'WO-88' });
+      expect(el.shadowRoot?.textContent ?? '').toContain('ERP 独立助手已响应');
+
+      // 6b) Switch to custom transport + JS property scopeContext -> zero fetch calls!
+      const transportScopes: Array<Record<string, unknown> | null> = [];
+      el.scopeContext = { domain: 'crm', customerId: 'CUST-99' };
+      el.transport = async (req) => {
+        transportScopes.push(req.scopeContext);
+        return { text: `直连自定义后端：客户 ${String(req.scopeContext?.customerId ?? '')}` };
+      };
+      await flush();
+      await el.sendPrompt('查看客户画像');
+      await flush(8);
+
+      expect(capturedCalls).toHaveLength(1); // fetch NOT called again!
+      expect(transportScopes).toEqual([{ domain: 'crm', customerId: 'CUST-99' }]);
+      expect(el.shadowRoot?.textContent ?? '').toContain('直连自定义后端：客户 CUST-99');
+    } finally {
+      globalThis.fetch = origFetch;
+      el.remove();
+    }
+  });
+});
