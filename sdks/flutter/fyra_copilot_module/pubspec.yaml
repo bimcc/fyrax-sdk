@@ -1,0 +1,28 @@
+name: fyra_copilot_module
+description: >-
+  Native Flutter L2 AI Copilot and FyraHarness Server Mode client module for
+  FyraX-Mobile and external Flutter apps, with SSE streaming turns, 5 engineering
+  presets, offline local intent routing, human-in-the-loop write approvals, and
+  voice UI.
+publish_to: none
+version: 0.1.0
+repository: https://git.bimcc.com/fyraopen/fyrax-sdk
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+  flutter: ">=3.22.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  fyra_core_sdk:
+    path: ../fyra_core_sdk
+  http: ^1.2.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

@@ -1,6 +1,6 @@
 {
   "name": "@fyraopen/ai-chat-widget",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "license": "MIT",
   "type": "module",
   "description": "FyraX Zero-Framework AI Chat Web Component (<fyra-ai-chat>) with Shadow DOM Encapsulation, Standalone Non-FyraBase Props, and Single-Script IIFE Bundle",

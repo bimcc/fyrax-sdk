@@ -8,9 +8,11 @@ import {
   FORBIDDEN_PROVIDER_API_KEY_HEADERS,
   assertSafeAuthHeaders,
   assertSafeBrowserHeaders,
+  buildTrustedBffCanonicalPayload,
   createHarnessSessionController,
   createHarnessWebClient,
   parseSseStream,
+  signTrustedBffHeaders,
   validateAttachment,
 } from '../dist/index.js'
 
@@ -342,4 +344,172 @@ test('6. createHarnessSessionController manages reactive messages, proposals, st
   assert.deepEqual(ctrl.getState().messages, [])
   assert.deepEqual(ctrl.getState().proposals, [])
   assert.equal(deletedIds.length, 1)
+})
+
+test('7. Wave 99 methods: listModels, patchSession, archiveSession, listSessions archive filters, and model/deploymentRef in streamChat & chatStream', async () => {
+  const calls = []
+  const client = createHarnessWebClient({
+    baseUrl: 'https://bff.erp.local/api/dsh/v1',
+    credentials: 'same-origin',
+    fetchImpl: async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+      calls.push({ url, method: init?.method ?? 'GET', body })
+
+      if (url.endsWith('/models')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              { id: 'deepseek-chat', model: 'deepseek-chat', deploymentRef: 'dep-ds-chat', provider: 'deepseek', available: true, isDefault: true },
+              { id: 'qwen-max', model: 'qwen-max', deploymentRef: 'dep-qwen-max', provider: 'dashscope', available: true },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.includes('/sessions?')) {
+        return new Response(
+          JSON.stringify({
+            sessions: [
+              { session_id: 's-arch-1', page_id: 'p1', title: '已归档工单', archived: true, pinned: true, turn_count: 2, message_count: 4, preview: '归档摘要', created_at: null, updated_at: null },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/sessions/s-arch-1') && init?.method === 'PATCH') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            session_id: 's-arch-1',
+            title: body?.title ?? '已归档工单',
+            archived: body?.archived ?? false,
+            pinned: body?.pinned ?? false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url.endsWith('/sessions/s-arch-1/chat') && init?.method === 'POST') {
+        return makeTextSseResponse([
+          'event: run.started\ndata: {"run_id":"run-m-1","session_id":"s-arch-1","model":"deepseek-chat"}\n\n',
+          'event: message.delta\ndata: {"delta":"模型路由成功"}\n\n',
+          'event: run.completed\ndata: {"run_id":"run-m-1","model":"deepseek-chat"}\n\n',
+        ])
+      }
+      return new Response('{}', { status: 404 })
+    },
+  })
+
+  const models = await client.listModels()
+  assert.equal(models.length, 2)
+  assert.equal(models[0].id, 'deepseek-chat')
+  assert.equal(models[0].deploymentRef, 'dep-ds-chat')
+
+  const archivedList = await client.listSessions({ appId: 'erp', includeArchived: true, archived: true })
+  assert.equal(archivedList.length, 1)
+  assert.equal(archivedList[0].archived, true)
+  assert.equal(archivedList[0].pinned, true)
+  assert.match(calls[1].url, /app_id=erp/)
+  assert.match(calls[1].url, /include_archived=true/)
+  assert.match(calls[1].url, /archived=true/)
+
+  const patched = await client.patchSession('s-arch-1', { title: '重要工单', archived: true, pinned: true })
+  assert.equal(patched.ok, true)
+  assert.equal(patched.archived, true)
+  assert.equal(patched.pinned, true)
+  assert.deepEqual(calls[2].body, { title: '重要工单', archived: true, pinned: true })
+
+  const archivedRes = await client.archiveSession('s-arch-1')
+  assert.equal(archivedRes.archived, true)
+  assert.deepEqual(calls[3].body, { archived: true })
+
+  const restoredRes = await client.archiveSession('s-arch-1', false)
+  assert.equal(restoredRes.archived, false)
+  assert.deepEqual(calls[4].body, { archived: false })
+
+  await assert.rejects(() => client.patchSession('s-arch-1', {}), /at least one/i)
+
+  const streamRes = await client.chatStream({
+    sessionId: 's-arch-1',
+    prompt: '测试指定模型',
+    model: 'deepseek-chat',
+    deploymentRef: 'dep-ds-chat',
+  })
+  assert.equal(streamRes.ok, true)
+  assert.equal(streamRes.model, 'deepseek-chat')
+  assert.equal(streamRes.text, '模型路由成功')
+  assert.equal(calls[5].body.model, 'deepseek-chat')
+  assert.equal(calls[5].body.deployment_ref, 'dep-ds-chat')
+  assert.equal(calls[5].body.deploymentRef, 'dep-ds-chat')
+})
+
+test('8. Cross-language Golden Contract Vectors (contracts/golden-vectors.v1.json) match signTrustedBffHeaders, SSE frames, and session_archive_patch', async () => {
+  const vectorsPath = resolve(PKG_ROOT, '..', '..', 'contracts', 'golden-vectors.v1.json')
+  const vectors = JSON.parse(readFileSync(vectorsPath, 'utf8'))
+
+  // 8a. Trusted-BFF HMAC-SHA256 vector
+  const hmacVec = vectors.trusted_bff_hmac
+  const built = buildTrustedBffCanonicalPayload({
+    actor: hmacVec.actor,
+    tenant: hmacVec.tenant,
+    method: hmacVec.method,
+    pathname: hmacVec.pathname,
+    timestamp: hmacVec.timestamp,
+  })
+  assert.equal(built.canonical, hmacVec.canonical)
+
+  const signed = await signTrustedBffHeaders({
+    secret: hmacVec.secret,
+    actor: hmacVec.actor,
+    tenant: hmacVec.tenant,
+    method: hmacVec.method,
+    pathname: hmacVec.pathname,
+    timestamp: hmacVec.timestamp,
+  })
+  assert.equal(signed['X-Fyra-Signature'], hmacVec.expected_signature)
+  assert.deepEqual(signed, hmacVec.expected_headers)
+
+  // 8b. Canonical rafter.dsh.sse.v1 frames (incl. scope_context_read)
+  const rawFrames = vectors.sse_frames.map(f => f.raw)
+  const parsedEvents = []
+  await parseSseStream(makeTextSseResponse(rawFrames), ev => parsedEvents.push(ev))
+  assert.deepEqual(
+    parsedEvents.map(e => e.event),
+    ['run.started', 'tool.call', 'tool.result', 'message.delta', 'run.completed'],
+  )
+  assert.deepEqual(parsedEvents[2].data, vectors.sse_frames[2].data)
+  assert.equal(parsedEvents[2].data.tool_name, 'scope_context_read')
+
+  // 8c. End-to-end client verification for SSE frames & session_archive_patch
+  const patchVec = vectors.session_archive_patch
+  let capturedPatch = null
+  const client = createHarnessWebClient({
+    baseUrl: '/api/dsh/v1',
+    fetchImpl: async (url, init) => {
+      if (init?.method === 'PATCH' && url === patchVec.pathname) {
+        capturedPatch = JSON.parse(init.body)
+        return new Response(
+          JSON.stringify({ ok: true, session_id: patchVec.session_id, ...capturedPatch }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (init?.method === 'POST' && url === hmacVec.pathname) {
+        return makeTextSseResponse(rawFrames)
+      }
+      return new Response('{}', { status: 404 })
+    },
+  })
+
+  const chatResult = await client.chatStream({ sessionId: patchVec.session_id, prompt: '核查工单状态' })
+  assert.equal(chatResult.ok, true)
+  assert.equal(chatResult.runId, 'run-gv-1')
+  assert.equal(chatResult.model, 'deepseek-chat')
+  assert.equal(chatResult.toolTraces.length, 1)
+  assert.equal(chatResult.toolTraces[0].toolName, 'scope_context_read')
+  assert.equal(chatResult.toolTraces[0].status, 'completed')
+  assert.equal(chatResult.text, vectors.sse_frames[3].data.delta)
+
+  const patchResult = await client.patchSession(patchVec.session_id, patchVec.payload)
+  assert.deepEqual(capturedPatch, patchVec.payload)
+  assert.equal(patchResult.archived, true)
+  assert.equal(patchResult.pinned, true)
 })

@@ -53,8 +53,40 @@ export interface HarnessWebClientOptions {
   readonly scopeContextProvider?: HarnessScopeContextProvider
   /** Workspace context forwarded as `workspace_context` on chat/run payloads. */
   readonly workspaceContext?: Readonly<Record<string, unknown>> | null
+  /** Optional default model name forwarded on chat/run payloads when not overridden per call. */
+  readonly model?: string
+  /** Optional default FyraBase governed deployment reference forwarded on chat/run payloads. */
+  readonly deploymentRef?: string
   readonly fetchImpl?: HarnessFetchLike
   readonly contextProvider?: HarnessContextProvider
+}
+
+/** Input parameters for signing `HARNESS_AUTH_MODE=trusted-bff` HMAC-SHA256 headers. */
+export interface SignTrustedBffHeadersInput {
+  readonly secret: string
+  readonly actor: string
+  readonly tenant?: string
+  readonly method: string
+  readonly pathname: string
+  readonly timestamp?: number | string
+}
+
+/** Normalized canonical payload components for Trusted-BFF HMAC-SHA256 signing. */
+export interface TrustedBffCanonicalPayload {
+  readonly canonical: string
+  readonly actor: string
+  readonly tenant: string
+  readonly method: string
+  readonly pathname: string
+  readonly timestamp: string
+}
+
+/** Signed HTTP headers attached by a host BFF when proxying to FyraHarness Server Mode (`HARNESS_AUTH_MODE=trusted-bff`). */
+export interface TrustedBffHeaders {
+  readonly 'X-Fyra-Actor': string
+  readonly 'X-Fyra-Tenant': string
+  readonly 'X-Fyra-Timestamp': string
+  readonly 'X-Fyra-Signature': string
 }
 
 /** Sanitized multimodal attachment metadata sent with a chat or run turn. */
@@ -151,10 +183,30 @@ export interface HarnessToolDescriptor {
   readonly registeredAt?: string
 }
 
+/** Model / deployment descriptor returned by `GET /api/dsh/v1/models`. */
+export interface HarnessModelDescriptor {
+  readonly id: string
+  readonly model?: string
+  readonly deploymentRef?: string
+  readonly deployment_ref?: string
+  readonly displayName?: string
+  readonly display_name?: string
+  readonly provider?: string
+  readonly billingClass?: string
+  readonly billing_class?: string
+  readonly available?: boolean
+  readonly isDefault?: boolean
+  readonly is_default?: boolean
+  readonly capabilities?: readonly string[]
+  readonly metadata?: Readonly<Record<string, unknown>>
+}
+
 /** Optional filter parameters for listing persisted sessions. */
 export interface HarnessSessionFilter {
   readonly appId?: string
   readonly pageId?: string
+  readonly includeArchived?: boolean
+  readonly archived?: boolean
 }
 
 /** Persisted session summary returned by `GET /api/dsh/v1/sessions`. */
@@ -164,6 +216,8 @@ export interface HarnessSessionSummary {
   readonly app_id?: string
   readonly agent_preset_id?: string
   readonly title: string
+  readonly archived?: boolean
+  readonly pinned?: boolean
   readonly turn_count: number
   readonly message_count: number
   readonly preview: string
@@ -194,6 +248,8 @@ export interface HarnessSessionDetail {
   readonly app_id?: string
   readonly agent_preset_id?: string
   readonly title: string
+  readonly archived?: boolean
+  readonly pinned?: boolean
   readonly messages: readonly HarnessSessionMessage[]
   readonly memory_summary_zh: string
   readonly turn_count: number
@@ -257,6 +313,8 @@ export interface StreamChatParams {
   readonly selectedNodeId?: string
   readonly appId?: string
   readonly agentPresetId?: string
+  readonly model?: string
+  readonly deploymentRef?: string
   readonly activeAppContext?: ActiveAppContext | null
   readonly scopeContext?: HarnessScopeContext | null
   readonly workspaceContext?: Readonly<Record<string, unknown>> | null
@@ -281,6 +339,8 @@ export interface StreamRunParams {
   readonly appFlow?: Readonly<Record<string, unknown>>
   readonly appId?: string
   readonly agentPresetId?: string
+  readonly model?: string
+  readonly deploymentRef?: string
   readonly activeAppContext?: ActiveAppContext | null
   readonly scopeContext?: HarnessScopeContext | null
   readonly workspaceContext?: Readonly<Record<string, unknown>> | null
@@ -303,6 +363,7 @@ export interface StreamResult {
   readonly appId?: string
   readonly agentPresetId?: string
   readonly engine?: string
+  readonly model?: string
   readonly text: string
   readonly cancelled: boolean
   readonly toolTraces: readonly HarnessToolTrace[]
@@ -319,12 +380,33 @@ export interface HarnessCancelResponse {
   readonly status?: string
 }
 
+/** Patch payload accepted by `PATCH /api/dsh/v1/sessions/:sessionId`. */
+export interface HarnessPatchSessionInput {
+  readonly title?: string
+  readonly archived?: boolean
+  readonly pinned?: boolean
+}
+
 /** Response returned by `PATCH /api/dsh/v1/sessions/:sessionId`. */
+export interface HarnessPatchSessionResponse {
+  readonly ok: boolean
+  readonly storage?: string
+  readonly session_id: string
+  readonly title?: string
+  readonly archived?: boolean
+  readonly pinned?: boolean
+  readonly summary?: HarnessSessionSummary
+  readonly session?: HarnessSessionDetail
+}
+
+/** Response returned by `PATCH /api/dsh/v1/sessions/:sessionId` when renaming a session. */
 export interface HarnessRenameSessionResponse {
   readonly ok: boolean
   readonly storage: string
   readonly session_id: string
   readonly title: string
+  readonly archived?: boolean
+  readonly pinned?: boolean
   readonly summary: HarnessSessionSummary
   readonly session: HarnessSessionDetail
 }
@@ -494,11 +576,24 @@ export interface HarnessWebClient {
   listApplications(): Promise<readonly HarnessApplicationDescriptor[]>
   listPresets(appId?: string): Promise<readonly HarnessPreset[]>
   listTools(appId?: string): Promise<readonly HarnessToolDescriptor[]>
+  listModels(options?: HarnessRequestOptions): Promise<readonly HarnessModelDescriptor[]>
   listSessions(filter?: HarnessSessionFilter): Promise<readonly HarnessSessionSummary[]>
   getSession(sessionId: string): Promise<HarnessSessionDetail>
+  patchSession(
+    sessionId: string,
+    patch: HarnessPatchSessionInput,
+    options?: HarnessRequestOptions,
+  ): Promise<HarnessPatchSessionResponse>
+  archiveSession(
+    sessionId: string,
+    archived?: boolean,
+    options?: HarnessRequestOptions,
+  ): Promise<HarnessPatchSessionResponse>
   renameSession(sessionId: string, title: string): Promise<HarnessRenameSessionResponse>
   deleteSession(sessionId: string): Promise<HarnessDeleteSessionResponse>
   streamChat(params: StreamChatParams): Promise<StreamResult>
+  /** Alias for `streamChat` matching Wave 99 cross-SDK protocol naming. */
+  chatStream(params: StreamChatParams): Promise<StreamResult>
   streamRun(params: StreamRunParams): Promise<StreamResult>
   cancelRun(runId: string, reason?: string): Promise<HarnessCancelResponse>
   syncPush(payload: HarnessSyncPushPayload): Promise<HarnessSyncPushResult>
@@ -546,6 +641,8 @@ export interface HarnessControllerSendOptions {
   readonly selectedNodeId?: string
   readonly baseRevision?: number
   readonly document?: Readonly<Record<string, unknown>>
+  readonly model?: string
+  readonly deploymentRef?: string
   readonly activeAppContext?: ActiveAppContext | null
   readonly scopeContext?: HarnessScopeContext | null
   readonly workspaceContext?: Readonly<Record<string, unknown>> | null

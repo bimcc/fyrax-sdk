@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Publish @fyraopen AI packages to the GitLab fyraopen npm registry (project 564).
+ * Publish @fyraopen AI & Desktop Shell packages to the GitLab fyraopen npm registry (project 564).
  *
  * Usage:
  *   node scripts/publish-npm.mjs [--dry-run] [--registry=https://git.bimcc.com/api/v4/projects/564/packages/npm/]
@@ -21,6 +21,7 @@ const PACKAGES = [
   "sdks/harness-web-sdk",
   "sdks/ai-chat-vue",
   "sdks/ai-chat-widget",
+  "sdks/desktop-shell",
 ];
 
 for (const rel of PACKAGES) {
@@ -30,4 +31,4 @@ for (const rel of PACKAGES) {
   execSync(cmd, { cwd, stdio: "inherit" });
 }
 
-console.log(`\n[PASS] ${dryRun ? "Dry-run verified" : "Published"} all 3 @fyraopen AI SDK packages.`);
+console.log(`\n[PASS] ${dryRun ? "Dry-run verified" : "Published"} all ${PACKAGES.length} @fyraopen SDK packages.`);

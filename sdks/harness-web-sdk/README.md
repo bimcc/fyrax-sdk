@@ -9,6 +9,11 @@ Zero-runtime-dependency isomorphic TypeScript/JavaScript client SDK and framewor
   - Configurable `credentials` (`'include' | 'same-origin' | 'omit'`).
   - Optional `authHeaders` and async `getAuthHeaders()` for injecting host-app BFF/JWT headers without hardcoding FyraBase cookies — while unconditionally blocking raw LLM provider API keys (`x-deepseek-api-key`, `x-openai-api-key`, `x-anthropic-api-key`, `x-api-key`, `sk-...`).
   - Generic `scopeContext` (`scope_context`) alongside `workspaceContext` (`workspace_context`) and `activeAppContext` (`active_app_context`) for arbitrary business domains (ERP, CRM, ticketing, projects).
+- **Wave 99 (`v2.0.0`) Protocol Coverage**:
+  - `listModels()` (`GET /models`) for querying available models and governed deployments.
+  - `patchSession(sessionId, { title?, archived?, pinned? })` & `archiveSession(sessionId, archived = true)` (`PATCH /sessions/:id`).
+  - `listSessions({ includeArchived, archived })` and `model` / `deploymentRef` forwarding in `streamChat()` / `chatStream()` & `streamRun()`.
+  - `signTrustedBffHeaders({ secret, actor, tenant, method, pathname, timestamp })` using standard WebCrypto (`crypto.subtle`, zero `node:*` imports; server-side BFF use only).
 - **Incremental UTF-8 SSE Parser (`parseSseStream`)**: handles chunk-split multibyte CJK characters, CRLF/LF, multiline `data:`, keepalive comments, `[DONE]`, and `AbortSignal`.
 - **Defense-in-Depth**: strict attachment validation (`validateAttachment`), forbidden browser header guards (`assertSafeBrowserHeaders`, `assertSafeAuthHeaders`), and read-only proposal clamping (`canApply: false`, `sandboxOnly: true`).
 

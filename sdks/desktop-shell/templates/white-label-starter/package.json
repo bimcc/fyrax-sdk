@@ -1,0 +1,17 @@
+{
+  "name": "fyrax-white-label-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "White-label lightweight PC desktop client (FyraX-Desktop-Lite) powered by @fyraopen/desktop-shell",
+  "scripts": {
+    "validate": "fyrax-desktop-lite validate --config ./fyrax-desktop.config.json",
+    "start": "fyrax-desktop-lite run --config ./fyrax-desktop.config.json"
+  },
+  "dependencies": {
+    "@fyraopen/desktop-shell": "^2.0.0"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0"
+  }
+}

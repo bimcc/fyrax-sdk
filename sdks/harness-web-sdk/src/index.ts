@@ -12,6 +12,9 @@ import type {
   HarnessDeleteSessionResponse,
   HarnessFetchLike,
   HarnessHealthResponse,
+  HarnessModelDescriptor,
+  HarnessPatchSessionInput,
+  HarnessPatchSessionResponse,
   HarnessPortalManifest,
   HarnessPortalManifestInput,
   HarnessPreset,
@@ -37,9 +40,12 @@ import type {
   HarnessToolTrace,
   HarnessWebClient,
   HarnessWebClientOptions,
+  SignTrustedBffHeadersInput,
   StreamChatParams,
   StreamResult,
   StreamRunParams,
+  TrustedBffCanonicalPayload,
+  TrustedBffHeaders,
 } from './types.js'
 
 export type {
@@ -57,6 +63,9 @@ export type {
   HarnessDeleteSessionResponse,
   HarnessFetchLike,
   HarnessHealthResponse,
+  HarnessModelDescriptor,
+  HarnessPatchSessionInput,
+  HarnessPatchSessionResponse,
   HarnessPortalBrand,
   HarnessPortalConfig,
   HarnessPortalDefaultTab,
@@ -94,9 +103,12 @@ export type {
   HarnessToolTrace,
   HarnessWebClient,
   HarnessWebClientOptions,
+  SignTrustedBffHeadersInput,
   StreamChatParams,
   StreamResult,
   StreamRunParams,
+  TrustedBffCanonicalPayload,
+  TrustedBffHeaders,
 } from './types.js'
 
 /**
@@ -285,6 +297,78 @@ export function assertSafeBrowserHeaders(headers?: Readonly<Record<string, strin
         `Forbidden credential value detected in header "${rawKey}"; supplier keys and bearer tokens must never be sent in ordinary headers.`,
       )
     }
+  }
+}
+
+/**
+ * Build the deterministic canonical string for `HARNESS_AUTH_MODE=trusted-bff`:
+ *   `${timestamp}.${tenant}.${actor}.${METHOD}.${pathname}`
+ */
+export function buildTrustedBffCanonicalPayload(
+  input: Omit<SignTrustedBffHeadersInput, 'secret'>,
+): TrustedBffCanonicalPayload {
+  const actor = String(input.actor ?? '').trim()
+  if (actor.length === 0) {
+    throw new Error('signTrustedBffHeaders requires a non-empty actor.')
+  }
+  const tenant = String(input.tenant ?? '').trim() || 'default'
+  const method = String(input.method ?? 'GET').trim().toUpperCase() || 'GET'
+  const rawPath = String(input.pathname ?? '/').trim()
+  const pathOnly = rawPath.split('?')[0]?.split('#')[0] ?? '/'
+  const pathname = pathOnly.startsWith('/') ? pathOnly : `/${pathOnly}`
+  const timestamp =
+    input.timestamp !== undefined && String(input.timestamp).trim().length > 0
+      ? String(input.timestamp).trim()
+      : String(Math.floor(Date.now() / 1000))
+
+  return {
+    canonical: `${timestamp}.${tenant}.${actor}.${method}.${pathname}`,
+    actor,
+    tenant,
+    method,
+    pathname,
+    timestamp,
+  }
+}
+
+/**
+ * Sign `HARNESS_AUTH_MODE=trusted-bff` HMAC-SHA256 headers using standard WebCrypto (`crypto.subtle`),
+ * compatible with Node.js >= 20, Edge runtimes, and browsers (zero `node:*` imports).
+ *
+ * Security note: intended strictly for server-side BFF proxies. Never bundle `HARNESS_BFF_HMAC_SECRET`
+ * into browser client code.
+ */
+export async function signTrustedBffHeaders(
+  input: SignTrustedBffHeadersInput,
+): Promise<TrustedBffHeaders> {
+  if (typeof input.secret !== 'string' || input.secret.length === 0) {
+    throw new Error('signTrustedBffHeaders requires a non-empty secret.')
+  }
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle) {
+    throw new Error(
+      'WebCrypto SubtleCrypto (globalThis.crypto.subtle) is unavailable in this runtime.',
+    )
+  }
+
+  const built = buildTrustedBffCanonicalPayload(input)
+  const encoder = new TextEncoder()
+  const key = await subtle.importKey(
+    'raw',
+    encoder.encode(input.secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const signatureBytes = new Uint8Array(
+    await subtle.sign('HMAC', key, encoder.encode(built.canonical)),
+  )
+  const hex = Array.from(signatureBytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return {
+    'X-Fyra-Actor': built.actor,
+    'X-Fyra-Tenant': built.tenant,
+    'X-Fyra-Timestamp': built.timestamp,
+    'X-Fyra-Signature': `sha256=${hex}`,
   }
 }
 
@@ -604,12 +688,16 @@ function normalizeSessionDetail(raw: unknown): HarnessSessionDetail | undefined 
     })
   const appId = readStringField(raw, 'app_id', 'appId')
   const agentPresetId = readStringField(raw, 'agent_preset_id', 'agentPresetId')
+  const archived = typeof raw.archived === 'boolean' ? raw.archived : undefined
+  const pinned = typeof raw.pinned === 'boolean' ? raw.pinned : undefined
   return {
     session_id: sessionId,
     page_id: typeof raw.page_id === 'string' ? raw.page_id : '',
     ...(appId ? { app_id: appId } : {}),
     ...(agentPresetId ? { agent_preset_id: agentPresetId } : {}),
     title: typeof raw.title === 'string' ? raw.title : sessionId,
+    ...(archived !== undefined ? { archived } : {}),
+    ...(pinned !== undefined ? { pinned } : {}),
     messages,
     memory_summary_zh: typeof raw.memory_summary_zh === 'string' ? raw.memory_summary_zh : '',
     turn_count: typeof raw.turn_count === 'number' ? raw.turn_count : 0,
@@ -649,6 +737,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
   const defaultAgentPresetId = options.agentPresetId?.trim() || undefined
   const defaultTenantId = options.tenantId?.trim() || undefined
   const defaultUserId = options.userId?.trim() || undefined
+  const defaultModel = options.model?.trim() || undefined
+  const defaultDeploymentRef = options.deploymentRef?.trim() || undefined
   const baseHeaders: Readonly<Record<string, string>> = options.headers ? { ...options.headers } : {}
   const baseAuthHeaders: Readonly<Record<string, string>> = options.authHeaders ? { ...options.authHeaders } : {}
   const getAuthHeaders: HarnessAuthHeadersProvider | undefined = options.getAuthHeaders
@@ -810,6 +900,9 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       ? opts.payload.agent_preset_id
       : undefined
     let engine: string | undefined
+    let model: string | undefined = typeof opts.payload.model === 'string'
+      ? opts.payload.model
+      : undefined
     let accumulatedText = ''
     let doneReplyText = ''
     let cancelled = Boolean(opts.signal?.aborted)
@@ -825,6 +918,7 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         resolvedAppId = readStringField(jsonBody, 'app_id') ?? resolvedAppId
         resolvedPresetId = readStringField(jsonBody, 'agent_preset_id') ?? resolvedPresetId
         engine = readStringField(jsonBody, 'engine')
+        model = readStringField(jsonBody, 'model') ?? model
         doneReplyText = readStringField(jsonBody, 'reply_zh', 'reply') ?? ''
         session = normalizeSessionDetail(jsonBody.session)
       }
@@ -836,6 +930,7 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(resolvedAppId ? { appId: resolvedAppId } : {}),
         ...(resolvedPresetId ? { agentPresetId: resolvedPresetId } : {}),
         ...(engine ? { engine } : {}),
+        ...(model ? { model } : {}),
         text: doneReplyText,
         cancelled,
         toolTraces: [],
@@ -860,6 +955,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       if (framePresetId) resolvedPresetId = framePresetId
       const frameEngine = readStringField(data, 'engine')
       if (frameEngine) engine = frameEngine
+      const frameModel = readStringField(data, 'model')
+      if (frameModel) model = frameModel
 
       switch (frame.event) {
         case 'message.delta':
@@ -957,6 +1054,7 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       ...(resolvedAppId ? { appId: resolvedAppId } : {}),
       ...(resolvedPresetId ? { agentPresetId: resolvedPresetId } : {}),
       ...(engine ? { engine } : {}),
+      ...(model ? { model } : {}),
       text: finalText,
       cancelled,
       toolTraces: [...traceMap.values()],
@@ -990,12 +1088,33 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       return data.tools ?? []
     },
 
+    async listModels(reqOptions?: HarnessRequestOptions): Promise<readonly HarnessModelDescriptor[]> {
+      assertSafeBrowserHeaders(reqOptions?.headers)
+      const data = await requestJson<unknown>('/models', {
+        ...(reqOptions?.headers ? { headers: reqOptions.headers } : {}),
+        ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
+      })
+      if (Array.isArray(data)) return data as readonly HarnessModelDescriptor[]
+      if (isRecord(data)) {
+        if (Array.isArray(data.models)) return data.models as readonly HarnessModelDescriptor[]
+        if (Array.isArray(data.items)) return data.items as readonly HarnessModelDescriptor[]
+        if (Array.isArray(data.data)) return data.data as readonly HarnessModelDescriptor[]
+      }
+      return []
+    },
+
     async listSessions(filter?: HarnessSessionFilter): Promise<readonly HarnessSessionSummary[]> {
       const params = new URLSearchParams()
       const effectiveAppId = filter?.appId?.trim()
       const effectivePageId = filter?.pageId?.trim()
       if (effectiveAppId) params.set('app_id', effectiveAppId)
       if (effectivePageId) params.set('page_id', effectivePageId)
+      if (filter?.includeArchived !== undefined) {
+        params.set('include_archived', filter.includeArchived ? 'true' : 'false')
+      }
+      if (filter?.archived !== undefined) {
+        params.set('archived', filter.archived ? 'true' : 'false')
+      }
       const qs = params.toString()
       const path = qs.length > 0 ? `/sessions?${qs}` : '/sessions'
       const data = await requestJson<{ readonly sessions?: readonly HarnessSessionSummary[] }>(path)
@@ -1011,6 +1130,38 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         throw new Error(`Invalid session payload returned for session "${sessionId}".`)
       }
       return normalized
+    },
+
+    async patchSession(
+      sessionId: string,
+      patch: HarnessPatchSessionInput,
+      reqOptions?: HarnessRequestOptions,
+    ): Promise<HarnessPatchSessionResponse> {
+      assertSafeBrowserHeaders(reqOptions?.headers)
+      const body: Record<string, unknown> = {}
+      if (patch.title !== undefined) body.title = patch.title
+      if (patch.archived !== undefined) body.archived = patch.archived
+      if (patch.pinned !== undefined) body.pinned = patch.pinned
+      if (Object.keys(body).length === 0) {
+        throw new Error('patchSession requires at least one of title, archived, or pinned.')
+      }
+      return await requestJson<HarnessPatchSessionResponse>(
+        `/sessions/${encodeURIComponent(sessionId)}`,
+        {
+          method: 'PATCH',
+          body,
+          ...(reqOptions?.headers ? { headers: reqOptions.headers } : {}),
+          ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
+        },
+      )
+    },
+
+    async archiveSession(
+      sessionId: string,
+      archived = true,
+      reqOptions?: HarnessRequestOptions,
+    ): Promise<HarnessPatchSessionResponse> {
+      return await this.patchSession(sessionId, { archived }, reqOptions)
     },
 
     async renameSession(sessionId: string, title: string): Promise<HarnessRenameSessionResponse> {
@@ -1039,6 +1190,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       const wireWorkspaceContext = resolveWorkspaceContext(params.workspaceContext)
       const effectiveAppId = params.appId?.trim() || defaultAppId
       const effectivePresetId = params.agentPresetId?.trim() || defaultAgentPresetId
+      const effectiveModel = params.model?.trim() || defaultModel
+      const effectiveDeploymentRef = params.deploymentRef?.trim() || defaultDeploymentRef
 
       const payload: Record<string, unknown> = {
         prompt: params.prompt,
@@ -1047,6 +1200,10 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(params.selectedNodeId ? { selected_node_id: params.selectedNodeId } : {}),
         ...(effectiveAppId ? { app_id: effectiveAppId } : {}),
         ...(effectivePresetId ? { agent_preset_id: effectivePresetId } : {}),
+        ...(effectiveModel ? { model: effectiveModel } : {}),
+        ...(effectiveDeploymentRef
+          ? { deployment_ref: effectiveDeploymentRef, deploymentRef: effectiveDeploymentRef }
+          : {}),
         ...(wireContext ? { active_app_context: wireContext } : {}),
         ...(wireScopeContext ? { scope_context: wireScopeContext } : {}),
         ...(wireWorkspaceContext ? { workspace_context: wireWorkspaceContext } : {}),
@@ -1067,6 +1224,10 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       })
     },
 
+    async chatStream(params: StreamChatParams): Promise<StreamResult> {
+      return await this.streamChat(params)
+    },
+
     async streamRun(params: StreamRunParams): Promise<StreamResult> {
       assertSafeBrowserHeaders(params.headers)
       const wireAttachments = validateAttachmentsOrThrow(params.attachments)
@@ -1076,6 +1237,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       const wireWorkspaceContext = resolveWorkspaceContext(params.workspaceContext)
       const effectiveAppId = params.appId?.trim() || defaultAppId
       const effectivePresetId = params.agentPresetId?.trim() || defaultAgentPresetId
+      const effectiveModel = params.model?.trim() || defaultModel
+      const effectiveDeploymentRef = params.deploymentRef?.trim() || defaultDeploymentRef
 
       const payload: Record<string, unknown> = {
         session_id: params.sessionId,
@@ -1088,6 +1251,10 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(params.appFlow ? { app_flow: params.appFlow } : {}),
         ...(effectiveAppId ? { app_id: effectiveAppId } : {}),
         ...(effectivePresetId ? { agent_preset_id: effectivePresetId } : {}),
+        ...(effectiveModel ? { model: effectiveModel } : {}),
+        ...(effectiveDeploymentRef
+          ? { deployment_ref: effectiveDeploymentRef, deploymentRef: effectiveDeploymentRef }
+          : {}),
         ...(wireContext ? { active_app_context: wireContext } : {}),
         ...(wireScopeContext ? { scope_context: wireScopeContext } : {}),
         ...(wireWorkspaceContext ? { workspace_context: wireWorkspaceContext } : {}),
@@ -1322,6 +1489,8 @@ export function createHarnessSessionController(
       const sessions = await client.listSessions({
         ...(effectiveAppId ? { appId: effectiveAppId } : {}),
         ...(effectivePageId ? { pageId: effectivePageId } : {}),
+        ...(filter?.includeArchived !== undefined ? { includeArchived: filter.includeArchived } : {}),
+        ...(filter?.archived !== undefined ? { archived: filter.archived } : {}),
       })
       publish({ ...state, sessions, error: null })
       return sessions
@@ -1437,6 +1606,8 @@ export function createHarnessSessionController(
             ...(opts.document ? { document: opts.document } : {}),
             ...(effectiveAppId ? { appId: effectiveAppId } : {}),
             ...(effectivePresetId ? { agentPresetId: effectivePresetId } : {}),
+            ...(opts.model ? { model: opts.model } : {}),
+            ...(opts.deploymentRef ? { deploymentRef: opts.deploymentRef } : {}),
             ...(opts.activeAppContext !== undefined ? { activeAppContext: opts.activeAppContext } : {}),
             ...(opts.scopeContext !== undefined ? { scopeContext: opts.scopeContext } : {}),
             ...(opts.workspaceContext !== undefined ? { workspaceContext: opts.workspaceContext } : {}),
@@ -1455,6 +1626,8 @@ export function createHarnessSessionController(
             ...(opts.selectedNodeId ? { selectedNodeId: opts.selectedNodeId } : {}),
             ...(effectiveAppId ? { appId: effectiveAppId } : {}),
             ...(effectivePresetId ? { agentPresetId: effectivePresetId } : {}),
+            ...(opts.model ? { model: opts.model } : {}),
+            ...(opts.deploymentRef ? { deploymentRef: opts.deploymentRef } : {}),
             ...(opts.activeAppContext !== undefined ? { activeAppContext: opts.activeAppContext } : {}),
             ...(opts.scopeContext !== undefined ? { scopeContext: opts.scopeContext } : {}),
             ...(opts.workspaceContext !== undefined ? { workspaceContext: opts.workspaceContext } : {}),

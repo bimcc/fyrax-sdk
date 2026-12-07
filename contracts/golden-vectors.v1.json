@@ -1,0 +1,94 @@
+{
+  "schema_version": "fyra.golden-vectors.v1",
+  "protocol": "rafter.dsh.sse.v1",
+  "description": "Deterministic cross-language contract test vectors verified across JS/TS (@fyraopen/harness-web-sdk), Go (sdks/go), and Dart/Flutter.",
+  "trusted_bff_hmac": {
+    "algorithm": "HMAC-SHA256",
+    "canonical_format": "${timestamp}.${tenant}.${actor}.${METHOD}.${pathname}",
+    "secret": "demo-shared-secret-12345678",
+    "actor": "alice.chen",
+    "tenant": "acme-erp",
+    "method": "POST",
+    "pathname": "/api/dsh/v1/sessions/s1/chat",
+    "timestamp": 1765111200,
+    "canonical": "1765111200.acme-erp.alice.chen.POST./api/dsh/v1/sessions/s1/chat",
+    "expected_signature": "sha256=bb7407760f8f319b6301e1f499019eb06af68defc1f0aefd1c5ea389a851b125",
+    "expected_headers": {
+      "X-Fyra-Actor": "alice.chen",
+      "X-Fyra-Tenant": "acme-erp",
+      "X-Fyra-Timestamp": "1765111200",
+      "X-Fyra-Signature": "sha256=bb7407760f8f319b6301e1f499019eb06af68defc1f0aefd1c5ea389a851b125"
+    }
+  },
+  "sse_frames": [
+    {
+      "event": "run.started",
+      "raw": "event: run.started\ndata: {\"run_id\":\"run-gv-1\",\"session_id\":\"s1\",\"app_id\":\"erp-workorder\",\"engine\":\"openai-compatible\",\"model\":\"deepseek-chat\"}\n\n",
+      "data": {
+        "run_id": "run-gv-1",
+        "session_id": "s1",
+        "app_id": "erp-workorder",
+        "engine": "openai-compatible",
+        "model": "deepseek-chat"
+      }
+    },
+    {
+      "event": "tool.call",
+      "raw": "event: tool.call\ndata: {\"tool_name\":\"scope_context_read\",\"call_id\":\"call-gv-1\",\"summary\":\"读取当前工单业务上下文\",\"read_only\":true}\n\n",
+      "data": {
+        "tool_name": "scope_context_read",
+        "call_id": "call-gv-1",
+        "summary": "读取当前工单业务上下文",
+        "read_only": true
+      }
+    },
+    {
+      "event": "tool.result",
+      "raw": "event: tool.result\ndata: {\"tool_name\":\"scope_context_read\",\"call_id\":\"call-gv-1\",\"ok\":true,\"summary\":\"已读取工单 WO-42 上下文\",\"data\":{\"domain\":\"erp\",\"order_id\":\"WO-42\",\"tenant\":\"acme-erp\"}}\n\n",
+      "data": {
+        "tool_name": "scope_context_read",
+        "call_id": "call-gv-1",
+        "ok": true,
+        "summary": "已读取工单 WO-42 上下文",
+        "data": {
+          "domain": "erp",
+          "order_id": "WO-42",
+          "tenant": "acme-erp"
+        }
+      }
+    },
+    {
+      "event": "message.delta",
+      "raw": "event: message.delta\ndata: {\"delta\":\"工单 WO-42 状态正常，建议按计划排产。\"}\n\n",
+      "data": {
+        "delta": "工单 WO-42 状态正常，建议按计划排产。"
+      }
+    },
+    {
+      "event": "run.completed",
+      "raw": "event: run.completed\ndata: {\"run_id\":\"run-gv-1\",\"session_id\":\"s1\",\"reply\":\"工单 WO-42 状态正常，建议按计划排产。\",\"engine\":\"openai-compatible\",\"model\":\"deepseek-chat\",\"memory_turns\":1,\"usage\":{\"input_tokens\":128,\"output_tokens\":24}}\n\n",
+      "data": {
+        "run_id": "run-gv-1",
+        "session_id": "s1",
+        "reply": "工单 WO-42 状态正常，建议按计划排产。",
+        "engine": "openai-compatible",
+        "model": "deepseek-chat",
+        "memory_turns": 1,
+        "usage": {
+          "input_tokens": 128,
+          "output_tokens": 24
+        }
+      }
+    }
+  ],
+  "session_archive_patch": {
+    "method": "PATCH",
+    "path_template": "/api/dsh/v1/sessions/:id",
+    "session_id": "s1",
+    "pathname": "/api/dsh/v1/sessions/s1",
+    "payload": {
+      "archived": true,
+      "pinned": true
+    }
+  }
+}

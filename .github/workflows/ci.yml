@@ -30,10 +30,30 @@ jobs:
           cd sdks/harness-plugin-kit
           npm test
           node bin/verify-plugin.mjs ../../examples/harness-plugin-minimal
-      - name: Verify Harness Web SDK, AI Chat Vue & AI Chat Widget
+      - name: Verify Harness Web SDK, AI Chat Vue & AI Chat Widget (v2.0.0)
         run: |
-          (cd sdks/harness-web-sdk && npm install --no-audit --no-fund && npm test)
+          (cd sdks/harness-web-sdk && npm install --no-audit --no-fund && npm run typecheck && npm test)
           corepack enable
           (cd sdks/ai-chat-vue && pnpm install --no-frozen-lockfile && pnpm run typecheck && pnpm run build && pnpm test)
           (cd sdks/ai-chat-widget && pnpm install --no-frozen-lockfile && pnpm run typecheck && pnpm run build && pnpm test)
           node --check examples/standalone-ai-chat-bff/server.mjs
+      - name: Verify Lightweight PC Desktop Shell SDK (@fyraopen/desktop-shell@2.0.0)
+        run: |
+          cd sdks/desktop-shell
+          npm install --no-audit --no-fund
+          npm run typecheck
+          npm run build
+          npm test
+      - name: Verify Golden Contract Vectors & Secret Leak Guard
+        run: |
+          node -e '
+            const crypto = require("node:crypto");
+            const fs = require("node:fs");
+            const v = JSON.parse(fs.readFileSync("contracts/golden-vectors.v1.json", "utf8"));
+            const h = v.trusted_bff_hmac;
+            const c = `${h.timestamp}.${h.tenant}.${h.actor}.${h.method.toUpperCase()}.${h.pathname}`;
+            if (c !== h.canonical) throw new Error("canonical mismatch");
+            const sig = "sha256=" + crypto.createHmac("sha256", h.secret).update(c, "utf8").digest("hex");
+            if (sig !== h.expected_signature) throw new Error("hmac mismatch");
+            console.log("Golden vectors verified:", sig);
+          '

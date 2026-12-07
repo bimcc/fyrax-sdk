@@ -1,0 +1,21 @@
+name: fyra_core_sdk
+description: >-
+  Pure Dart L1 core SDK for FyraX-Mobile and external Flutter apps: RFC 8252/7636
+  OIDC S256 PKCE, FyraBase v2 Core auth/tenant/portal/embed-ticket client,
+  workspace-isolated SHA-256 offline asset vault, and fyra.mobile.v1 /
+  fyra.mfe.v1 bridge contracts.
+publish_to: none
+version: 0.1.0
+repository: https://git.bimcc.com/fyraopen/fyrax-sdk
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  http: ^1.2.2
+  crypto: ^3.0.5
+  meta: ^1.15.0
+
+dev_dependencies:
+  test: ^1.25.0
+  lints: ^5.0.0

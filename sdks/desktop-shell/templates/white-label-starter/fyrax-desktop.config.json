@@ -1,0 +1,29 @@
+{
+  "schemaVersion": "fyra.desktop-lite.config.v1",
+  "appId": "com.bimcc.example.lite",
+  "brandName": "Fyra White-Label Desktop",
+  "productSubtitle": "Powered by @fyraopen/desktop-shell (FyraX-Desktop-Lite)",
+  "version": "1.0.0",
+  "startUrl": "https://fyra.bimcc.com:8450/?singleAppMode=1",
+  "fyraxbaseOrigin": "https://fyra.bimcc.com:8444",
+  "harnessServerUrl": "https://fyra.bimcc.com:8451/api/dsh/v1",
+  "allowedOrigins": [
+    "https://*.bimcc.*"
+  ],
+  "deepLinkScheme": "fyrax",
+  "singleInstance": true,
+  "tray": true,
+  "window": {
+    "width": 1360,
+    "height": 860,
+    "minWidth": 960,
+    "minHeight": 640,
+    "titleBarStyle": "default"
+  },
+  "features": {
+    "chat": true,
+    "filebox": true,
+    "aiSidecar": true,
+    "singleAppMode": true
+  }
+}

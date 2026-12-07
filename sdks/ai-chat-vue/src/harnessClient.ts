@@ -120,6 +120,34 @@ export interface HarnessPreset {
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
+export interface HarnessModelDescriptor {
+  readonly id: string;
+  readonly model: string;
+  readonly deploymentRef?: string;
+  readonly displayName?: string;
+  readonly provider?: string;
+  readonly billingClass?: string;
+  readonly available?: boolean;
+  readonly isDefault?: boolean;
+  readonly capabilities?: readonly string[];
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+export interface HarnessSessionPatch {
+  readonly title?: string;
+  readonly archived?: boolean;
+  readonly pinned?: boolean;
+}
+
+export interface HarnessSessionPatchResult {
+  readonly ok: boolean;
+  readonly sessionId: string;
+  readonly title?: string;
+  readonly archived?: boolean;
+  readonly pinned?: boolean;
+  readonly session?: HarnessSessionSummary;
+}
+
 export interface HarnessSessionSummary {
   readonly sessionId: string;
   readonly appId?: string;
@@ -127,6 +155,8 @@ export interface HarnessSessionSummary {
   readonly title: string;
   readonly preview?: string;
   readonly scopeLabel?: string;
+  readonly archived?: boolean;
+  readonly pinned?: boolean;
   readonly turnCount: number;
   readonly messageCount?: number;
   readonly updatedAt: string | null;
@@ -153,6 +183,8 @@ export interface HarnessSessionDetail extends HarnessSessionSummary {
 export interface HarnessSessionListFilter {
   readonly appId?: string;
   readonly pageId?: string;
+  readonly includeArchived?: boolean;
+  readonly archived?: boolean;
   readonly limit?: number;
   readonly cursor?: string;
 }
@@ -162,6 +194,8 @@ export interface HarnessChatRequest {
   readonly prompt: string;
   readonly appId?: string;
   readonly agentPresetId?: string;
+  readonly model?: string;
+  readonly deploymentRef?: string;
   readonly pageId?: string;
   readonly selectedNodeId?: string | null;
   readonly attachments?: readonly ChatAttachment[];
@@ -178,6 +212,8 @@ export interface HarnessRunRequest {
   readonly prompt: string;
   readonly appId?: string;
   readonly agentPresetId?: string;
+  readonly model?: string;
+  readonly deploymentRef?: string;
   readonly pageId?: string;
   readonly baseRevision?: number;
   readonly selectedNodeId?: string | null;
@@ -289,16 +325,32 @@ export interface HarnessClientOptions {
 export interface HarnessClient {
   readonly baseUrl: string;
   listPresets(appId?: string, options?: HarnessRequestOptions): Promise<HarnessPreset[]>;
+  listModels(options?: HarnessRequestOptions): Promise<HarnessModelDescriptor[]>;
   listSessions(
     filter?: HarnessSessionListFilter,
     options?: HarnessRequestOptions,
   ): Promise<HarnessSessionSummary[]>;
   getSession(id: string, options?: HarnessRequestOptions): Promise<HarnessSessionDetail>;
+  patchSession(
+    id: string,
+    patch: HarnessSessionPatch,
+    options?: HarnessRequestOptions,
+  ): Promise<HarnessSessionPatchResult>;
+  archiveSession(
+    id: string,
+    archived?: boolean,
+    options?: HarnessRequestOptions,
+  ): Promise<HarnessSessionPatchResult>;
   deleteSession(
     id: string,
     options?: HarnessRequestOptions,
   ): Promise<{ readonly ok: boolean; readonly sessionId: string; readonly cleared: boolean }>;
   streamChat(
+    request: HarnessChatRequest,
+    options?: HarnessStreamOptions,
+  ): AsyncGenerator<HarnessSseEvent>;
+  /** Alias for `streamChat` matching Wave 99 cross-SDK protocol naming. */
+  chatStream(
     request: HarnessChatRequest,
     options?: HarnessStreamOptions,
   ): AsyncGenerator<HarnessSseEvent>;
@@ -936,6 +988,39 @@ function normalizePreset(raw: unknown): HarnessPreset | null {
   });
 }
 
+function normalizeModelDescriptor(raw: unknown): HarnessModelDescriptor | null {
+  if (!isRecord(raw)) return null;
+  const id = readString(raw, 'id', 'model', 'deployment_ref', 'deploymentRef');
+  const model = readString(raw, 'model', 'id', 'deployment_ref', 'deploymentRef');
+  if (!id && !model) return null;
+  const deploymentRef = readString(raw, 'deployment_ref', 'deploymentRef');
+  const displayName = readString(raw, 'display_name', 'displayName', 'label', 'name');
+  const provider = readString(raw, 'provider', 'vendor');
+  const billingClass = readString(raw, 'billing_class', 'billingClass');
+  const available = typeof raw.available === 'boolean' ? raw.available : undefined;
+  const isDefault =
+    typeof raw.is_default === 'boolean'
+      ? raw.is_default
+      : typeof raw.isDefault === 'boolean'
+        ? raw.isDefault
+        : undefined;
+  const capabilities = Array.isArray(raw.capabilities)
+    ? raw.capabilities.map((c) => String(c)).filter(Boolean)
+    : undefined;
+  return Object.freeze({
+    id: id || model,
+    model: model || id,
+    ...(deploymentRef ? { deploymentRef } : {}),
+    ...(displayName ? { displayName } : {}),
+    ...(provider ? { provider } : {}),
+    ...(billingClass ? { billingClass } : {}),
+    ...(available !== undefined ? { available } : {}),
+    ...(isDefault !== undefined ? { isDefault } : {}),
+    ...(capabilities ? { capabilities: Object.freeze(capabilities) } : {}),
+    ...(isRecord(raw.metadata) ? { metadata: Object.freeze({ ...raw.metadata }) } : {}),
+  });
+}
+
 function normalizeSessionSummary(raw: unknown): HarnessSessionSummary | null {
   if (!isRecord(raw)) return null;
   const sessionId = readString(raw, 'session_id', 'sessionId', 'id');
@@ -945,6 +1030,8 @@ function normalizeSessionSummary(raw: unknown): HarnessSessionSummary | null {
   const title = readString(raw, 'title') || '新对话';
   const preview = readString(raw, 'preview', 'last_message', 'lastMessage', 'summary');
   const scopeLabel = readString(raw, 'scope_label', 'scopeLabel');
+  const archived = typeof raw.archived === 'boolean' ? raw.archived : undefined;
+  const pinned = typeof raw.pinned === 'boolean' ? raw.pinned : undefined;
   const turnCount =
     typeof raw.turn_count === 'number'
       ? raw.turn_count
@@ -974,6 +1061,8 @@ function normalizeSessionSummary(raw: unknown): HarnessSessionSummary | null {
     title,
     ...(preview ? { preview } : {}),
     ...(scopeLabel ? { scopeLabel } : {}),
+    ...(archived !== undefined ? { archived } : {}),
+    ...(pinned !== undefined ? { pinned } : {}),
     turnCount,
     ...(messageCount !== undefined ? { messageCount } : {}),
     updatedAt,
@@ -1087,6 +1176,38 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
         .filter((item): item is HarnessPreset => item !== null);
     },
 
+    async listModels(
+      requestOptions: HarnessRequestOptions = {},
+    ): Promise<HarnessModelDescriptor[]> {
+      const fetchFn = getFetch();
+      const headers = await resolveHeaders(requestOptions.headers, { Accept: 'application/json' });
+      const response = await fetchFn(`${baseUrl}/models`, {
+        method: 'GET',
+        credentials,
+        signal: requestOptions.signal,
+        headers,
+      });
+      if (!response.ok) {
+        const msg = await parseErrorMessage(response);
+        throw new HarnessClientError('http_error', `listModels failed: ${msg}`, response.status);
+      }
+      const payload: unknown = await response.json();
+      const rawList = Array.isArray(payload)
+        ? payload
+        : isRecord(payload)
+          ? Array.isArray(payload.models)
+            ? payload.models
+            : Array.isArray(payload.items)
+              ? payload.items
+              : Array.isArray(payload.data)
+                ? payload.data
+                : []
+          : [];
+      return rawList
+        .map(normalizeModelDescriptor)
+        .filter((item): item is HarnessModelDescriptor => item !== null);
+    },
+
     async listSessions(
       filter: HarnessSessionListFilter = {},
       requestOptions: HarnessRequestOptions = {},
@@ -1096,6 +1217,12 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
       const params = new URLSearchParams();
       if (filter.appId) params.set('app_id', filter.appId.trim());
       if (filter.pageId) params.set('page_id', filter.pageId.trim());
+      if (filter.includeArchived !== undefined) {
+        params.set('include_archived', filter.includeArchived ? 'true' : 'false');
+      }
+      if (filter.archived !== undefined) {
+        params.set('archived', filter.archived ? 'true' : 'false');
+      }
       if (typeof filter.limit === 'number' && Number.isFinite(filter.limit)) {
         params.set('limit', String(Math.max(1, Math.floor(filter.limit))));
       }
@@ -1171,6 +1298,73 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
       });
     },
 
+    async patchSession(
+      id: string,
+      patch: HarnessSessionPatch,
+      requestOptions: HarnessRequestOptions = {},
+    ): Promise<HarnessSessionPatchResult> {
+      const fetchFn = getFetch();
+      const sid = assertSafeIdentifier(id, 'sessionId');
+      const body: Record<string, unknown> = {};
+      if (patch.title !== undefined) body.title = patch.title;
+      if (patch.archived !== undefined) body.archived = patch.archived;
+      if (patch.pinned !== undefined) body.pinned = patch.pinned;
+      if (Object.keys(body).length === 0) {
+        throw new HarnessClientError(
+          'invalid_request_payload',
+          'patchSession requires at least one of title, archived, or pinned.',
+        );
+      }
+      const headers = await resolveHeaders(requestOptions.headers, {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      });
+      const response = await fetchFn(`${baseUrl}/sessions/${encodeURIComponent(sid)}`, {
+        method: 'PATCH',
+        credentials,
+        signal: requestOptions.signal,
+        headers,
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const msg = await parseErrorMessage(response);
+        throw new HarnessClientError('http_error', `patchSession failed: ${msg}`, response.status);
+      }
+      const payload: unknown = await response.json().catch(() => ({}));
+      const rec = isRecord(payload) ? payload : {};
+      const summary = normalizeSessionSummary(rec.summary ?? rec.session);
+      const title =
+        readString(rec, 'title') || (typeof patch.title === 'string' ? patch.title : undefined);
+      const archived =
+        typeof rec.archived === 'boolean'
+          ? rec.archived
+          : typeof patch.archived === 'boolean'
+            ? patch.archived
+            : undefined;
+      const pinned =
+        typeof rec.pinned === 'boolean'
+          ? rec.pinned
+          : typeof patch.pinned === 'boolean'
+            ? patch.pinned
+            : undefined;
+      return Object.freeze({
+        ok: rec.ok !== false,
+        sessionId: readString(rec, 'session_id', 'sessionId') || sid,
+        ...(title !== undefined ? { title } : {}),
+        ...(archived !== undefined ? { archived } : {}),
+        ...(pinned !== undefined ? { pinned } : {}),
+        ...(summary ? { session: summary } : {}),
+      });
+    },
+
+    async archiveSession(
+      id: string,
+      archived = true,
+      requestOptions: HarnessRequestOptions = {},
+    ): Promise<HarnessSessionPatchResult> {
+      return await this.patchSession(id, { archived }, requestOptions);
+    },
+
     async deleteSession(
       id: string,
       requestOptions: HarnessRequestOptions = {},
@@ -1220,6 +1414,13 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
         stream: true,
         ...(request.appId ? { app_id: request.appId } : {}),
         ...(request.agentPresetId ? { agent_preset_id: request.agentPresetId } : {}),
+        ...(request.model?.trim() ? { model: request.model.trim() } : {}),
+        ...(request.deploymentRef?.trim()
+          ? {
+              deployment_ref: request.deploymentRef.trim(),
+              deploymentRef: request.deploymentRef.trim(),
+            }
+          : {}),
         ...(request.pageId ? { page_id: request.pageId } : {}),
         ...(request.selectedNodeId ? { selected_node_id: request.selectedNodeId } : {}),
         ...(hasAttachments ? { attachments: request.attachments } : {}),
@@ -1276,6 +1477,13 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
       yield* parseHarnessSseStream(response.body, streamOptions);
     },
 
+    chatStream(
+      request: HarnessChatRequest,
+      streamOptions: HarnessStreamOptions = {},
+    ): AsyncGenerator<HarnessSseEvent> {
+      return this.streamChat(request, streamOptions);
+    },
+
     async *streamRun(
       request: HarnessRunRequest,
       streamOptions: HarnessStreamOptions = {},
@@ -1305,6 +1513,13 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
         prompt,
         ...(request.appId ? { app_id: request.appId } : {}),
         ...(request.agentPresetId ? { agent_preset_id: request.agentPresetId } : {}),
+        ...(request.model?.trim() ? { model: request.model.trim() } : {}),
+        ...(request.deploymentRef?.trim()
+          ? {
+              deployment_ref: request.deploymentRef.trim(),
+              deploymentRef: request.deploymentRef.trim(),
+            }
+          : {}),
         ...(request.pageId ? { page_id: request.pageId } : {}),
         ...(typeof request.baseRevision === 'number' ? { base_revision: request.baseRevision } : {}),
         ...(request.selectedNodeId ? { selected_node_id: request.selectedNodeId } : {}),

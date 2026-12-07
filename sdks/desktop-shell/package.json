@@ -1,0 +1,80 @@
+{
+  "name": "@fyraopen/desktop-shell",
+  "version": "2.0.0",
+  "description": "Lightweight PC Desktop Shell SDK & White-Label Runtime Kit (FyraX-Desktop-Lite) for the Fyra ecosystem — zero Node24/Python/local-host bloat, native FyraBase auth & OS-encrypted session persistence, strict origin isolation, and remote FyraHarness Server Mode AI integration.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bimcc/fyrax-sdk.git",
+    "directory": "sdks/desktop-shell"
+  },
+  "homepage": "https://github.com/bimcc/fyrax-sdk#readme",
+  "bugs": {
+    "url": "https://git.bimcc.com/fyraopen/fyrax-sdk/-/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./config": {
+      "types": "./dist/config.d.ts",
+      "import": "./dist/config.js"
+    },
+    "./bridge": {
+      "types": "./dist/bridge-types.d.ts",
+      "import": "./dist/bridge-types.js"
+    },
+    "./preload": "./dist/preload.cjs"
+  },
+  "bin": {
+    "fyrax-desktop-lite": "./bin/fyrax-desktop-lite.mjs"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "templates",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "prepack": "npm run build"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "electron": ">=30.0.0"
+  },
+  "peerDependenciesMeta": {
+    "electron": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.3"
+  },
+  "keywords": [
+    "fyra",
+    "fyrax",
+    "fyrax-desktop-lite",
+    "fyrabase",
+    "fyraharness",
+    "electron",
+    "desktop-shell",
+    "white-label",
+    "sdk"
+  ]
+}

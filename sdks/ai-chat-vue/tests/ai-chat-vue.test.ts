@@ -1208,4 +1208,134 @@ describe('@fyraopen/ai-chat-vue', () => {
     await expect(badDynamicClient.listSessions()).rejects.toThrow(HarnessClientError);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('15. harnessClient supports Wave 99 listModels, patchSession, archiveSession, archive filters, and model/deploymentRef forwarding in chatStream/streamChat', async () => {
+    const requests: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+      requests.push({ url, method, body });
+
+      if (method === 'GET' && url.endsWith('/models')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              {
+                id: 'deepseek-chat',
+                model: 'deepseek-chat',
+                deployment_ref: 'dep-deepseek-chat',
+                display_name: 'DeepSeek Chat',
+                provider: 'deepseek',
+                available: true,
+                is_default: true,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (method === 'GET' && url.includes('/sessions?')) {
+        return new Response(
+          JSON.stringify({
+            sessions: [
+              {
+                session_id: 'sess-w99-1',
+                title: '已归档会话',
+                archived: true,
+                pinned: true,
+                turn_count: 3,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (method === 'PATCH' && url.endsWith('/sessions/sess-w99-1')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            session_id: 'sess-w99-1',
+            title: body?.title ?? '已归档会话',
+            archived: body?.archived,
+            pinned: body?.pinned,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (method === 'POST' && url.endsWith('/sessions/sess-w99-1/chat')) {
+        const sse = createSseStream([
+          'event: run.started\ndata: {"run_id":"run-w99-1","session_id":"sess-w99-1","model":"deepseek-chat"}\n\n',
+          'event: message.delta\ndata: {"delta":"指定模型与部署引用已生效"}\n\n',
+          'event: run.completed\ndata: {"run_id":"run-w99-1","model":"deepseek-chat"}\n\n',
+        ]);
+        return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      }
+
+      return new Response('{}', { status: 404 });
+    });
+
+    const client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    const models = await client.listModels();
+    expect(models).toHaveLength(1);
+    expect(models[0]).toMatchObject({
+      id: 'deepseek-chat',
+      model: 'deepseek-chat',
+      deploymentRef: 'dep-deepseek-chat',
+      displayName: 'DeepSeek Chat',
+      isDefault: true,
+    });
+
+    const sessions = await client.listSessions({ includeArchived: true, archived: true });
+    expect(requests[1]?.url).toBe('/api/dsh/v1/sessions?include_archived=true&archived=true');
+    expect(sessions[0]).toMatchObject({ sessionId: 'sess-w99-1', archived: true, pinned: true });
+
+    const patched = await client.patchSession('sess-w99-1', {
+      title: '置顶归档会话',
+      archived: true,
+      pinned: true,
+    });
+    expect(patched).toMatchObject({
+      ok: true,
+      sessionId: 'sess-w99-1',
+      title: '置顶归档会话',
+      archived: true,
+      pinned: true,
+    });
+    expect(requests[2]?.body).toEqual({ title: '置顶归档会话', archived: true, pinned: true });
+
+    const archived = await client.archiveSession('sess-w99-1');
+    expect(archived.archived).toBe(true);
+    expect(requests[3]?.body).toEqual({ archived: true });
+
+    const unarchived = await client.archiveSession('sess-w99-1', false);
+    expect(unarchived.archived).toBe(false);
+    expect(requests[4]?.body).toEqual({ archived: false });
+
+    await expect(client.patchSession('sess-w99-1', {})).rejects.toThrow(HarnessClientError);
+
+    const events = [];
+    for await (const ev of client.chatStream({
+      sessionId: 'sess-w99-1',
+      prompt: '检查模型路由',
+      model: 'deepseek-chat',
+      deploymentRef: 'dep-deepseek-chat',
+    })) {
+      events.push(ev);
+    }
+    expect(requests[5]?.body).toMatchObject({
+      prompt: '检查模型路由',
+      model: 'deepseek-chat',
+      deployment_ref: 'dep-deepseek-chat',
+      deploymentRef: 'dep-deepseek-chat',
+    });
+    expect(events.some((e) => e.type === 'delta' && e.delta.includes('指定模型'))).toBe(true);
+  });
 });
