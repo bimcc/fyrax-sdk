@@ -86,17 +86,21 @@ function resolveHostUser(req) {
 
 /**
  * Compute `HARNESS_AUTH_MODE=trusted-bff` HMAC-SHA256 signature headers.
- * Canonical string: `${timestamp}\n${METHOD}\n${pathname}\n${actor}\n${tenant}\n${bodySha256Hex}`
+ * Canonical string (matches FyraHarness Server Mode `signTrustedBffHeaders`):
+ *   `${timestamp}.${tenant}.${actor}.${METHOD}.${pathname}`
  */
-export function signTrustedBffHeaders({ secret, method, pathname, actor, tenant, rawBody = '' }) {
-  const timestamp = String(Math.floor(Date.now() / 1000));
-  const bodyHash = crypto.createHash('sha256').update(rawBody, 'utf8').digest('hex');
-  const canonical = `${timestamp}\n${method.toUpperCase()}\n${pathname}\n${actor}\n${tenant}\n${bodyHash}`;
+export function signTrustedBffHeaders({ secret, method, pathname, actor, tenant = 'default', timestamp }) {
+  const tsStr = String(timestamp ?? Math.floor(Date.now() / 1000));
+  const normalizedMethod = String(method || 'GET').trim().toUpperCase();
+  const normalizedPathname = String(pathname || '/').trim().startsWith('/')
+    ? String(pathname || '/').trim()
+    : `/${String(pathname || '').trim()}`;
+  const canonical = `${tsStr}.${tenant}.${actor}.${normalizedMethod}.${normalizedPathname}`;
   const digest = crypto.createHmac('sha256', secret).update(canonical, 'utf8').digest('hex');
   return {
     'X-Fyra-Actor': actor,
     'X-Fyra-Tenant': tenant,
-    'X-Fyra-Timestamp': timestamp,
+    'X-Fyra-Timestamp': tsStr,
     'X-Fyra-Signature': `sha256=${digest}`,
   };
 }

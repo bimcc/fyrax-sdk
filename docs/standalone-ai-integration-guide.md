@@ -109,9 +109,9 @@ FyraHarness Server Mode (HARNESS_AUTH_MODE=trusted-bff)
   - `X-Fyra-Tenant`：宿主租户/组织标识（如 `acme-erp-cn`）
   - `X-Fyra-Timestamp`：Unix 秒级时间戳（建议防重放窗口 ±300 秒）
   - `X-Fyra-Signature`：`sha256=<HMAC-SHA256 Hex>`
-- 签名原文（canonical string）：
+- 签名原文（canonical string，与 `FyraHarness Server Mode` `signTrustedBffHeaders` 严格一致）：
   ```text
-  ${timestamp}\n${METHOD}\n${pathname}\n${actor}\n${tenant}\n${sha256Hex(rawBody)}
+  ${timestamp}.${tenant}.${actor}.${METHOD}.${pathname}
   ```
 - 如果你的企业已有标准化外部 OIDC IdP（Keycloak / Azure AD / Okta / Authing），也可将 FyraHarness 配置为外部 OIDC JWKS 验签模式，前端通过 `getAuthHeaders()` 传入宿主自己的 OIDC Access Token（`Authorization: Bearer <host-jwt>`），无需 FyraBase。
 

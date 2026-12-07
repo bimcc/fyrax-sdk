@@ -51,7 +51,7 @@
         "X-Fyra-Signature": {
           "type": "string",
           "pattern": "^(?:sha256=)?[0-9a-fA-F]{64}$",
-          "description": "Hex-encoded HMAC-SHA256 signature computed with shared HARNESS_BFF_HMAC_SECRET."
+          "description": "Hex-encoded HMAC-SHA256 signature computed over `${timestamp}.${tenant}.${actor}.${METHOD}.${pathname}` with shared HARNESS_BFF_HMAC_SECRET."
         }
       }
     },
