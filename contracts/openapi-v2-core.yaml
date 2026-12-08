@@ -2862,6 +2862,23 @@ paths:
         "200":
           description: Provider test result
 
+  /api/v1/provider-instances/{id}/discover-models:
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: discoverProviderInstanceModels
+      summary: Discover available upstream models from an OpenAI-compatible AI provider instance using its stored Vault credentials
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Discovered upstream AI models
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AIModelDiscoveryResult" }
+
   /api/v1/provider-instances/{id}/activate:
     post:
       tags: [Resource & AI Gateway]
@@ -3015,6 +3032,23 @@ paths:
       responses:
         "200":
           description: Platform provider test result
+
+  /api/v1/platform/provider-instances/{id}/discover-models:
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: discoverPlatformProviderInstanceModels
+      summary: Discover available upstream models from a platform-owned AI provider instance using its stored Vault credentials
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Discovered upstream AI models
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AIModelDiscoveryResult" }
 
   /api/v1/platform/provider-instances/{id}/activate:
     post:
@@ -5846,6 +5880,393 @@ paths:
                 $ref: "#/components/schemas/InternalHarnessRuntimePolicyResponse"
         "403": { description: Restricted to direct loopback callers }
 
+  /api/v1/me/entitlements:
+    get:
+      tags: [App & Action Registry]
+      operationId: getMyEntitlements
+      summary: Read unified personal and workspace entitlements across FyraChron, FyraXCode, FyraFileBox, FyraConvert, AI credits, and personal token packs
+      description: Accepts a tenant browser session cookie, desktop dsk_ Bearer session token, or RS256 OIDC access_token Bearer. Enterprise regular members never receive the enterprise tenant credit budget, while personal token packs remain visible.
+      security: [{ tenantSessionCookie: [] }, { bearerAuth: [] }]
+      parameters:
+        - name: workspaceId
+          in: query
+          required: false
+          description: Optional workspace UUID owned by or visible to the authenticated actor within the active tenant
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Unified current-actor entitlement snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeEntitlementsResponse"
+        "400": { description: Invalid workspaceId query parameter }
+        "401": { description: Authentication required or invalid/expired session or OIDC token }
+        "403": { description: Tenant user session required or workspace access denied }
+
+  /api/v1/me/orders:
+    get:
+      tags: [App & Action Registry]
+      operationId: listMyOrders
+      summary: List normalized personal and optional workspace commerce orders and pending offers across all Fyra products
+      description: Normalizes product offer schemas (including FyraConvert id/pending/accepted to orderId/available/fulfilled) and returns ready-to-call acceptEndpoint paths.
+      security: [{ tenantSessionCookie: [] }, { bearerAuth: [] }]
+      parameters:
+        - name: product
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, fyrachron, fyraxcode, fyrafilebox, fyraconvert, token_pack]
+            default: all
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, available, fulfilled, expired]
+            default: all
+        - name: workspaceId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: includeWorkspace
+          in: query
+          required: false
+          description: Set to true to include delegated workspace AI token pack offers across accessible workspaces
+          schema: { type: boolean, default: false }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Paginated normalized order ledger for the current actor
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeOrdersResponse"
+        "400": { description: Invalid order filter, pagination, or workspaceId }
+        "401": { description: Authentication required }
+        "403": { description: Tenant user session required or workspace access denied }
+
+  /api/v1/tenant/ai-credits/balance:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getTenantAiCreditsBalance
+      summary: Read the active tenant's AI credit budget, token packs, and active deployment credit rates
+      description: Requires a tenant administrator browser session with admin.identity.manage.
+      security: [{ tenantSessionCookie: [] }]
+      parameters:
+        - name: appKey
+          in: query
+          required: false
+          description: Omit for the shared tenant budget.
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        "200":
+          description: Tenant AI credit balance snapshot
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AICreditBalance" }
+        "400": { description: Invalid scope or filter }
+        "401": { description: Login required }
+        "403": { description: Tenant administrator session and admin.identity.manage required }
+        "404": { description: Requested tenant or application scope not found }
+        "503": { description: Credit ledger unavailable }
+
+  /api/v1/tenant/ai-credits/charges:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listTenantAiCreditsCharges
+      summary: Read recent AI credit charge receipts for the active tenant
+      description: Requires a tenant administrator browser session with admin.identity.manage.
+      security: [{ tenantSessionCookie: [] }]
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: appKey
+          in: query
+          required: false
+          description: Omit for the shared tenant budget.
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        "200":
+          description: Recent tenant AI credit charges
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TenantAICreditChargeList" }
+        "400": { description: Invalid credit query, limit, or appKey }
+        "401": { description: Login required }
+        "403": { description: Tenant administrator session and admin.identity.manage required }
+        "404": { description: Requested tenant or application scope not found }
+        "503": { description: Credit ledger unavailable }
+
+  /api/v1/tenant/ai-credits/monthly-statement:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getTenantAiCreditsMonthlyStatement
+      summary: Read the active tenant's enterprise postpaid AI usage statement for a UTC month
+      description: Requires a tenant administrator browser session with admin.identity.manage. Defaults to the current UTC month when month is omitted.
+      security: [{ tenantSessionCookie: [] }]
+      parameters:
+        - name: month
+          in: query
+          required: false
+          description: UTC month in YYYY-MM format; defaults to the current UTC month when omitted.
+          schema: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, maximum: 2147483647, default: 0 }
+      responses:
+        "200":
+          description: Tenant monthly AI postpaid usage statement
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AIMonthlyStatement" }
+        "400": { description: Invalid statement month or pagination }
+        "401": { description: Login required }
+        "403": { description: Tenant administrator session and admin.identity.manage required }
+        "404": { description: Tenant not found }
+        "503": { description: Statement unavailable }
+
+  /api/v1/tenant/apps/fyrafilebox/capacity:
+    get:
+      tags: [App & Action Registry]
+      operationId: getTenantFileBoxCapacity
+      summary: Read a tenant workspace's current FyraFileBox capacity overview and delivered grants
+      description: Requires a tenant administrator browser session with admin.identity.manage. Enforces active-tenant workspace isolation.
+      security: [{ tenantSessionCookie: [] }]
+      parameters:
+        - name: workspaceId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Workspace FyraFileBox capacity overview and grant history
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileBoxCapacityOverview" }
+        "400": { description: Missing or invalid workspaceId }
+        "401": { description: Login required }
+        "403": { description: Tenant administrator session required or workspace outside active tenant }
+        "404": { description: Workspace not found in active tenant }
+        "503": { description: FileBox capacity store unavailable }
+
+  /api/v1/platform/commerce/overview:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getPlatformCommerceOverview
+      summary: Read platform commerce control-plane overview including effective feature flags, active model credit prices, recent order statistics, and TOTP step-up status
+      security: [{ platformSessionCookie: [] }, { bearerAuth: [] }]
+      responses:
+        "200":
+          description: Platform commerce control-plane overview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformCommerceOverviewResponse"
+        "401": { description: Login required }
+        "403": { description: Platform scope or commerce read permission required }
+
+  /api/v1/platform/commerce/orders:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listPlatformCommerceOrders
+      summary: List cross-tenant commerce orders across all products with optional tenant, product, status, and pagination filters
+      security: [{ platformSessionCookie: [] }, { bearerAuth: [] }]
+      parameters:
+        - name: tenantId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: product
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, fyrachron, fyraxcode, fyrafilebox, fyraconvert, token_pack]
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [all, pending, available, fulfilled, expired]
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Paginated cross-tenant platform commerce order ledger
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformCommerceOrdersResponse"
+        "400": { description: Invalid commerce order query parameters }
+        "401": { description: Login required }
+        "403": { description: Platform scope or commerce read permission required }
+        "503": { description: Commerce order ledger unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/ai-credits/top-up:
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: topUpPlatformTenantAiCredits
+      summary: Top up a tenant's prepaid AI credit budget with trusted platform browser session, origin check, and Step-Up TOTP enforcement
+      security: [{ platformSessionCookie: [] }]
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Fyra-StepUp-TOTP
+          in: header
+          required: false
+          description: Optional 6-digit TOTP step-up code when platform administrator has 2FA enrolled
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlatformCreditTopUpRequest"
+      responses:
+        "200":
+          description: AI credit top-up receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformCreditTopUpResponse"
+        "400": { description: Invalid credit top-up payload, forbidden secret material, or invalid tenantId }
+        "401": { description: Login required }
+        "403": { description: Trusted platform browser session, origin check, write permission, or TOTP step-up required }
+        "404": { description: Tenant or credit scope not found }
+        "409": { description: Contract line idempotency conflict }
+        "429": { description: TOTP verification temporarily locked out }
+        "503": { description: AI credit ledger unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/token-pack-offers:
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: registerPlatformTokenPackOffer
+      summary: Register a personal or workspace AI token pack offer for a tenant with trusted platform browser session, origin check, and Step-Up TOTP enforcement
+      security: [{ platformSessionCookie: [] }]
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Fyra-StepUp-TOTP
+          in: header
+          required: false
+          description: Optional 6-digit TOTP step-up code when platform administrator has 2FA enrolled
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlatformTokenPackOfferRequest"
+      responses:
+        "200":
+          description: Registered personal or workspace token pack offer receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformTokenPackOfferResponse"
+        "400": { description: Invalid token pack offer payload, schedule, forbidden secret material, or tenantId }
+        "401": { description: Login required }
+        "403": { description: Trusted platform browser session, origin check, write permission, or TOTP step-up required }
+        "404": { description: Tenant, user, or workspace not found }
+        "409": { description: Contract line idempotency conflict or expired offer deadline }
+        "429": { description: TOTP verification temporarily locked out }
+        "503": { description: AI credit ledger unavailable }
+
+  /api/v1/platform/ai-credits/model-prices:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listPlatformModelCreditPrices
+      summary: List active versioned AI model credit prices across tenants with optional tenantId and appKey filters
+      security: [{ platformSessionCookie: [] }, { bearerAuth: [] }]
+      parameters:
+        - name: tenantId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+        - name: appKey
+          in: query
+          required: false
+          schema: { type: string, maxLength: 128 }
+      responses:
+        "200":
+          description: Active platform model credit prices
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformModelCreditPriceList"
+        "400": { description: Invalid tenantId or query parameter }
+        "401": { description: Login required }
+        "403": { description: Platform scope or commerce read permission required }
+        "503": { description: AI credit ledger unavailable }
+
+  /api/v1/platform/ai-credits/model-prices/{deploymentRef}:
+    put:
+      tags: [Resource & AI Gateway]
+      operationId: upsertPlatformModelCreditPrice
+      summary: Upsert an active versioned AI model credit rate for a deployment under a tenant credit budget with Step-Up TOTP enforcement
+      security: [{ platformSessionCookie: [] }]
+      parameters:
+        - name: deploymentRef
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+        - name: tenantId
+          in: query
+          required: false
+          description: Optional fallback tenant UUID when omitted from request body
+          schema: { type: string, format: uuid }
+        - name: X-Fyra-StepUp-TOTP
+          in: header
+          required: false
+          description: Optional 6-digit TOTP step-up code when platform administrator has 2FA enrolled
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlatformUpsertModelCreditPriceRequest"
+      responses:
+        "200":
+          description: Upserted model credit price receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformModelCreditPriceUpsertResponse"
+        "400": { description: Invalid model price rates, tenantId, deploymentRef, or forbidden secret material }
+        "401": { description: Login required }
+        "403": { description: Trusted platform browser session, origin check, write permission, or TOTP step-up required }
+        "404": { description: Tenant or credit scope not found }
+        "409": { description: Price version idempotency conflict }
+        "429": { description: TOTP verification temporarily locked out }
+        "503": { description: AI credit ledger unavailable }
+
 components:
   parameters:
     SeatPoolIncludeCandidates:
@@ -6030,7 +6451,38 @@ components:
         maxOutputTokens: { type: integer }
         supportsTools: { type: boolean }
         supportsReasoning: { type: boolean }
+        reasoningEfforts:
+          type: array
+          items: { type: string, enum: [none, minimal, low, medium, high, xhigh, max, ultra] }
+        defaultReasoningEffort: { type: string, enum: [none, minimal, low, medium, high, xhigh, max, ultra] }
+        sortOrder: { type: integer }
+        isDefault: { type: boolean }
         status: { type: string, enum: [active] }
+    DiscoveredAIModel:
+      type: object
+      required: [id, displayName, suggestedRef, alreadyConfigured]
+      properties:
+        id: { type: string }
+        displayName: { type: string }
+        ownedBy: { type: string }
+        suggestedRef: { type: string }
+        suggestedMaxInputTokens: { type: integer }
+        suggestedMaxOutputTokens: { type: integer }
+        suggestedCapabilities: { type: array, items: { type: string } }
+        suggestedReasoningEfforts:
+          type: array
+          items: { type: string, enum: [none, minimal, low, medium, high, xhigh, max, ultra] }
+        suggestedDefaultReasoningEffort: { type: string, enum: [none, minimal, low, medium, high, xhigh, max, ultra] }
+        alreadyConfigured: { type: boolean }
+    AIModelDiscoveryResult:
+      type: object
+      required: [providerInstanceId, total, latencyMs, models]
+      properties:
+        providerInstanceId: { type: string, format: uuid }
+        total: { type: integer }
+        latencyMs: { type: integer }
+        models: { type: array, items: { $ref: "#/components/schemas/DiscoveredAIModel" } }
+        correlationId: { type: string }
     UserAIModelCatalog:
       type: object
       required: [supplyScope, allowPersonalByok, providers, items]
@@ -6115,7 +6567,7 @@ components:
         max_tokens: { type: integer, minimum: 1, maximum: 65536 }
         maxTokens: { type: integer, minimum: 1, maximum: 65536, description: Must match max_tokens when both are supplied. }
         stream: { type: boolean, default: false }
-        reasoning_effort: { type: string, enum: [none, minimal, low, medium, high] }
+        reasoning_effort: { type: string, enum: [none, minimal, low, medium, high, xhigh, max, ultra] }
         response_format:
           oneOf:
             - { type: string, enum: [text, json_object] }
@@ -10342,3 +10794,409 @@ components:
         updatedAt: { type: string, format: date-time }
         lockedByHostConfig: { type: boolean }
         harnessPolicy: { $ref: "#/components/schemas/HarnessRuntimePolicy" }
+    MePersonalTokenPackSummary:
+      type: object
+      required:
+        - offerId
+        - deploymentRef
+        - status
+        - tokens
+        - heldTokens
+        - spentTokens
+        - availableTokens
+        - effectiveAt
+        - expiresAt
+      properties:
+        offerId: { type: string, format: uuid }
+        packId: { type: string, format: uuid }
+        deploymentRef: { type: string }
+        status: { type: string }
+        tokens: { type: integer, format: int64, minimum: 0 }
+        heldTokens: { type: integer, format: int64, minimum: 0 }
+        spentTokens: { type: integer, format: int64, minimum: 0 }
+        availableTokens: { type: integer, format: int64, minimum: 0 }
+        effectiveAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        acceptedAt: { type: string, format: date-time }
+    MeAICreditsSummary:
+      type: object
+      required:
+        - fundedCredits
+        - heldCredits
+        - spentCredits
+        - availableCredits
+        - personalTokenPacks
+        - totalAvailableTokens
+      properties:
+        fundedCredits: { type: integer, format: int64, minimum: 0 }
+        heldCredits: { type: integer, format: int64, minimum: 0 }
+        spentCredits: { type: integer, format: int64, minimum: 0 }
+        availableCredits: { type: integer, format: int64, minimum: 0 }
+        personalTokenPacks:
+          type: array
+          items: { $ref: "#/components/schemas/MePersonalTokenPackSummary" }
+        totalAvailableTokens: { type: integer, format: int64, minimum: 0 }
+    MeAppEntitlementSummary:
+      type: object
+      required:
+        - appKey
+        - name
+        - entitled
+        - edition
+        - status
+        - summary
+        - purchaseSupported
+        - purchaseEnabled
+        - availableOfferCount
+      properties:
+        appKey: { type: string }
+        name: { type: string }
+        entitled: { type: boolean }
+        edition: { type: string }
+        status: { type: string }
+        summary: { type: string }
+        effectiveEndsAt: { type: string, format: date-time }
+        quotaBytes: { type: string }
+        dailyFreeRemaining: { type: integer, format: int64, minimum: 0 }
+        purchaseSupported: { type: boolean }
+        purchaseEnabled: { type: boolean }
+        availableOfferCount: { type: integer, minimum: 0 }
+        purchaseUrl: { type: string }
+    MeEntitlementsResponse:
+      type: object
+      required:
+        - tenantId
+        - tenantCode
+        - tenantKind
+        - userId
+        - workspaceId
+        - featureFlags
+        - aiCredits
+        - apps
+      properties:
+        tenantId: { type: string, format: uuid }
+        tenantCode: { type: string }
+        tenantKind: { type: string, enum: [personal, enterprise] }
+        userId: { type: integer, format: int64 }
+        workspaceId: { type: string }
+        featureFlags: { $ref: "#/components/schemas/EffectiveFeatureFlags" }
+        aiCredits: { $ref: "#/components/schemas/MeAICreditsSummary" }
+        apps:
+          type: array
+          items: { $ref: "#/components/schemas/MeAppEntitlementSummary" }
+    MeOrderItem:
+      type: object
+      required:
+        - orderId
+        - productKey
+        - productName
+        - scope
+        - offerKind
+        - title
+        - summary
+        - status
+        - priceCnyFen
+        - contractRef
+        - lineRef
+        - acceptBefore
+        - acceptEndpoint
+        - canAccept
+      properties:
+        orderId: { type: string }
+        productKey: { type: string, enum: [fyrachron, fyraxcode, fyrafilebox, fyraconvert, token_pack] }
+        productName: { type: string }
+        scope: { type: string, enum: [personal, workspace] }
+        offerKind: { type: string }
+        title: { type: string }
+        summary: { type: string }
+        status: { type: string, enum: [available, fulfilled, expired] }
+        subscriptionStatus: { type: string }
+        priceCnyFen: { type: integer, format: int64, minimum: 0 }
+        contractRef: { type: string }
+        lineRef: { type: string }
+        workspaceId: { type: string, format: uuid }
+        acceptBefore: { type: string, format: date-time }
+        acceptedAt: { type: string, format: date-time }
+        effectiveStartsAt: { type: string, format: date-time }
+        effectiveEndsAt: { type: string, format: date-time }
+        acceptEndpoint: { type: string }
+        canAccept: { type: boolean }
+    MeOrdersResponse:
+      type: object
+      required: [items, total, pendingCount, fulfilledCount]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/MeOrderItem" }
+        total: { type: integer, minimum: 0 }
+        pendingCount: { type: integer, minimum: 0 }
+        fulfilledCount: { type: integer, minimum: 0 }
+    TenantAICreditChargeList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/AICreditCharge" }
+    PlatformModelCreditPrice:
+      type: object
+      required:
+        - tenantId
+        - appKey
+        - deploymentRef
+        - priceVersion
+        - inputCreditsPerToken
+        - outputCreditsPerToken
+        - inputCreditsPer1k
+        - outputCreditsPer1k
+        - postedAt
+        - active
+      properties:
+        tenantId: { type: string, format: uuid }
+        tenantCode: { type: string }
+        tenantName: { type: string }
+        appKey: { type: string }
+        deploymentRef: { type: string }
+        priceVersion: { type: string }
+        inputCreditsPerToken: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        outputCreditsPerToken: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        inputCreditsPer1k: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        outputCreditsPer1k: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        postedBy: { type: string }
+        postedAt: { type: string, format: date-time }
+        active: { type: boolean }
+    PlatformModelCreditPriceList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/PlatformModelCreditPrice" }
+    PlatformCommerceOrderStats:
+      type: object
+      required: [total, pending, fulfilled]
+      properties:
+        total: { type: integer, minimum: 0 }
+        pending: { type: integer, minimum: 0 }
+        fulfilled: { type: integer, minimum: 0 }
+    PlatformCommerceOverviewResponse:
+      type: object
+      required:
+        - effectiveFeatureFlags
+        - lockedByHostConfig
+        - modelPrices
+        - recentOrderStats
+        - stepUpStatus
+      properties:
+        effectiveFeatureFlags: { $ref: "#/components/schemas/EffectiveFeatureFlags" }
+        lockedByHostConfig: { type: boolean }
+        modelPrices:
+          type: array
+          items: { $ref: "#/components/schemas/PlatformModelCreditPrice" }
+        recentOrderStats: { $ref: "#/components/schemas/PlatformCommerceOrderStats" }
+        stepUpStatus: { $ref: "#/components/schemas/SystemConfigStepUpStatus" }
+    PlatformCommerceOrder:
+      type: object
+      required:
+        - tenantId
+        - tenantCode
+        - tenantName
+        - ownerUserId
+        - orderId
+        - productKey
+        - productName
+        - scope
+        - offerKind
+        - title
+        - status
+        - priceCnyFen
+        - contractRef
+        - lineRef
+        - acceptBefore
+        - createdAt
+      properties:
+        tenantId: { type: string, format: uuid }
+        tenantCode: { type: string }
+        tenantName: { type: string }
+        ownerUserId: { type: integer, format: int64 }
+        workspaceId: { type: string, format: uuid }
+        orderId: { type: string }
+        productKey: { type: string, enum: [fyrachron, fyraxcode, fyrafilebox, fyraconvert, token_pack] }
+        productName: { type: string }
+        scope: { type: string, enum: [personal, workspace] }
+        offerKind: { type: string }
+        title: { type: string }
+        status: { type: string, enum: [available, fulfilled, expired] }
+        priceCnyFen: { type: integer, format: int64, minimum: 0 }
+        contractRef: { type: string }
+        lineRef: { type: string }
+        acceptBefore: { type: string, format: date-time }
+        acceptedAt: { type: string, format: date-time }
+        effectiveStartsAt: { type: string, format: date-time }
+        effectiveEndsAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    PlatformCommerceOrdersResponse:
+      type: object
+      required: [items, total, pendingCount, fulfilledCount, limit, offset, hasMore]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/PlatformCommerceOrder" }
+        total: { type: integer, minimum: 0 }
+        pendingCount: { type: integer, minimum: 0 }
+        fulfilledCount: { type: integer, minimum: 0 }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        offset: { type: integer, minimum: 0 }
+        hasMore: { type: boolean }
+    PlatformCreditTopUpRequest:
+      type: object
+      additionalProperties: false
+      required: [amountCredits, contractRef, lineRef]
+      properties:
+        amountCredits: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        appKey: { type: string, maxLength: 128 }
+        contractRef: { type: string, minLength: 1, maxLength: 256 }
+        lineRef: { type: string, minLength: 1, maxLength: 256 }
+        priceVersion: { type: string, maxLength: 256 }
+        creditsPerToken: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        effectiveStartsAt: { type: string, format: date-time }
+        effectiveEndsAt: { type: string, format: date-time }
+        reason: { type: string, maxLength: 512 }
+        totpCode: { type: string }
+    PlatformCreditTopUpResponse:
+      type: object
+      required:
+        - tenantId
+        - appKey
+        - contractRef
+        - lineRef
+        - priceVersion
+        - amountCredits
+        - credits
+        - creditsPerToken
+        - postedBy
+        - postedAt
+        - alreadyPosted
+      properties:
+        tenantId: { type: string, format: uuid }
+        appKey: { type: string }
+        contractRef: { type: string }
+        lineRef: { type: string }
+        priceVersion: { type: string }
+        amountCredits: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        credits: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        creditsPerToken: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        effectiveStartsAt: { type: string, format: date-time }
+        effectiveEndsAt: { type: string, format: date-time }
+        reason: { type: string }
+        postedBy: { type: string }
+        postedAt: { type: string, format: date-time }
+        alreadyPosted: { type: boolean }
+    PlatformTokenPackOfferRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - scope
+        - deploymentRef
+        - tokens
+        - priceCnyFen
+        - contractRef
+        - lineRef
+        - acceptBefore
+        - effectiveStartsAt
+        - effectiveEndsAt
+      properties:
+        scope: { type: string, enum: [personal, workspace] }
+        ownerUserId: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        workspaceId: { type: string, format: uuid }
+        delegatedUserId: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        appKey: { type: string, maxLength: 128 }
+        deploymentRef: { type: string, minLength: 1, maxLength: 128 }
+        tokens: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        priceCnyFen: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        contractRef: { type: string, minLength: 1, maxLength: 256 }
+        lineRef: { type: string, minLength: 1, maxLength: 256 }
+        acceptBefore: { type: string, format: date-time }
+        effectiveStartsAt: { type: string, format: date-time }
+        effectiveEndsAt: { type: string, format: date-time }
+        reason: { type: string, maxLength: 512 }
+        totpCode: { type: string }
+    PlatformTokenPackOfferResponse:
+      type: object
+      required:
+        - offerId
+        - scope
+        - tenantId
+        - deploymentRef
+        - tokens
+        - priceCnyFen
+        - contractRef
+        - lineRef
+        - status
+        - acceptBefore
+        - effectiveStartsAt
+        - effectiveEndsAt
+      properties:
+        offerId: { type: string, format: uuid }
+        scope: { type: string, enum: [personal, workspace] }
+        tenantId: { type: string, format: uuid }
+        ownerUserId: { type: integer, format: int64 }
+        workspaceId: { type: string, format: uuid }
+        delegatedUserId: { type: integer, format: int64 }
+        appKey: { type: string }
+        deploymentRef: { type: string }
+        tokens: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        priceCnyFen: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        contractRef: { type: string }
+        lineRef: { type: string }
+        status: { type: string }
+        acceptBefore: { type: string, format: date-time }
+        effectiveStartsAt: { type: string, format: date-time }
+        effectiveEndsAt: { type: string, format: date-time }
+        packId: { type: string, format: uuid }
+        acceptedAt: { type: string, format: date-time }
+    PlatformUpsertModelCreditPriceRequest:
+      type: object
+      additionalProperties: false
+      required: [tenantId]
+      properties:
+        tenantId: { type: string, format: uuid }
+        appKey: { type: string, maxLength: 128 }
+        priceVersion: { type: string, maxLength: 256 }
+        inputCreditsPer1k: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        outputCreditsPer1k: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        inputCreditsPerToken: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        outputCreditsPerToken: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        reason: { type: string, maxLength: 512 }
+        totpCode: { type: string }
+    PlatformModelCreditPriceUpsertResponse:
+      type: object
+      required:
+        - tenantId
+        - appKey
+        - deploymentRef
+        - priceVersion
+        - inputCreditsPerToken
+        - outputCreditsPerToken
+        - inputCreditsPer1k
+        - outputCreditsPer1k
+        - postedAt
+        - active
+        - alreadyPosted
+      properties:
+        tenantId: { type: string, format: uuid }
+        tenantCode: { type: string }
+        tenantName: { type: string }
+        appKey: { type: string }
+        deploymentRef: { type: string }
+        priceVersion: { type: string }
+        inputCreditsPerToken: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        outputCreditsPerToken: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        inputCreditsPer1k: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        outputCreditsPer1k: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        postedBy: { type: string }
+        postedAt: { type: string, format: date-time }
+        active: { type: boolean }
+        alreadyPosted: { type: boolean }
+        reason: { type: string }

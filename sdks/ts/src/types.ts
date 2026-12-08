@@ -941,6 +941,27 @@ export interface TenantAppResourceManagementSummary {
   diagnostics: ResourceGovernanceDiagnostic[];
 }
 
+export interface DiscoveredAIModel {
+  id: string;
+  displayName: string;
+  ownedBy?: string;
+  suggestedRef: string;
+  suggestedMaxInputTokens?: number;
+  suggestedMaxOutputTokens?: number;
+  suggestedCapabilities?: string[];
+  suggestedReasoningEfforts?: string[];
+  suggestedDefaultReasoningEffort?: string;
+  alreadyConfigured: boolean;
+}
+
+export interface AIModelDiscoveryResult {
+  providerInstanceId: string;
+  total: number;
+  latencyMs: number;
+  models: DiscoveredAIModel[];
+  correlationId?: string;
+}
+
 export interface AIModelDeploymentItem {
   deploymentRef: string;
   deploymentKey?: string;
@@ -954,6 +975,10 @@ export interface AIModelDeploymentItem {
   capabilities?: string[];
   maxInputTokens?: number;
   maxOutputTokens?: number;
+  reasoningEfforts?: string[];
+  defaultReasoningEffort?: string;
+  sortOrder?: number;
+  isDefault?: boolean;
 }
 
 export interface AIModelDeploymentsResponse {
@@ -2583,4 +2608,89 @@ export interface PlatformSystemConfigRollbackInput
 export interface PlatformSystemConfigRevisionQuery {
   limit?: number;
   offset?: number;
+}
+
+// --- Wave 105: Unified Commerce, Tenant Billing Read & Platform Commerce Control Plane ---
+
+export type CreditBalance = AICreditBalance;
+export type CreditCharge = AICreditCharge;
+export type MonthlyStatement = AIMonthlyStatement;
+export type StepUpStatus = SystemConfigStepUpStatus;
+export type CommerceStepUpOptions = SystemConfigStepUpOptions;
+
+export type MePersonalTokenPackSummary = OpenAPISchemas.MePersonalTokenPackSummary;
+export type MeAICreditsSummary = OpenAPISchemas.MeAICreditsSummary;
+export type MeAppEntitlementSummary = OpenAPISchemas.MeAppEntitlementSummary;
+export type MeEntitlementsResponse = OpenAPISchemas.MeEntitlementsResponse;
+export type MeOrderItem = OpenAPISchemas.MeOrderItem;
+export type MeOrdersResponse = OpenAPISchemas.MeOrdersResponse;
+export type TenantAICreditChargeList = OpenAPISchemas.TenantAICreditChargeList;
+
+export type PlatformModelCreditPrice = OpenAPISchemas.PlatformModelCreditPrice;
+export type PlatformModelCreditPriceList = OpenAPISchemas.PlatformModelCreditPriceList;
+export type PlatformCommerceOrderStats = OpenAPISchemas.PlatformCommerceOrderStats;
+export type PlatformCommerceOverviewResponse = OpenAPISchemas.PlatformCommerceOverviewResponse;
+export type PlatformCommerceOrder = OpenAPISchemas.PlatformCommerceOrder;
+export type PlatformCommerceOrdersResponse = OpenAPISchemas.PlatformCommerceOrdersResponse;
+export type PlatformCommerceOrderPage = PlatformCommerceOrdersResponse;
+export type PlatformCreditTopUpResponse = OpenAPISchemas.PlatformCreditTopUpResponse;
+export type TopUpTenantAiCreditsResponse = PlatformCreditTopUpResponse;
+export type PlatformTokenPackOfferResponse = OpenAPISchemas.PlatformTokenPackOfferResponse;
+export type PlatformModelCreditPriceUpsertResponse =
+  OpenAPISchemas.PlatformModelCreditPriceUpsertResponse;
+export type UpsertPlatformModelPriceResponse = PlatformModelCreditPriceUpsertResponse;
+
+export interface MeEntitlementsQuery {
+  workspaceId?: string;
+}
+
+export interface MeOrdersQuery {
+  product?: "all" | "fyrachron" | "fyraxcode" | "fyrafilebox" | "fyraconvert" | "token_pack" | string;
+  status?: "all" | "available" | "fulfilled" | "expired" | string;
+  workspaceId?: string;
+  includeWorkspace?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export interface TenantAiCreditsBalanceQuery {
+  appKey?: string;
+}
+
+export interface TenantAiCreditsChargesQuery {
+  limit?: number;
+  appKey?: string;
+}
+
+export interface TenantMonthlyStatementQuery {
+  month?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface PlatformCommerceOrdersQuery {
+  tenantId?: string;
+  product?: "all" | "fyrachron" | "fyraxcode" | "fyrafilebox" | "fyraconvert" | "token_pack" | string;
+  status?: "all" | "pending" | "available" | "fulfilled" | "expired" | string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface PlatformModelPricesQuery {
+  tenantId?: string;
+  appKey?: string;
+}
+
+export interface TopUpTenantAiCreditsInput extends OpenAPISchemas.PlatformCreditTopUpRequest {
+  stepUpTotpHeader?: string;
+}
+
+export interface RegisterPlatformTokenPackOfferInput
+  extends OpenAPISchemas.PlatformTokenPackOfferRequest {
+  stepUpTotpHeader?: string;
+}
+
+export interface UpsertPlatformModelPriceInput
+  extends OpenAPISchemas.PlatformUpsertModelCreditPriceRequest {
+  stepUpTotpHeader?: string;
 }

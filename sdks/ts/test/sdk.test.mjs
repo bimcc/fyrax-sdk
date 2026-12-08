@@ -5092,3 +5092,602 @@ test("System Config SDK covers all 6 endpoints, step-up TOTP header/body, CAS 40
   assert.equal("stepUpTotpHeader" in calls[4].body, false);
   assert.equal(calls[6].headers["If-None-Match"], 'W/"portal-catalog-v2"');
 });
+
+test("Wave 105 Commerce SDK covers all 12 unified commerce, tenant billing read, and platform control-plane methods", async () => {
+  assert.ok(OPENAPI_V2_CORE_PATH_COUNT >= 284);
+
+  const tenantId = "50000000-0000-4000-8000-000000000022";
+  const workspaceId = "60000000-0000-4000-8000-000000000033";
+  const foreignWsId = "70000000-0000-4000-8000-000000000044";
+  const deploymentRef = "provider:deepseek/chat-v3";
+  const encodedDeploymentRef = encodeURIComponent(deploymentRef);
+  const calls = [];
+
+  const featureFlags = {
+    personalChronSubscriptionsEnabled: true,
+    personalXCodeSubscriptionsEnabled: true,
+    personalFileBoxSubscriptionsEnabled: true,
+    personalConvertSubscriptionsEnabled: true,
+    personalTokenPurchasesEnabled: true,
+  };
+
+  const client = createFyraxbaseClient({
+    baseUrl: "https://commerce.example.test",
+    tenantId: "ambient-tenant",
+    workspaceId: "ambient-workspace",
+    headers: { "X-Fyraxbase-Session-Scope": "platform" },
+    fetch: async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      const method = init.method ?? "GET";
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({
+        method,
+        pathname: parsed.pathname,
+        search: parsed.search,
+        path: parsed.pathname + parsed.search,
+        headers: init.headers ?? {},
+        body,
+      });
+
+      if (parsed.pathname === "/api/v1/me/entitlements" && method === "GET") {
+        const ws = parsed.searchParams.get("workspaceId");
+        if (ws === foreignWsId) {
+          return jsonResponse(
+            {
+              code: "workspace_access_denied",
+              message: "workspace does not belong to actor tenant or access is denied",
+            },
+            403
+          );
+        }
+        return jsonResponse({
+          tenantId,
+          tenantCode: "u-alice",
+          tenantKind: "personal",
+          userId: 101,
+          workspaceId: ws || workspaceId,
+          featureFlags,
+          aiCredits: {
+            fundedCredits: 5000,
+            heldCredits: 200,
+            spentCredits: 800,
+            availableCredits: 4000,
+            personalTokenPacks: [
+              {
+                offerId: "11111111-1111-4111-8111-111111111111",
+                packId: "22222222-2222-4222-8222-222222222222",
+                deploymentRef: "deepseek-chat",
+                status: "fulfilled",
+                tokens: 100000,
+                heldTokens: 0,
+                spentTokens: 25000,
+                availableTokens: 75000,
+                effectiveAt: "2026-12-01T00:00:00Z",
+                expiresAt: "2027-01-01T00:00:00Z",
+                acceptedAt: "2026-12-01T00:05:00Z",
+              },
+            ],
+            totalAvailableTokens: 75000,
+          },
+          apps: [
+            {
+              appKey: "fyrachron",
+              name: "FyraChron",
+              entitled: true,
+              edition: "editor",
+              status: "active",
+              summary: "Editor seat active",
+              effectiveEndsAt: "2027-01-01T00:00:00Z",
+              purchaseSupported: true,
+              purchaseEnabled: true,
+              availableOfferCount: 1,
+              purchaseUrl: "https://commerce.example.test/#/purchase/fyrachron?tenantId=50000000-0000-4000-8000-000000000022&userId=101",
+            },
+          ],
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/me/orders" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              orderId: "33333333-3333-4333-8333-333333333333",
+              productKey: "token_pack",
+              productName: "AI Token Pack",
+              scope: parsed.searchParams.get("includeWorkspace") === "true" ? "workspace" : "personal",
+              offerKind: "workspace_token_pack",
+              title: "Workspace AI Token Pack deepseek-chat (500000 tokens)",
+              summary: "Workspace token pack for deepseek-chat (500000 tokens)",
+              status: "available",
+              priceCnyFen: 6000,
+              contractRef: "WTP-1",
+              lineRef: "L1",
+              workspaceId,
+              acceptBefore: "2026-12-31T00:00:00Z",
+              effectiveStartsAt: "2026-12-08T00:00:00Z",
+              effectiveEndsAt: "2027-01-08T00:00:00Z",
+              acceptEndpoint: `/api/v1/workspaces/${workspaceId}/token-pack-offers/33333333-3333-4333-8333-333333333333/accept`,
+              canAccept: true,
+            },
+          ],
+          total: 1,
+          pendingCount: 1,
+          fulfilledCount: 0,
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/tenant/ai-credits/balance" && method === "GET") {
+        return jsonResponse({
+          tenantId,
+          appKey: parsed.searchParams.get("appKey") ?? "",
+          enrolled: true,
+          hasPostpaidContract: true,
+          priceVersion: "ent-2026/v1",
+          creditsPerToken: 2,
+          fundedCredits: 100000,
+          heldCredits: 1000,
+          spentCredits: 24000,
+          availableCredits: 75000,
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/tenant/ai-credits/charges" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              journalId: "44444444-4444-4444-8444-444444444444",
+              requestKind: "user_chat",
+              tenantId,
+              requestAppKey: parsed.searchParams.get("appKey") ?? "",
+              budgetAppKey: "",
+              billingClass: "platform_billable",
+              state: "settled",
+              prepaid: true,
+              deploymentRef: "deepseek-chat",
+              reservedCredits: 100,
+              spentCredits: 84,
+            },
+          ],
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/tenant/ai-credits/monthly-statement" && method === "GET") {
+        return jsonResponse({
+          tenantId,
+          month: parsed.searchParams.get("month") ?? "2026-12",
+          currency: "CNY",
+          totalMicros: "42000000",
+          settledCount: 12,
+          pendingCount: 1,
+          limit: Number(parsed.searchParams.get("limit") ?? 20),
+          offset: Number(parsed.searchParams.get("offset") ?? 0),
+          items: [],
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/tenant/apps/fyrafilebox/capacity" && method === "GET") {
+        const ws = parsed.searchParams.get("workspaceId");
+        if (ws === foreignWsId) {
+          return jsonResponse(
+            { code: "workspace_not_found", message: "workspace was not found in active tenant" },
+            404
+          );
+        }
+        return jsonResponse({
+          tenantId,
+          workspaceId: ws,
+          workspaceName: "Acme Main",
+          mode: "workspace",
+          quotaBytes: "500000000000",
+          grants: [
+            {
+              id: "55555555-5555-4555-8555-555555555555",
+              tenantId,
+              workspaceId: ws,
+              contractRef: "ACME-FB",
+              lineRef: "L1",
+              version: 1,
+              quotaBytes: "500000000000",
+              startsAt: "2026-12-01T00:00:00Z",
+              endsAt: "2027-12-01T00:00:00Z",
+            },
+          ],
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/platform/commerce/overview" && method === "GET") {
+        return jsonResponse({
+          effectiveFeatureFlags: featureFlags,
+          lockedByHostConfig: false,
+          modelPrices: [
+            {
+              tenantId,
+              tenantCode: "acme-corp",
+              appKey: "",
+              deploymentRef: "deepseek-chat",
+              priceVersion: "v1",
+              inputCreditsPerToken: 1,
+              outputCreditsPerToken: 3,
+              inputCreditsPer1k: 1000,
+              outputCreditsPer1k: 3000,
+              postedBy: "platform:user:1",
+              postedAt: "2026-12-08T10:00:00Z",
+              active: true,
+            },
+          ],
+          recentOrderStats: { total: 14, pending: 4, fulfilled: 10 },
+          stepUpStatus: {
+            totpEnrolled: true,
+            stepUpVerified: true,
+            stepUpExpiresAt: "2026-12-08T10:15:00Z",
+          },
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/platform/commerce/orders" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              tenantId,
+              tenantCode: "acme-corp",
+              tenantName: "Acme Corp",
+              ownerUserId: 701,
+              workspaceId,
+              orderId: "66666666-6666-4666-8666-666666666666",
+              productKey: "fyraconvert",
+              productName: "FyraConvert",
+              scope: "personal",
+              offerKind: "edition_subscription",
+              title: "FyraConvert pro (month)",
+              status: "available",
+              priceCnyFen: 9900,
+              contractRef: "C1",
+              lineRef: "L1",
+              acceptBefore: "2026-12-31T00:00:00Z",
+              createdAt: "2026-12-08T09:00:00Z",
+            },
+          ],
+          total: 1,
+          pendingCount: 1,
+          fulfilledCount: 0,
+          limit: 25,
+          offset: 5,
+          hasMore: false,
+        });
+      }
+
+      if (
+        parsed.pathname === `/api/v1/platform/tenants/${tenantId}/ai-credits/top-up` &&
+        method === "POST"
+      ) {
+        if (body.contractRef === "CONFLICT-REF") {
+          return jsonResponse(
+            {
+              code: "credit_idempotency_conflict",
+              message: "contract line or price version conflicts with existing record",
+            },
+            409
+          );
+        }
+        if (!body.totpCode && !init.headers?.["X-Fyra-StepUp-TOTP"]) {
+          return jsonResponse(
+            {
+              code: "step_up_totp_required",
+              message: "TOTP step-up verification is required",
+              details: { totpEnrolled: true, stepUpRequired: true },
+            },
+            403
+          );
+        }
+        return jsonResponse({
+          tenantId,
+          appKey: body.appKey ?? "",
+          contractRef: body.contractRef,
+          lineRef: body.lineRef,
+          priceVersion: body.priceVersion ?? "standard/v1",
+          amountCredits: body.amountCredits,
+          credits: body.amountCredits,
+          creditsPerToken: body.creditsPerToken ?? 1,
+          effectiveStartsAt: body.effectiveStartsAt,
+          effectiveEndsAt: body.effectiveEndsAt,
+          reason: body.reason,
+          postedBy: "platform:user:1",
+          postedAt: "2026-12-08T10:10:00Z",
+          alreadyPosted: false,
+        });
+      }
+
+      if (
+        parsed.pathname === `/api/v1/platform/tenants/${tenantId}/token-pack-offers` &&
+        method === "POST"
+      ) {
+        if (!body.totpCode && !init.headers?.["X-Fyra-StepUp-TOTP"]) {
+          return jsonResponse(
+            {
+              code: "step_up_totp_required",
+              message: "TOTP step-up verification is required",
+              details: { totpEnrolled: true, stepUpRequired: true },
+            },
+            403
+          );
+        }
+        return jsonResponse({
+          offerId: "77777777-7777-4777-8777-777777777777",
+          scope: body.scope,
+          tenantId,
+          ownerUserId: body.ownerUserId ?? body.delegatedUserId,
+          workspaceId: body.workspaceId,
+          delegatedUserId: body.delegatedUserId,
+          appKey: body.appKey,
+          deploymentRef: body.deploymentRef,
+          tokens: body.tokens,
+          priceCnyFen: body.priceCnyFen,
+          contractRef: body.contractRef,
+          lineRef: body.lineRef,
+          status: "available",
+          acceptBefore: body.acceptBefore,
+          effectiveStartsAt: body.effectiveStartsAt,
+          effectiveEndsAt: body.effectiveEndsAt,
+        });
+      }
+
+      if (parsed.pathname === "/api/v1/platform/ai-credits/model-prices" && method === "GET") {
+        return jsonResponse({
+          items: [
+            {
+              tenantId,
+              tenantCode: "acme-corp",
+              appKey: parsed.searchParams.get("appKey") ?? "",
+              deploymentRef,
+              priceVersion: "v2",
+              inputCreditsPerToken: 2,
+              outputCreditsPerToken: 6,
+              inputCreditsPer1k: 2000,
+              outputCreditsPer1k: 6000,
+              postedBy: "platform:user:1",
+              postedAt: "2026-12-08T10:12:00Z",
+              active: true,
+            },
+          ],
+        });
+      }
+
+      if (
+        parsed.pathname === `/api/v1/platform/ai-credits/model-prices/${encodedDeploymentRef}` &&
+        method === "PUT"
+      ) {
+        if (body.reason?.includes("sk-")) {
+          return jsonResponse(
+            { code: "secret_rejected", message: "forbidden secret pattern in reason" },
+            400
+          );
+        }
+        return jsonResponse({
+          tenantId: body.tenantId,
+          appKey: body.appKey ?? "",
+          deploymentRef,
+          priceVersion: body.priceVersion ?? "v-20261208",
+          inputCreditsPerToken: 2,
+          outputCreditsPerToken: 6,
+          inputCreditsPer1k: body.inputCreditsPer1k ?? 2000,
+          outputCreditsPer1k: body.outputCreditsPer1k ?? 6000,
+          postedBy: "platform:user:1",
+          postedAt: "2026-12-08T10:15:00Z",
+          active: true,
+          alreadyPosted: false,
+          reason: body.reason,
+        });
+      }
+
+      return jsonResponse({ code: "not_found", message: `Unexpected ${method} ${parsed.pathname}` }, 404);
+    },
+  });
+
+  // 1. GET /api/v1/me/entitlements (no query + with workspaceId)
+  const myEntDefault = await client.commerce.getMyEntitlements();
+  assert.equal(myEntDefault.tenantKind, "personal");
+  assert.equal(myEntDefault.aiCredits.availableCredits, 4000);
+  assert.equal(myEntDefault.aiCredits.totalAvailableTokens, 75000);
+  assert.equal(myEntDefault.apps[0].appKey, "fyrachron");
+
+  const myEntWs = await client.commerce.getMyEntitlements({ workspaceId });
+  assert.equal(myEntWs.workspaceId, workspaceId);
+
+  // 2. GET /api/v1/me/orders
+  const myOrders = await client.commerce.listMyOrders({
+    product: "token_pack",
+    status: "available",
+    workspaceId,
+    includeWorkspace: true,
+    limit: 20,
+    offset: 10,
+  });
+  assert.equal(myOrders.total, 1);
+  assert.equal(myOrders.pendingCount, 1);
+  assert.equal(myOrders.items[0].scope, "workspace");
+  assert.equal(myOrders.items[0].canAccept, true);
+
+  // 3. GET /api/v1/tenant/ai-credits/balance
+  const tenantBal = await client.commerce.getTenantAiCreditsBalance({ appKey: "fyraconvert" });
+  assert.equal(tenantBal.availableCredits, 75000);
+  assert.equal(tenantBal.appKey, "fyraconvert");
+
+  // 4. GET /api/v1/tenant/ai-credits/charges
+  const tenantCharges = await client.commerce.listTenantAiCreditsCharges({
+    limit: 50,
+    appKey: "fyraconvert",
+  });
+  assert.equal(tenantCharges.items.length, 1);
+  assert.equal(tenantCharges.items[0].spentCredits, 84);
+
+  // 5. GET /api/v1/tenant/ai-credits/monthly-statement
+  const tenantStatement = await client.commerce.getTenantMonthlyStatement({
+    month: "2026-11",
+    limit: 30,
+    offset: 10,
+  });
+  assert.equal(tenantStatement.month, "2026-11");
+  assert.equal(tenantStatement.totalMicros, "42000000");
+
+  // 6. GET /api/v1/tenant/apps/fyrafilebox/capacity
+  const tenantCapacity = await client.commerce.getTenantFileBoxCapacity(workspaceId);
+  assert.equal(tenantCapacity.quotaBytes, "500000000000");
+  assert.equal(tenantCapacity.grants.length, 1);
+
+  // 7. GET /api/v1/platform/commerce/overview
+  const platOverview = await client.commerce.getPlatformCommerceOverview();
+  assert.equal(platOverview.lockedByHostConfig, false);
+  assert.equal(platOverview.recentOrderStats.total, 14);
+  assert.equal(platOverview.stepUpStatus.stepUpVerified, true);
+  assert.equal(platOverview.modelPrices[0].inputCreditsPer1k, 1000);
+
+  // 8. GET /api/v1/platform/commerce/orders
+  const platOrders = await client.commerce.listPlatformCommerceOrders({
+    tenantId,
+    product: "fyraconvert",
+    status: "pending",
+    limit: 25,
+    offset: 5,
+  });
+  assert.equal(platOrders.total, 1);
+  assert.equal(platOrders.items[0].productKey, "fyraconvert");
+
+  // 9. POST /api/v1/platform/tenants/{tenantId}/ai-credits/top-up (body totpCode & header stepUpTotpHeader)
+  const topUpBodyTotp = await client.commerce.topUpTenantAiCredits(tenantId, {
+    amountCredits: 50000,
+    contractRef: "TOP-2026",
+    lineRef: "L1",
+    reason: "Q4 prepaid",
+    totpCode: "123456",
+  });
+  assert.equal(topUpBodyTotp.amountCredits, 50000);
+  assert.equal(topUpBodyTotp.alreadyPosted, false);
+
+  const topUpHeaderTotp = await client.commerce.topUpTenantAiCredits(tenantId, {
+    amountCredits: 25000,
+    appKey: "fyraconvert",
+    contractRef: "TOP-2026",
+    lineRef: "L2",
+    stepUpTotpHeader: "654321",
+  });
+  assert.equal(topUpHeaderTotp.credits, 25000);
+
+  // 10. POST /api/v1/platform/tenants/{tenantId}/token-pack-offers (options stepUpTotpHeader)
+  const offerRes = await client.commerce.registerPlatformTokenPackOffer(
+    tenantId,
+    {
+      scope: "workspace",
+      workspaceId,
+      delegatedUserId: 701,
+      deploymentRef: "deepseek-chat",
+      tokens: 500000,
+      priceCnyFen: 8800,
+      contractRef: "WTP-2026",
+      lineRef: "L1",
+      acceptBefore: "2026-12-31T00:00:00Z",
+      effectiveStartsAt: "2026-12-08T00:00:00Z",
+      effectiveEndsAt: "2027-01-08T00:00:00Z",
+    },
+    { stepUpTotpHeader: "778899" }
+  );
+  assert.equal(offerRes.scope, "workspace");
+  assert.equal(offerRes.workspaceId, workspaceId);
+
+  // 11. GET /api/v1/platform/ai-credits/model-prices
+  const prices = await client.commerce.listPlatformModelPrices({ tenantId, appKey: "fyraconvert" });
+  assert.equal(prices.items.length, 1);
+  assert.equal(prices.items[0].deploymentRef, deploymentRef);
+
+  // 12. PUT /api/v1/platform/ai-credits/model-prices/{deploymentRef} (URL encoding + stepUpTotpHeader)
+  const upsertedPrice = await client.commerce.upsertPlatformModelPrice(deploymentRef, {
+    tenantId,
+    inputCreditsPer1k: 2000,
+    outputCreditsPer1k: 6000,
+    reason: "2026 Q4 rate card",
+    stepUpTotpHeader: "990011",
+  });
+  assert.equal(upsertedPrice.inputCreditsPerToken, 2);
+  assert.equal(upsertedPrice.outputCreditsPerToken, 6);
+  assert.equal(upsertedPrice.alreadyPosted, false);
+
+  // Error propagation checks across commerce endpoints
+  await assert.rejects(
+    () => client.commerce.getMyEntitlements({ workspaceId: foreignWsId }),
+    (err) => err instanceof FyraxbaseApiError && err.status === 403 && err.code === "workspace_access_denied"
+  );
+  await assert.rejects(
+    () => client.commerce.getTenantFileBoxCapacity(foreignWsId),
+    (err) => err instanceof FyraxbaseApiError && err.status === 404 && err.code === "workspace_not_found"
+  );
+  await assert.rejects(
+    () =>
+      client.commerce.topUpTenantAiCredits(tenantId, {
+        amountCredits: 1000,
+        contractRef: "TOP-NO-TOTP",
+        lineRef: "L1",
+      }),
+    (err) =>
+      err instanceof FyraxbaseApiError &&
+      err.status === 403 &&
+      err.code === "step_up_totp_required" &&
+      err.details?.stepUpRequired === true
+  );
+  await assert.rejects(
+    () =>
+      client.commerce.topUpTenantAiCredits(tenantId, {
+        amountCredits: 1000,
+        contractRef: "CONFLICT-REF",
+        lineRef: "L1",
+        totpCode: "123456",
+      }),
+    (err) => err instanceof FyraxbaseApiError && err.status === 409 && err.code === "credit_idempotency_conflict"
+  );
+  await assert.rejects(
+    () =>
+      client.commerce.upsertPlatformModelPrice(deploymentRef, {
+        tenantId,
+        inputCreditsPer1k: 1000,
+        outputCreditsPer1k: 3000,
+        reason: "leaked sk-1234567890",
+      }),
+    (err) => err instanceof FyraxbaseApiError && err.status === 400 && err.code === "secret_rejected"
+  );
+
+  // Verify exact HTTP methods, URLs, path encoding, and query strings for all 12 methods
+  assert.deepEqual(
+    calls.slice(0, 14).map((c) => `${c.method} ${c.path}`),
+    [
+      "GET /api/v1/me/entitlements",
+      `GET /api/v1/me/entitlements?workspaceId=${workspaceId}`,
+      `GET /api/v1/me/orders?product=token_pack&status=available&workspaceId=${workspaceId}&includeWorkspace=true&limit=20&offset=10`,
+      "GET /api/v1/tenant/ai-credits/balance?appKey=fyraconvert",
+      "GET /api/v1/tenant/ai-credits/charges?limit=50&appKey=fyraconvert",
+      "GET /api/v1/tenant/ai-credits/monthly-statement?month=2026-11&limit=30&offset=10",
+      `GET /api/v1/tenant/apps/fyrafilebox/capacity?workspaceId=${workspaceId}`,
+      "GET /api/v1/platform/commerce/overview",
+      `GET /api/v1/platform/commerce/orders?tenantId=${tenantId}&product=fyraconvert&status=pending&limit=25&offset=5`,
+      `POST /api/v1/platform/tenants/${tenantId}/ai-credits/top-up`,
+      `POST /api/v1/platform/tenants/${tenantId}/ai-credits/top-up`,
+      `POST /api/v1/platform/tenants/${tenantId}/token-pack-offers`,
+      `GET /api/v1/platform/ai-credits/model-prices?tenantId=${tenantId}&appKey=fyraconvert`,
+      `PUT /api/v1/platform/ai-credits/model-prices/${encodedDeploymentRef}`,
+    ]
+  );
+
+  // Ambient workload headers stripped, platform session scope preserved
+  for (const c of calls.slice(0, 14)) {
+    assert.equal(c.headers["X-Tenant-Id"], undefined);
+    assert.equal(c.headers["X-Workspace-Id"], undefined);
+    assert.equal(c.headers["X-Fyraxbase-Session-Scope"], "platform");
+  }
+
+  // Step-Up TOTP header forwarding & strict JSON body stripping
+  assert.equal(calls[9].body.totpCode, "123456");
+  assert.equal(calls[9].headers["X-Fyra-StepUp-TOTP"], undefined);
+  assert.equal(calls[10].headers["X-Fyra-StepUp-TOTP"], "654321");
+  assert.equal("stepUpTotpHeader" in calls[10].body, false);
+  assert.equal(calls[11].headers["X-Fyra-StepUp-TOTP"], "778899");
+  assert.equal("stepUpTotpHeader" in calls[11].body, false);
+  assert.equal(calls[13].headers["X-Fyra-StepUp-TOTP"], "990011");
+  assert.equal("stepUpTotpHeader" in calls[13].body, false);
+});

@@ -56,6 +56,7 @@ import {
   type AIInferenceRequest,
   type AIModelDeploymentItem,
   type AIModelDeploymentsResponse,
+  type AIModelDiscoveryResult,
   type AIModelRoutePortV1,
   type AIStreamEvent,
   type AppAdminDelegation,
@@ -270,6 +271,28 @@ import {
   type PlatformSystemConfigUpdateInput,
   type PublicPortalCatalogResponse,
   type SystemConfigStepUpOptions,
+  type CommerceStepUpOptions,
+  type CreditBalance,
+  type CreditCharge,
+  type MeEntitlementsQuery,
+  type MeEntitlementsResponse,
+  type MeOrdersQuery,
+  type MeOrdersResponse,
+  type MonthlyStatement,
+  type PlatformCommerceOrdersQuery,
+  type PlatformCommerceOrdersResponse,
+  type PlatformCommerceOverviewResponse,
+  type PlatformModelCreditPrice,
+  type PlatformModelPricesQuery,
+  type PlatformTokenPackOfferResponse,
+  type RegisterPlatformTokenPackOfferInput,
+  type TenantAiCreditsBalanceQuery,
+  type TenantAiCreditsChargesQuery,
+  type TenantMonthlyStatementQuery,
+  type TopUpTenantAiCreditsInput,
+  type TopUpTenantAiCreditsResponse,
+  type UpsertPlatformModelPriceInput,
+  type UpsertPlatformModelPriceResponse,
 } from "./types.js";
 
 function usageWindowQuery(window?: UsageWindow): string {
@@ -1114,6 +1137,10 @@ export class FyraxbaseClient {
       id: string,
       platformScope?: boolean
     ) => Promise<{ ok?: boolean; success?: boolean; latencyMs?: number; message?: string; health?: ProviderHealthReport }>;
+    discoverProviderModels: (
+      id: string,
+      platformScope?: boolean
+    ) => Promise<AIModelDiscoveryResult>;
     activateProviderInstance: (
       id: string,
       expectedVersion?: number,
@@ -1196,6 +1223,41 @@ export class FyraxbaseClient {
     getPublicPortalCatalog: (options?: {
       ifNoneMatch?: string;
     }) => Promise<PublicPortalCatalogResponse>;
+  };
+
+  readonly commerce: {
+    getMyEntitlements: (params?: MeEntitlementsQuery) => Promise<MeEntitlementsResponse>;
+    listMyOrders: (params?: MeOrdersQuery) => Promise<MeOrdersResponse>;
+    getTenantAiCreditsBalance: (params?: TenantAiCreditsBalanceQuery) => Promise<CreditBalance>;
+    listTenantAiCreditsCharges: (
+      params?: TenantAiCreditsChargesQuery
+    ) => Promise<{ items: CreditCharge[] }>;
+    getTenantMonthlyStatement: (
+      params?: TenantMonthlyStatementQuery
+    ) => Promise<MonthlyStatement>;
+    getTenantFileBoxCapacity: (workspaceId: string) => Promise<FileBoxCapacityOverview>;
+    getPlatformCommerceOverview: () => Promise<PlatformCommerceOverviewResponse>;
+    listPlatformCommerceOrders: (
+      params?: PlatformCommerceOrdersQuery
+    ) => Promise<PlatformCommerceOrdersResponse>;
+    topUpTenantAiCredits: (
+      tenantId: string,
+      input: TopUpTenantAiCreditsInput,
+      options?: CommerceStepUpOptions
+    ) => Promise<TopUpTenantAiCreditsResponse>;
+    registerPlatformTokenPackOffer: (
+      tenantId: string,
+      input: RegisterPlatformTokenPackOfferInput,
+      options?: CommerceStepUpOptions
+    ) => Promise<PlatformTokenPackOfferResponse>;
+    listPlatformModelPrices: (
+      params?: PlatformModelPricesQuery
+    ) => Promise<{ items: PlatformModelCreditPrice[] }>;
+    upsertPlatformModelPrice: (
+      deploymentRef: string,
+      input: UpsertPlatformModelPriceInput,
+      options?: CommerceStepUpOptions
+    ) => Promise<UpsertPlatformModelPriceResponse>;
   };
 
   constructor(options: FyraxbaseClientOptions) {
@@ -2954,6 +3016,13 @@ export class FyraxbaseClient {
           undefined,
           platformScope
         ),
+      discoverProviderModels: (id, platformScope = false) =>
+        this.requestJson<AIModelDiscoveryResult>(
+          "POST",
+          `${platformScope ? "/api/v1/platform/provider-instances" : "/api/v1/provider-instances"}/${encodeURIComponent(id)}/discover-models`,
+          undefined,
+          platformScope
+        ),
       activateProviderInstance: (id, expectedVersion = 1, platformScope = false) =>
         this.requestJson<ProviderInstance>(
           "POST",
@@ -3153,6 +3222,155 @@ export class FyraxbaseClient {
           "GET",
           "/api/v1/public/portal-catalog",
           undefined,
+          true,
+          extraHeaders
+        );
+      },
+    };
+
+    this.commerce = {
+      getMyEntitlements: (params) => {
+        const query = new URLSearchParams();
+        if (params?.workspaceId?.trim()) {
+          query.set("workspaceId", params.workspaceId.trim());
+        }
+        const qs = query.size ? `?${query.toString()}` : "";
+        return this.requestJson<MeEntitlementsResponse>(
+          "GET",
+          `/api/v1/me/entitlements${qs}`,
+          undefined,
+          true
+        );
+      },
+      listMyOrders: (params) => {
+        const query = new URLSearchParams();
+        if (params?.product?.trim()) query.set("product", params.product.trim());
+        if (params?.status?.trim()) query.set("status", params.status.trim());
+        if (params?.workspaceId?.trim()) query.set("workspaceId", params.workspaceId.trim());
+        if (params?.includeWorkspace !== undefined) {
+          query.set("includeWorkspace", String(params.includeWorkspace));
+        }
+        if (params?.limit !== undefined) query.set("limit", String(params.limit));
+        if (params?.offset !== undefined) query.set("offset", String(params.offset));
+        const qs = query.size ? `?${query.toString()}` : "";
+        return this.requestJson<MeOrdersResponse>(
+          "GET",
+          `/api/v1/me/orders${qs}`,
+          undefined,
+          true
+        );
+      },
+      getTenantAiCreditsBalance: (params) => {
+        const query = new URLSearchParams();
+        if (params?.appKey?.trim()) query.set("appKey", params.appKey.trim());
+        const qs = query.size ? `?${query.toString()}` : "";
+        return this.requestJson<CreditBalance>(
+          "GET",
+          `/api/v1/tenant/ai-credits/balance${qs}`,
+          undefined,
+          true
+        );
+      },
+      listTenantAiCreditsCharges: (params) => {
+        const query = new URLSearchParams();
+        if (params?.limit !== undefined) query.set("limit", String(params.limit));
+        if (params?.appKey?.trim()) query.set("appKey", params.appKey.trim());
+        const qs = query.size ? `?${query.toString()}` : "";
+        return this.requestJson<{ items: CreditCharge[] }>(
+          "GET",
+          `/api/v1/tenant/ai-credits/charges${qs}`,
+          undefined,
+          true
+        );
+      },
+      getTenantMonthlyStatement: (params) => {
+        const query = new URLSearchParams();
+        if (params?.month?.trim()) query.set("month", params.month.trim());
+        if (params?.limit !== undefined) query.set("limit", String(params.limit));
+        if (params?.offset !== undefined) query.set("offset", String(params.offset));
+        const qs = query.size ? `?${query.toString()}` : "";
+        return this.requestJson<MonthlyStatement>(
+          "GET",
+          `/api/v1/tenant/ai-credits/monthly-statement${qs}`,
+          undefined,
+          true
+        );
+      },
+      getTenantFileBoxCapacity: (workspaceId) => {
+        const query = new URLSearchParams({ workspaceId: workspaceId.trim() });
+        return this.requestJson<FileBoxCapacityOverview>(
+          "GET",
+          `/api/v1/tenant/apps/fyrafilebox/capacity?${query.toString()}`,
+          undefined,
+          true
+        );
+      },
+      getPlatformCommerceOverview: () =>
+        this.requestJson<PlatformCommerceOverviewResponse>(
+          "GET",
+          "/api/v1/platform/commerce/overview",
+          undefined,
+          true
+        ),
+      listPlatformCommerceOrders: (params) => {
+        const query = new URLSearchParams();
+        if (params?.tenantId?.trim()) query.set("tenantId", params.tenantId.trim());
+        if (params?.product?.trim()) query.set("product", params.product.trim());
+        if (params?.status?.trim()) query.set("status", params.status.trim());
+        if (params?.limit !== undefined) query.set("limit", String(params.limit));
+        if (params?.offset !== undefined) query.set("offset", String(params.offset));
+        const qs = query.size ? `?${query.toString()}` : "";
+        return this.requestJson<PlatformCommerceOrdersResponse>(
+          "GET",
+          `/api/v1/platform/commerce/orders${qs}`,
+          undefined,
+          true
+        );
+      },
+      topUpTenantAiCredits: (tenantId, input, options) => {
+        const { stepUpTotpHeader, ...body } = input;
+        const headerCode = (options?.stepUpTotpHeader ?? stepUpTotpHeader)?.trim();
+        const extraHeaders = headerCode ? { "X-Fyra-StepUp-TOTP": headerCode } : undefined;
+        return this.requestJson<TopUpTenantAiCreditsResponse>(
+          "POST",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantId.trim())}/ai-credits/top-up`,
+          body,
+          true,
+          extraHeaders
+        );
+      },
+      registerPlatformTokenPackOffer: (tenantId, input, options) => {
+        const { stepUpTotpHeader, ...body } = input;
+        const headerCode = (options?.stepUpTotpHeader ?? stepUpTotpHeader)?.trim();
+        const extraHeaders = headerCode ? { "X-Fyra-StepUp-TOTP": headerCode } : undefined;
+        return this.requestJson<PlatformTokenPackOfferResponse>(
+          "POST",
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantId.trim())}/token-pack-offers`,
+          body,
+          true,
+          extraHeaders
+        );
+      },
+      listPlatformModelPrices: (params) => {
+        const query = new URLSearchParams();
+        if (params?.tenantId?.trim()) query.set("tenantId", params.tenantId.trim());
+        if (params?.appKey?.trim()) query.set("appKey", params.appKey.trim());
+        const qs = query.size ? `?${query.toString()}` : "";
+        return this.requestJson<{ items: PlatformModelCreditPrice[] }>(
+          "GET",
+          `/api/v1/platform/ai-credits/model-prices${qs}`,
+          undefined,
+          true
+        );
+      },
+      upsertPlatformModelPrice: (deploymentRef, input, options) => {
+        const { stepUpTotpHeader, ...body } = input;
+        const headerCode = (options?.stepUpTotpHeader ?? stepUpTotpHeader)?.trim();
+        const extraHeaders = headerCode ? { "X-Fyra-StepUp-TOTP": headerCode } : undefined;
+        return this.requestJson<UpsertPlatformModelPriceResponse>(
+          "PUT",
+          `/api/v1/platform/ai-credits/model-prices/${encodeURIComponent(deploymentRef.trim())}`,
+          body,
           true,
           extraHeaders
         );
