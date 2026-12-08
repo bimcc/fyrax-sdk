@@ -1,0 +1,47 @@
+{
+  "name": "@fyraopen/fyraslam-sdk",
+  "version": "1.0.0",
+  "description": "Zero-runtime-dependency TypeScript/ESM client SDK for the FyraSLAM capability-first spatial compute service (15 capabilities, OpenAPI 3.1.0, artifacts/releases & HMAC-SHA256 webhooks).",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bimcc/fyrax-sdk.git",
+    "directory": "sdks/fyraslam-ts"
+  },
+  "homepage": "https://github.com/bimcc/fyrax-sdk#readme",
+  "bugs": {
+    "url": "https://git.bimcc.com/fyraopen/fyrax-sdk/-/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/fyraslam-sdk.test.mjs",
+    "prepack": "npm run build"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "typescript": "^5.8.0",
+    "@types/node": "^22.0.0"
+  }
+}

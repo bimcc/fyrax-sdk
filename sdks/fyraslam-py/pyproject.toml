@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fyraslam-sdk"
+version = "1.0.0"
+description = "Zero-dependency Python client SDK for the FyraSLAM capability-first spatial compute service (15 capabilities, OpenAPI 3.1.0, artifacts/releases & HMAC-SHA256 webhooks)."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["fyraslam", "fyra", "3dgs", "slam", "bim", "panorama", "spatial-computing", "sdk"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/bimcc/fyrax-sdk#readme"
+Repository = "https://github.com/bimcc/fyrax-sdk"
+Issues = "https://git.bimcc.com/fyraopen/fyrax-sdk/-/issues"
+
+[tool.setuptools]
+py-modules = ["fyraslam_client"]

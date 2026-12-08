@@ -16,6 +16,7 @@
 | **`FyraXCode Studio`** | AI 低代码应用构建器与可视化画布工作台 | 经由 `FyraX-Web` 门户与统一入口路由接入 | `fyra.mfe.v1`、`rafter.dsh.sse.v1` | — |
 | **`FyraChat`** | 企业级即时通讯（IM）、项目群协作与组织通讯录 | 业务子系统（OIDC + `FyraX-Web` iframe / 铃铛提醒集成） | `FyraX SDK`（OIDC / 模块同步 / 通知推送） | — |
 | **`FyraFileBox`** | 企业云盘、工程图纸与文档知识库 | 业务子系统（OIDC + `FyraX-Web` + `FyraHarness` MCP 集成） | `FyraX SDK`（OIDC / AI Chat SDK / MCP） | — |
+| **`FyraSLAM`** | 空间计算、BIM 稠密对齐、2DGS/3DGS 实景三维重建、全景漫游与 AR 定位包算力服务（15 项无项目强绑定能力与不可变产物/发布数据面） | 统一 HTTPS 入口 `https://fyraslam.bimcc.com`（`/api/v1/compute/*`、`/api/v1/openapi.json`、`/api/v1/ops/releases/*`） | `@fyraopen/fyraslam-sdk`、`fyraslam-sdk`、`contracts/openapi-fyraslam-v1.json`、`examples/fyraslam-client`、`docs/fyraslam-integration-guide.md` | — |
 | **`FyraX SDK`** | 公开开源接入套件与跨团队契约总仓（本仓库 `fyrax-sdk`） | GitLab `fyraopen/fyrax-sdk` / GitHub `bimcc/fyrax-sdk` | 见下表全部公开包与契约 | — |
 
 ---
@@ -31,6 +32,8 @@
 | **`@fyraopen/ai-chat-widget`** | **`v2.0.0`** | `sdks/ai-chat-widget` | GitLab `fyraopen` 公开 npm 源 | 跨框架 `<fyra-ai-chat>` Shadow DOM Web Component 与单脚本 IIFE 包 |
 | **`@fyraopen/desktop-shell`** | **`v2.0.0`** | `sdks/desktop-shell` | GitLab `fyraopen` 公开 npm 源 | 轻量 PC 白标桌面壳 SDK（`FyraX-Desktop-Lite`），零运行时依赖、`electron` 可选 `peerDependency`，含 OS 加密会话存储、Origin 隔离、`fyrax-desktop-lite` CLI 与 `window.fyraDesktop` 桥接契约 |
 | **`github.com/bimcc/fyrax-sdk/sdks/go`** | `v1.x` | `sdks/go` | GitHub 公开 Go Module（无需 Token） | 零依赖 Go 后端集成 SDK（RS256/EdDSA JWKS 验签、租户隔离、30s iframe 验票、模块同步、铃铛提醒、F2 AI SSE） |
+| **`@fyraopen/fyraslam-sdk`** | `v1.0.0` | `sdks/fyraslam-ts` | GitLab `fyraopen` 公开 npm 源（Group `693`，无需 Token）或单文件拷贝 | 零依赖 TypeScript/ESM `FyraSLAM` 空间计算客户端 SDK（15 项能力作业生命周期、OpenAPI 3.1.0、产物/不可变发布下载与 HMAC-SHA256 Webhook 验签） |
+| **`fyraslam-sdk`** | `v1.0.0` | `sdks/fyraslam-py` | `pip install` 仓库子目录（`sdks/fyraslam-py`）或单文件拷贝 `fyraslam_client.py` | 零第三方依赖 Python >= 3.11 `FyraSLAM` 空间计算客户端 SDK（标准库、`from_token_file`、原子流式产物/发布下载与 HMAC-SHA256 Webhook 验签） |
 
 > **跨语言黄金契约向量**：[`contracts/golden-vectors.v1.json`](../contracts/golden-vectors.v1.json) 固化了 `trusted_bff_hmac`（HMAC-SHA256）、`rafter.dsh.sse.v1` 典型事件帧（含 `scope_context_read`）与 `session_archive_patch`（`PATCH /api/dsh/v1/sessions/:id`），并在 JS/TS、Go 与 Dart/Flutter 测试中交叉校验。
 
