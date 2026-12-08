@@ -11,6 +11,8 @@
 
 ---
 
+> **架构总纲（必读第一篇）**：接入 Fyra 生态前请先阅读 **[《Fyra 全生态统一身份、宿主容器协议、分级壳体与 AI 智能体收敛总纲（ADR-011）》](docs/architecture-convergence-charter.md)**——明确全生态唯一登录底座（OIDC + 30s `embed-ticket`，禁止自绘第二套密码登录页）、唯一 `fyra.mfe.v1` 容器超集协议、四档 UI 套件（含 L1.5 `@fyraopen/theme-tokens`）与 8 条工程铁律。
+
 ## 1. 先选接入路线：有 FyraBase 还是无需 FyraBase？
 
 无论你的系统**是否使用 FyraBase 底座**，都可以直接按需消费本仓库公开套件（完整对比、环境变量清单、多语言签名与部署步骤见 **[AI 能力双轨接入权威指南](docs/standalone-ai-integration-guide.md)**）：
