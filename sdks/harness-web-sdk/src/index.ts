@@ -5,6 +5,11 @@ import type {
   HarnessAttachment,
   HarnessAuthHeadersProvider,
   HarnessCancelResponse,
+  HarnessClientToolCall,
+  HarnessClientToolDefinition,
+  HarnessClientToolExecutionClass,
+  HarnessClientToolPolicy,
+  HarnessClientToolRequiredEvent,
   HarnessControllerMessage,
   HarnessControllerSendOptions,
   HarnessControllerState,
@@ -44,6 +49,7 @@ import type {
   StreamChatParams,
   StreamResult,
   StreamRunParams,
+  SubmitToolOutputsParams,
   TrustedBffCanonicalPayload,
   TrustedBffHeaders,
 } from './types.js'
@@ -55,6 +61,13 @@ export type {
   HarnessAttachment,
   HarnessAuthHeadersProvider,
   HarnessCancelResponse,
+  HarnessClientToolAttachment,
+  HarnessClientToolCall,
+  HarnessClientToolDefinition,
+  HarnessClientToolExecutionClass,
+  HarnessClientToolOutput,
+  HarnessClientToolPolicy,
+  HarnessClientToolRequiredEvent,
   HarnessContextProvider,
   HarnessControllerMessage,
   HarnessControllerSendOptions,
@@ -107,6 +120,7 @@ export type {
   StreamChatParams,
   StreamResult,
   StreamRunParams,
+  SubmitToolOutputsParams,
   TrustedBffCanonicalPayload,
   TrustedBffHeaders,
 } from './types.js'
@@ -217,6 +231,405 @@ const BLOCKED_MIMES = new Set<string>([
 
 const DEFAULT_BASE_URL = '/api/dsh/v1'
 const DEFAULT_CREDENTIALS: HarnessCredentialsMode = 'include'
+
+const CLIENT_TOOL_MAX_COUNT = 32
+const CLIENT_TOOL_MAX_SCHEMA_BYTES = 16 * 1024
+const CLIENT_TOOL_MAX_SCHEMA_DEPTH = 8
+const CLIENT_TOOL_MAX_ROUNDS = 12
+const CLIENT_TOOL_MAX_CALLS_PER_ROUND = 4
+const CLIENT_TOOL_MIN_WAIT_TIMEOUT_MS = 5000
+const CLIENT_TOOL_MAX_WAIT_TIMEOUT_MS = 120000
+const CLIENT_TOOL_MAX_OUTPUT_JSON_BYTES = 256 * 1024
+const CLIENT_TOOL_MAX_IMAGE_ATTACHMENTS = 2
+const CLIENT_TOOL_MAX_IMAGE_BYTES = 2 * 1024 * 1024
+const CLIENT_TOOL_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$/
+const CLIENT_TOOL_EXECUTION_CLASSES = new Set<HarnessClientToolExecutionClass>([
+  'read_only',
+  'sandbox_preview',
+])
+const CLIENT_TOOL_IMAGE_DATA_URL_RE = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/
+const IDEMPOTENCY_KEY_RE = /^[\x21-\x7e]{8,128}$/
+const PROTOTYPE_POLLUTION_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype'])
+
+function utf8ByteLength(text: string): number {
+  return new TextEncoder().encode(text).byteLength
+}
+
+function assertNoPrototypePollution(value: unknown, maxDepth?: number, depth = 0): void {
+  if (maxDepth !== undefined && depth > maxDepth) {
+    throw new Error(`invalid_client_tool_schema: nesting depth exceeds maximum of ${maxDepth}.`)
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      assertNoPrototypePollution(item, maxDepth, depth + 1)
+    }
+    return
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      if (PROTOTYPE_POLLUTION_KEYS.has(key)) {
+        throw new Error(`Forbidden prototype pollution key "${key}" detected in client tool payload.`)
+      }
+      assertNoPrototypePollution((value as Record<string, unknown>)[key], maxDepth, depth + 1)
+    }
+  }
+}
+
+function sanitizePlainValue(value: unknown, depth = 0): unknown {
+  if (depth > 16 || value === null || typeof value !== 'object') {
+    return value
+  }
+  if (Array.isArray(value)) {
+    return value.map(item => sanitizePlainValue(item, depth + 1))
+  }
+  const clean: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (PROTOTYPE_POLLUTION_KEYS.has(k)) continue
+    clean[k] = sanitizePlainValue(v, depth + 1)
+  }
+  return clean
+}
+
+function decodeBase64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64)
+  const out = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i)
+  }
+  return out
+}
+
+function hasValidImageMagicBytes(mime: string, bytes: Uint8Array): boolean {
+  if (mime === 'image/png') {
+    return (
+      bytes.length >= 8
+      && bytes[0] === 0x89
+      && bytes[1] === 0x50
+      && bytes[2] === 0x4e
+      && bytes[3] === 0x47
+      && bytes[4] === 0x0d
+      && bytes[5] === 0x0a
+      && bytes[6] === 0x1a
+      && bytes[7] === 0x0a
+    )
+  }
+  if (mime === 'image/jpeg') {
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+  }
+  if (mime === 'image/webp') {
+    return (
+      bytes.length >= 12
+      && bytes[0] === 0x52
+      && bytes[1] === 0x49
+      && bytes[2] === 0x46
+      && bytes[3] === 0x46
+      && bytes[8] === 0x57
+      && bytes[9] === 0x45
+      && bytes[10] === 0x42
+      && bytes[11] === 0x50
+    )
+  }
+  return false
+}
+
+function generateIdempotencyKey(runId: string, round: number): string {
+  const safeRun = runId.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 48) || 'run'
+  const rand = typeof globalThis.crypto?.randomUUID === 'function'
+    ? globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+    : createLocalId('k').replace(/[^A-Za-z0-9]/g, '').slice(0, 16)
+  return `idem-${safeRun}-r${round}-${rand}`
+}
+
+function validateAndSerializeClientTools(
+  tools?: readonly HarnessClientToolDefinition[],
+): readonly Record<string, unknown>[] | undefined {
+  if (!tools || tools.length === 0) return undefined
+  if (tools.length > CLIENT_TOOL_MAX_COUNT) {
+    throw new Error(
+      `client_tools_limit_exceeded: clientTools cannot exceed ${CLIENT_TOOL_MAX_COUNT} definitions (got ${tools.length}).`,
+    )
+  }
+  const seenNames = new Set<string>()
+  const serialized: Record<string, unknown>[] = []
+  for (const tool of tools) {
+    if (!tool || typeof tool !== 'object') {
+      throw new Error('invalid_client_tool: each client tool definition must be an object.')
+    }
+    const name = typeof tool.name === 'string' ? tool.name.trim() : ''
+    if (!CLIENT_TOOL_NAME_RE.test(name)) {
+      throw new Error(`invalid_client_tool_name: "${tool.name}" must match ^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$.`)
+    }
+    const lowerName = name.toLowerCase()
+    if (seenNames.has(lowerName)) {
+      throw new Error(`client_tool_name_duplicate: duplicate client tool name "${name}".`)
+    }
+    seenNames.add(lowerName)
+
+    const description = typeof tool.description === 'string' ? tool.description.trim() : ''
+    if (description.length < 1 || description.length > 1024) {
+      throw new Error(`invalid_client_tool_description: tool "${name}" description must be 1..1024 characters.`)
+    }
+
+    if (!CLIENT_TOOL_EXECUTION_CLASSES.has(tool.execution_class)) {
+      throw new Error(
+        `invalid_client_tool_execution_class: tool "${name}" execution_class must be "read_only" or "sandbox_preview".`,
+      )
+    }
+
+    const schema = tool.parameters ?? tool.input_schema
+    if (!isRecord(schema) || schema.type !== 'object') {
+      throw new Error(
+        `invalid_client_tool_schema: tool "${name}" requires a parameters/input_schema object with type: "object".`,
+      )
+    }
+    assertNoPrototypePollution(schema, CLIENT_TOOL_MAX_SCHEMA_DEPTH)
+    const schemaJson = JSON.stringify(schema)
+    if (utf8ByteLength(schemaJson) > CLIENT_TOOL_MAX_SCHEMA_BYTES) {
+      throw new Error(
+        `client_tool_schema_too_large: tool "${name}" schema exceeds ${CLIENT_TOOL_MAX_SCHEMA_BYTES} bytes (16 KiB).`,
+      )
+    }
+    serialized.push({
+      name,
+      description,
+      execution_class: tool.execution_class,
+      parameters: schema,
+    })
+  }
+  return serialized
+}
+
+function validateAndSerializeClientToolPolicy(
+  policy?: HarnessClientToolPolicy,
+): Record<string, unknown> | undefined {
+  if (!policy) return undefined
+  const out: Record<string, unknown> = {}
+  const maxRounds = policy.max_rounds ?? policy.maxRounds
+  if (maxRounds !== undefined) {
+    if (!Number.isInteger(maxRounds) || maxRounds < 1 || maxRounds > CLIENT_TOOL_MAX_ROUNDS) {
+      throw new Error(
+        `invalid_client_tool_policy: max_rounds must be an integer between 1 and ${CLIENT_TOOL_MAX_ROUNDS}.`,
+      )
+    }
+    out.max_rounds = maxRounds
+  }
+  const maxCalls = policy.max_calls_per_round ?? policy.maxCallsPerRound
+  if (maxCalls !== undefined) {
+    if (!Number.isInteger(maxCalls) || maxCalls < 1 || maxCalls > CLIENT_TOOL_MAX_CALLS_PER_ROUND) {
+      throw new Error(
+        `invalid_client_tool_policy: max_calls_per_round must be an integer between 1 and ${CLIENT_TOOL_MAX_CALLS_PER_ROUND}.`,
+      )
+    }
+    out.max_calls_per_round = maxCalls
+  }
+  const waitTimeoutMs = policy.wait_timeout_ms ?? policy.waitTimeoutMs
+  if (waitTimeoutMs !== undefined) {
+    if (
+      !Number.isInteger(waitTimeoutMs)
+      || waitTimeoutMs < CLIENT_TOOL_MIN_WAIT_TIMEOUT_MS
+      || waitTimeoutMs > CLIENT_TOOL_MAX_WAIT_TIMEOUT_MS
+    ) {
+      throw new Error(
+        `invalid_client_tool_policy: wait_timeout_ms must be an integer between ${CLIENT_TOOL_MIN_WAIT_TIMEOUT_MS} and ${CLIENT_TOOL_MAX_WAIT_TIMEOUT_MS}.`,
+      )
+    }
+    out.wait_timeout_ms = waitTimeoutMs
+  }
+  const allowImages = policy.allow_image_attachments ?? policy.allowImageAttachments
+  if (allowImages !== undefined) {
+    if (typeof allowImages !== 'boolean') {
+      throw new Error('invalid_client_tool_policy: allow_image_attachments must be a boolean.')
+    }
+    out.allow_image_attachments = allowImages
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function validateAndSerializeToolOutputs(params: SubmitToolOutputsParams): {
+  readonly runId: string
+  readonly sessionId: string
+  readonly round: number
+  readonly idempotencyKey: string
+  readonly outputs: readonly Record<string, unknown>[]
+} {
+  const runId = typeof params.runId === 'string' ? params.runId.trim() : ''
+  const sessionId = typeof params.sessionId === 'string' ? params.sessionId.trim() : ''
+  if (!runId) {
+    throw new Error('invalid_request: submitToolOutputs requires a non-empty runId.')
+  }
+  if (!sessionId) {
+    throw new Error('invalid_request: submitToolOutputs requires a non-empty sessionId.')
+  }
+  if (!Number.isInteger(params.round) || params.round < 1 || params.round > CLIENT_TOOL_MAX_ROUNDS) {
+    throw new Error(`invalid_request: round must be an integer between 1 and ${CLIENT_TOOL_MAX_ROUNDS}.`)
+  }
+  if (!Array.isArray(params.outputs) || params.outputs.length === 0) {
+    throw new Error('invalid_tool_call_ids: outputs must be a non-empty array.')
+  }
+
+  const idempotencyKey = params.idempotencyKey !== undefined
+    ? String(params.idempotencyKey).trim()
+    : generateIdempotencyKey(runId, params.round)
+  if (!IDEMPOTENCY_KEY_RE.test(idempotencyKey)) {
+    throw new Error(
+      'missing_idempotency_key: Idempotency-Key must be 8..128 printable ASCII characters.',
+    )
+  }
+
+  let totalAttachments = 0
+  const outputsForBudget: Record<string, unknown>[] = []
+  const serializedOutputs: Record<string, unknown>[] = []
+
+  for (const item of params.outputs) {
+    if (!item || typeof item !== 'object') {
+      throw new Error('invalid_tool_call_ids: each output item must be an object.')
+    }
+    const callId = typeof item.call_id === 'string' ? item.call_id.trim() : ''
+    const name = typeof item.name === 'string' ? item.name.trim() : ''
+    if (!callId || !name || typeof item.ok !== 'boolean') {
+      throw new Error('invalid_tool_call_ids: each output must include call_id, name, and boolean ok.')
+    }
+    if (item.output !== undefined) {
+      assertNoPrototypePollution(item.output)
+    }
+
+    const serializedAttachments: Record<string, unknown>[] = []
+    const budgetAttachments: Record<string, unknown>[] = []
+    if (item.attachments !== undefined) {
+      if (!Array.isArray(item.attachments)) {
+        throw new Error('unsupported_attachment_mime: attachments must be an array.')
+      }
+      for (const att of item.attachments) {
+        totalAttachments += 1
+        if (totalAttachments > CLIENT_TOOL_MAX_IMAGE_ATTACHMENTS) {
+          throw new Error(
+            `too_many_attachments: at most ${CLIENT_TOOL_MAX_IMAGE_ATTACHMENTS} image attachments are allowed per round.`,
+          )
+        }
+        const mime = typeof att.mime_type === 'string' ? att.mime_type.trim().toLowerCase() : ''
+        if (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/webp') {
+          throw new Error(
+            `unsupported_attachment_mime: "${att.mime_type}" is not allowed; only image/png, image/jpeg, image/webp are supported.`,
+          )
+        }
+        const dataUrl = typeof att.data_url === 'string' ? att.data_url.trim() : ''
+        const match = CLIENT_TOOL_IMAGE_DATA_URL_RE.exec(dataUrl)
+        if (!match || match[1].toLowerCase() !== mime) {
+          throw new Error(
+            `unsupported_attachment_mime: attachment "${att.name}" data_url must be base64 matching ${mime}.`,
+          )
+        }
+        let decoded: Uint8Array
+        try {
+          decoded = decodeBase64ToBytes(match[2])
+        } catch {
+          throw new Error(`unsupported_attachment_mime: attachment "${att.name}" contains invalid base64.`)
+        }
+        if (
+          decoded.byteLength > CLIENT_TOOL_MAX_IMAGE_BYTES
+          || (typeof att.size_bytes === 'number' && att.size_bytes > CLIENT_TOOL_MAX_IMAGE_BYTES)
+        ) {
+          throw new Error(
+            `attachment_too_large: attachment "${att.name}" exceeds 2 MiB (${CLIENT_TOOL_MAX_IMAGE_BYTES} bytes).`,
+          )
+        }
+        if (!hasValidImageMagicBytes(mime, decoded)) {
+          throw new Error(
+            `unsupported_attachment_mime: attachment "${att.name}" file header magic bytes do not match ${mime}.`,
+          )
+        }
+        const meta: Record<string, unknown> = {
+          name: String(att.name ?? '').trim() || 'viewport.png',
+          mime_type: mime,
+          size_bytes: typeof att.size_bytes === 'number' && att.size_bytes > 0 ? att.size_bytes : decoded.byteLength,
+          ...(typeof att.width === 'number' ? { width: att.width } : {}),
+          ...(typeof att.height === 'number' ? { height: att.height } : {}),
+        }
+        budgetAttachments.push(meta)
+        serializedAttachments.push({ ...meta, data_url: dataUrl })
+      }
+    }
+
+    const baseOut: Record<string, unknown> = {
+      call_id: callId,
+      name,
+      ok: item.ok,
+      ...(item.output !== undefined ? { output: item.output } : {}),
+      ...(typeof item.error === 'string' && item.error.length > 0 ? { error: item.error } : {}),
+      ...(typeof item.duration_ms === 'number' ? { duration_ms: item.duration_ms } : {}),
+    }
+    outputsForBudget.push(
+      budgetAttachments.length > 0 ? { ...baseOut, attachments: budgetAttachments } : baseOut,
+    )
+    serializedOutputs.push(
+      serializedAttachments.length > 0 ? { ...baseOut, attachments: serializedAttachments } : baseOut,
+    )
+  }
+
+  const structuredBytes = utf8ByteLength(JSON.stringify(outputsForBudget))
+  if (structuredBytes > CLIENT_TOOL_MAX_OUTPUT_JSON_BYTES) {
+    throw new Error(
+      `tool_output_too_large: structured outputs JSON (${structuredBytes} B) exceeds 256 KiB (${CLIENT_TOOL_MAX_OUTPUT_JSON_BYTES} B).`,
+    )
+  }
+
+  return {
+    runId,
+    sessionId,
+    round: params.round,
+    idempotencyKey,
+    outputs: serializedOutputs,
+  }
+}
+
+function normalizeClientToolRequiredEvent(
+  data: Record<string, unknown>,
+  fallbackRunId?: string,
+  fallbackSessionId?: string,
+): HarnessClientToolRequiredEvent | undefined {
+  const runId = readStringField(data, 'run_id', 'runId') ?? fallbackRunId ?? ''
+  const sessionId = readStringField(data, 'session_id', 'sessionId') ?? fallbackSessionId ?? ''
+  const round = typeof data.round === 'number' && Number.isInteger(data.round) ? data.round : 1
+  const maxRounds = typeof data.max_rounds === 'number'
+    ? data.max_rounds
+    : (typeof data.maxRounds === 'number' ? data.maxRounds : 6)
+  const expiresAt = readStringField(data, 'expires_at', 'expiresAt') ?? ''
+  const resumeEndpoint = readStringField(data, 'resume_endpoint', 'resumeEndpoint')
+    ?? (runId ? `/api/dsh/v1/runs/${encodeURIComponent(runId)}/tool-outputs` : '')
+  if (!runId || !Array.isArray(data.calls)) return undefined
+
+  const calls: HarnessClientToolCall[] = []
+  for (const rawCall of data.calls) {
+    if (!isRecord(rawCall)) continue
+    const callId = readStringField(rawCall, 'call_id', 'callId')
+    const name = readStringField(rawCall, 'name', 'tool_name', 'toolName')
+    if (!callId || !name) continue
+    const rawClass = readStringField(rawCall, 'execution_class', 'executionClass')
+    const executionClass: HarnessClientToolExecutionClass = rawClass === 'sandbox_preview'
+      ? 'sandbox_preview'
+      : 'read_only'
+    const sanitizedArgs = isRecord(rawCall.arguments)
+      ? (sanitizePlainValue(rawCall.arguments) as Record<string, unknown>)
+      : {}
+    calls.push({
+      call_id: callId,
+      name,
+      arguments: sanitizedArgs,
+      execution_class: executionClass,
+    })
+  }
+  if (calls.length === 0) return undefined
+
+  return {
+    run_id: runId,
+    session_id: sessionId,
+    round,
+    max_rounds: maxRounds,
+    expires_at: expiresAt,
+    resume_endpoint: resumeEndpoint,
+    calls,
+  }
+}
 
 let localIdCounter = 0
 
@@ -876,6 +1289,7 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
     readonly onToolCall?: (trace: HarnessToolTrace) => void
     readonly onToolResult?: (trace: HarnessToolTrace) => void
     readonly onProposal?: (proposal: HarnessProposal) => void
+    readonly onClientToolRequired?: (event: HarnessClientToolRequiredEvent) => void
   }): Promise<StreamResult> => {
     const fetchFn = resolveFetch()
     const resolvedHeaders = await buildHeaders(opts.headers, opts.appId, 'text/event-stream', true)
@@ -908,6 +1322,9 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
     let cancelled = Boolean(opts.signal?.aborted)
     let proposal: HarnessProposal | undefined
     let session: HarnessSessionDetail | undefined
+    let awaitingClientTools = false
+    let pendingClientTools: HarnessClientToolRequiredEvent | undefined
+    let clientToolRounds: number | undefined
     let streamError: string | undefined
 
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
@@ -991,16 +1408,28 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
           const existing = traceMap.get(callId)
           const okFlag = data.ok !== false
           const traceSummary = readStringField(data, 'title', 'summary')
+          const stripped = data.attachments_stripped === true || data.attachmentsStripped === true
           const trace: HarnessToolTrace = {
             callId,
             toolName: existing?.toolName ?? toolName,
             status: okFlag ? 'completed' : 'failed',
             readOnly: existing?.readOnly ?? true,
             ...(traceSummary ? { summary: traceSummary } : {}),
+            ...(stripped ? { attachmentsStripped: true } : {}),
             data,
           }
           traceMap.set(callId, trace)
           opts.onToolResult?.(trace)
+          break
+        }
+        case 'client_tool.required': {
+          const parsedRequired = normalizeClientToolRequiredEvent(data, runId, opts.sessionId)
+          if (parsedRequired) {
+            if (!runId) runId = parsedRequired.run_id
+            awaitingClientTools = true
+            pendingClientTools = parsedRequired
+            opts.onClientToolRequired?.(parsedRequired)
+          }
           break
         }
         case 'proposal.ready': {
@@ -1017,6 +1446,10 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         case 'done': {
           const replyText = readStringField(data, 'reply_zh', 'reply')
           if (replyText) doneReplyText = replyText
+          const roundsRaw = data.client_tool_rounds ?? data.clientToolRounds
+          if (typeof roundsRaw === 'number' && Number.isInteger(roundsRaw) && roundsRaw >= 0) {
+            clientToolRounds = roundsRaw
+          }
           const parsedSession = normalizeSessionDetail(data.session)
           if (parsedSession) session = parsedSession
           break
@@ -1057,6 +1490,9 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       ...(model ? { model } : {}),
       text: finalText,
       cancelled,
+      ...(awaitingClientTools ? { awaitingClientTools: true } : {}),
+      ...(pendingClientTools ? { pendingClientTools } : {}),
+      ...(clientToolRounds !== undefined ? { clientToolRounds } : {}),
       toolTraces: [...traceMap.values()],
       ...(proposal ? { proposal } : {}),
       ...(session ? { session } : {}),
@@ -1184,6 +1620,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
     async streamChat(params: StreamChatParams): Promise<StreamResult> {
       assertSafeBrowserHeaders(params.headers)
       const wireAttachments = validateAttachmentsOrThrow(params.attachments)
+      const wireClientTools = validateAndSerializeClientTools(params.clientTools)
+      const wireClientToolPolicy = validateAndSerializeClientToolPolicy(params.clientToolPolicy)
       const activeContext = await resolveContext(params.activeAppContext)
       const wireContext = serializeActiveAppContext(activeContext)
       const wireScopeContext = await resolveScopeContext(params.scopeContext)
@@ -1208,6 +1646,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(wireScopeContext ? { scope_context: wireScopeContext } : {}),
         ...(wireWorkspaceContext ? { workspace_context: wireWorkspaceContext } : {}),
         ...(wireAttachments ? { attachments: wireAttachments } : {}),
+        ...(wireClientTools ? { client_tools: wireClientTools } : {}),
+        ...(wireClientToolPolicy ? { client_tool_policy: wireClientToolPolicy } : {}),
       }
 
       return await executeStreamRequest({
@@ -1221,6 +1661,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(params.onDelta ? { onDelta: params.onDelta } : {}),
         ...(params.onToolCall ? { onToolCall: params.onToolCall } : {}),
         ...(params.onToolResult ? { onToolResult: params.onToolResult } : {}),
+        ...(params.onProposal ? { onProposal: params.onProposal } : {}),
+        ...(params.onClientToolRequired ? { onClientToolRequired: params.onClientToolRequired } : {}),
       })
     },
 
@@ -1231,6 +1673,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
     async streamRun(params: StreamRunParams): Promise<StreamResult> {
       assertSafeBrowserHeaders(params.headers)
       const wireAttachments = validateAttachmentsOrThrow(params.attachments)
+      const wireClientTools = validateAndSerializeClientTools(params.clientTools)
+      const wireClientToolPolicy = validateAndSerializeClientToolPolicy(params.clientToolPolicy)
       const activeContext = await resolveContext(params.activeAppContext)
       const wireContext = serializeActiveAppContext(activeContext)
       const wireScopeContext = await resolveScopeContext(params.scopeContext)
@@ -1259,6 +1703,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(wireScopeContext ? { scope_context: wireScopeContext } : {}),
         ...(wireWorkspaceContext ? { workspace_context: wireWorkspaceContext } : {}),
         ...(wireAttachments ? { attachments: wireAttachments } : {}),
+        ...(wireClientTools ? { client_tools: wireClientTools } : {}),
+        ...(wireClientToolPolicy ? { client_tool_policy: wireClientToolPolicy } : {}),
       }
 
       return await executeStreamRequest({
@@ -1273,6 +1719,37 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(params.onToolCall ? { onToolCall: params.onToolCall } : {}),
         ...(params.onToolResult ? { onToolResult: params.onToolResult } : {}),
         ...(params.onProposal ? { onProposal: params.onProposal } : {}),
+        ...(params.onClientToolRequired ? { onClientToolRequired: params.onClientToolRequired } : {}),
+      })
+    },
+
+    async submitToolOutputs(params: SubmitToolOutputsParams): Promise<StreamResult> {
+      assertSafeBrowserHeaders(params.headers)
+      const validated = validateAndSerializeToolOutputs(params)
+      const effectiveAppId = params.appId?.trim() || defaultAppId
+      const mergedHeaders: Record<string, string> = {
+        ...(params.headers ?? {}),
+        'Idempotency-Key': validated.idempotencyKey,
+      }
+      assertSafeBrowserHeaders(mergedHeaders)
+
+      return await executeStreamRequest({
+        endpointPath: `/runs/${encodeURIComponent(validated.runId)}/tool-outputs`,
+        sessionId: validated.sessionId,
+        payload: {
+          session_id: validated.sessionId,
+          round: validated.round,
+          outputs: validated.outputs,
+        },
+        ...(effectiveAppId ? { appId: effectiveAppId } : {}),
+        headers: mergedHeaders,
+        ...(params.signal ? { signal: params.signal } : {}),
+        ...(params.onEvent ? { onEvent: params.onEvent } : {}),
+        ...(params.onDelta ? { onDelta: params.onDelta } : {}),
+        ...(params.onToolCall ? { onToolCall: params.onToolCall } : {}),
+        ...(params.onToolResult ? { onToolResult: params.onToolResult } : {}),
+        ...(params.onProposal ? { onProposal: params.onProposal } : {}),
+        ...(params.onClientToolRequired ? { onClientToolRequired: params.onClientToolRequired } : {}),
       })
     },
 
@@ -1414,6 +1891,7 @@ export function createHarnessSessionController(
   const listeners = new Set<(state: HarnessControllerState) => void>()
 
   let activeAbortController: AbortController | null = null
+  let activeAssistantId: string | null = null
   let state: HarnessControllerState = {
     sessionId: options.initialSessionId?.trim() || createLocalId('sess'),
     ...(options.appId ? { appId: options.appId } : {}),
@@ -1424,6 +1902,8 @@ export function createHarnessSessionController(
     proposals: [],
     streaming: false,
     activeRunId: null,
+    awaitingClientTools: false,
+    pendingClientTools: null,
     error: null,
   }
 
@@ -1451,20 +1931,25 @@ export function createHarnessSessionController(
   }
 
   const stop = async (reason?: string): Promise<void> => {
-    const runIdToCancel = state.activeRunId
+    const runIdToCancel = state.activeRunId ?? state.pendingClientTools?.run_id ?? null
+    const wasAwaitingClientTools = Boolean(state.awaitingClientTools)
     if (activeAbortController) {
       activeAbortController.abort()
       activeAbortController = null
     }
+    activeAssistantId = null
     publish({
       ...state,
       streaming: false,
       activeRunId: null,
+      awaitingClientTools: false,
+      pendingClientTools: null,
       messages: state.messages.map(msg => (msg.streaming ? { ...msg, streaming: false } : msg)),
     })
     if (runIdToCancel) {
       try {
-        await client.cancelRun(runIdToCancel, reason)
+        const cancelReason = reason ?? (wasAwaitingClientTools ? 'user_stopped' : undefined)
+        await client.cancelRun(runIdToCancel, cancelReason)
       } catch {
         // Best-effort remote cancellation after local abort.
       }
@@ -1497,7 +1982,7 @@ export function createHarnessSessionController(
     },
 
     async switchSession(sessionId: string): Promise<HarnessSessionDetail> {
-      if (state.streaming) {
+      if (state.streaming || state.awaitingClientTools) {
         await stop('Switched session')
       }
       const detail = await client.getSession(sessionId)
@@ -1512,6 +1997,8 @@ export function createHarnessSessionController(
         toolTraces: [],
         streaming: false,
         activeRunId: null,
+        awaitingClientTools: false,
+        pendingClientTools: null,
         error: null,
       })
       return detail
@@ -1522,7 +2009,7 @@ export function createHarnessSessionController(
       if (trimmed.length === 0 && (!opts.attachments || opts.attachments.length === 0)) {
         throw new Error('Message content or at least one attachment is required.')
       }
-      if (state.streaming) {
+      if (state.streaming || state.awaitingClientTools) {
         await stop('Superseded by new turn')
       }
 
@@ -1547,6 +2034,7 @@ export function createHarnessSessionController(
 
       const controller = new AbortController()
       activeAbortController = controller
+      activeAssistantId = assistantId
 
       publish({
         ...state,
@@ -1554,6 +2042,8 @@ export function createHarnessSessionController(
         toolTraces: [],
         streaming: true,
         activeRunId: null,
+        awaitingClientTools: false,
+        pendingClientTools: null,
         error: null,
       })
 
@@ -1591,6 +2081,16 @@ export function createHarnessSessionController(
         publish({ ...state, proposals: nextProposals, messages: nextMessages })
       }
 
+      const onClientToolRequired = (reqEvent: HarnessClientToolRequiredEvent): void => {
+        publish({
+          ...state,
+          activeRunId: reqEvent.run_id,
+          awaitingClientTools: true,
+          pendingClientTools: reqEvent,
+        })
+        opts.onClientToolRequired?.(reqEvent)
+      }
+
       const effectivePageId = opts.pageId ?? options.pageId
       const effectiveAppId = opts.appId ?? state.appId
       const effectivePresetId = opts.agentPresetId ?? state.agentPresetId
@@ -1612,12 +2112,15 @@ export function createHarnessSessionController(
             ...(opts.scopeContext !== undefined ? { scopeContext: opts.scopeContext } : {}),
             ...(opts.workspaceContext !== undefined ? { workspaceContext: opts.workspaceContext } : {}),
             ...(opts.attachments ? { attachments: opts.attachments } : {}),
+            ...(opts.clientTools ? { clientTools: opts.clientTools } : {}),
+            ...(opts.clientToolPolicy ? { clientToolPolicy: opts.clientToolPolicy } : {}),
             signal: controller.signal,
             onEvent,
             onDelta,
             onToolCall: onToolUpdate,
             onToolResult: onToolUpdate,
             onProposal,
+            onClientToolRequired,
           })
           : await client.streamChat({
             sessionId: state.sessionId,
@@ -1632,15 +2135,24 @@ export function createHarnessSessionController(
             ...(opts.scopeContext !== undefined ? { scopeContext: opts.scopeContext } : {}),
             ...(opts.workspaceContext !== undefined ? { workspaceContext: opts.workspaceContext } : {}),
             ...(opts.attachments ? { attachments: opts.attachments } : {}),
+            ...(opts.clientTools ? { clientTools: opts.clientTools } : {}),
+            ...(opts.clientToolPolicy ? { clientToolPolicy: opts.clientToolPolicy } : {}),
             signal: controller.signal,
             onEvent,
             onDelta,
             onToolCall: onToolUpdate,
             onToolResult: onToolUpdate,
+            onProposal,
+            onClientToolRequired,
           })
 
         if (activeAbortController === controller) {
           activeAbortController = null
+        }
+
+        const isAwaiting = Boolean(result.awaitingClientTools && result.pendingClientTools && !result.cancelled)
+        if (!isAwaiting && activeAssistantId === assistantId) {
+          activeAssistantId = null
         }
 
         const finalizedMessages = state.messages.map((msg): HarnessControllerMessage => {
@@ -1648,7 +2160,7 @@ export function createHarnessSessionController(
           return {
             ...msg,
             content: msg.content.length > 0 ? msg.content : result.text,
-            streaming: false,
+            streaming: isAwaiting,
             ...(result.operationId ? { operationId: result.operationId } : {}),
             ...(result.engine ? { engine: result.engine } : {}),
             ...(result.proposal ? { proposal: result.proposal } : {}),
@@ -1659,13 +2171,18 @@ export function createHarnessSessionController(
           ...state,
           messages: finalizedMessages,
           streaming: false,
-          activeRunId: null,
+          activeRunId: isAwaiting ? (result.runId ?? result.pendingClientTools?.run_id ?? null) : null,
+          awaitingClientTools: isAwaiting,
+          pendingClientTools: isAwaiting ? (result.pendingClientTools ?? null) : null,
           error: null,
         })
         return result
       } catch (err: unknown) {
         if (activeAbortController === controller) {
           activeAbortController = null
+        }
+        if (activeAssistantId === assistantId) {
+          activeAssistantId = null
         }
         const errorMessage = err instanceof Error ? err.message : String(err)
         const finalizedMessages = state.messages.map(msg =>
@@ -1676,6 +2193,130 @@ export function createHarnessSessionController(
           messages: finalizedMessages,
           streaming: false,
           activeRunId: null,
+          awaitingClientTools: false,
+          pendingClientTools: null,
+          error: controller.signal.aborted ? null : errorMessage,
+        })
+        throw err
+      }
+    },
+
+    async submitToolOutputs(
+      params: Omit<SubmitToolOutputsParams, 'sessionId'> & { readonly sessionId?: string },
+    ): Promise<StreamResult> {
+      const controller = new AbortController()
+      activeAbortController = controller
+      const targetAssistantId = activeAssistantId
+        ?? [...state.messages].reverse().find(m => m.role === 'assistant')?.id
+        ?? null
+
+      publish({
+        ...state,
+        streaming: true,
+        activeRunId: params.runId,
+        awaitingClientTools: false,
+        pendingClientTools: null,
+        error: null,
+      })
+
+      const onDelta = (delta: string): void => {
+        if (targetAssistantId) {
+          updateAssistantMessage(targetAssistantId, msg => ({
+            ...msg,
+            content: `${msg.content}${delta}`,
+          }))
+        }
+        params.onDelta?.(delta)
+      }
+
+      const onToolUpdate = (trace: HarnessToolTrace): void => {
+        const nextTraces = upsertTrace(state.toolTraces, trace)
+        const nextMessages = targetAssistantId
+          ? state.messages.map(msg =>
+            msg.id === targetAssistantId
+              ? { ...msg, toolTraces: upsertTrace(msg.toolTraces ?? [], trace) }
+              : msg,
+          )
+          : state.messages
+        publish({ ...state, toolTraces: nextTraces, messages: nextMessages })
+      }
+
+      const onProposal = (proposal: HarnessProposal): void => {
+        const nextProposals = [...state.proposals.filter(p => p.proposalId !== proposal.proposalId), proposal]
+        const nextMessages = targetAssistantId
+          ? state.messages.map(msg => (msg.id === targetAssistantId ? { ...msg, proposal } : msg))
+          : state.messages
+        publish({ ...state, proposals: nextProposals, messages: nextMessages })
+        params.onProposal?.(proposal)
+      }
+
+      const onClientToolRequired = (reqEvent: HarnessClientToolRequiredEvent): void => {
+        publish({
+          ...state,
+          activeRunId: reqEvent.run_id,
+          awaitingClientTools: true,
+          pendingClientTools: reqEvent,
+        })
+        params.onClientToolRequired?.(reqEvent)
+      }
+
+      try {
+        const result = await client.submitToolOutputs({
+          ...params,
+          sessionId: params.sessionId ?? state.sessionId,
+          signal: params.signal ?? controller.signal,
+          onDelta,
+          onToolCall: trace => {
+            onToolUpdate(trace)
+            params.onToolCall?.(trace)
+          },
+          onToolResult: trace => {
+            onToolUpdate(trace)
+            params.onToolResult?.(trace)
+          },
+          onProposal,
+          onClientToolRequired,
+        })
+        if (activeAbortController === controller) {
+          activeAbortController = null
+        }
+        const isAwaiting = Boolean(result.awaitingClientTools && result.pendingClientTools && !result.cancelled)
+        if (!isAwaiting) {
+          activeAssistantId = null
+        }
+        const finalizedMessages = targetAssistantId
+          ? state.messages.map((msg): HarnessControllerMessage => {
+            if (msg.id !== targetAssistantId) return msg
+            return {
+              ...msg,
+              content: msg.content.length > 0 ? msg.content : result.text,
+              streaming: isAwaiting,
+              ...(result.proposal ? { proposal: result.proposal } : {}),
+            }
+          })
+          : state.messages
+        publish({
+          ...state,
+          messages: finalizedMessages,
+          streaming: false,
+          activeRunId: isAwaiting ? (result.runId ?? result.pendingClientTools?.run_id ?? null) : null,
+          awaitingClientTools: isAwaiting,
+          pendingClientTools: isAwaiting ? (result.pendingClientTools ?? null) : null,
+          error: null,
+        })
+        return result
+      } catch (err: unknown) {
+        if (activeAbortController === controller) {
+          activeAbortController = null
+        }
+        activeAssistantId = null
+        const errorMessage = err instanceof Error ? err.message : String(err)
+        publish({
+          ...state,
+          streaming: false,
+          activeRunId: null,
+          awaitingClientTools: false,
+          pendingClientTools: null,
           error: controller.signal.aborted ? null : errorMessage,
         })
         throw err
@@ -1685,7 +2326,7 @@ export function createHarnessSessionController(
     stop,
 
     async clear(): Promise<void> {
-      if (state.streaming) {
+      if (state.streaming || state.awaitingClientTools) {
         await stop('Session cleared')
       }
       await client.deleteSession(state.sessionId)
@@ -1697,6 +2338,8 @@ export function createHarnessSessionController(
         proposals: [],
         streaming: false,
         activeRunId: null,
+        awaitingClientTools: false,
+        pendingClientTools: null,
         error: null,
       })
     },

@@ -1,5 +1,10 @@
 import type {
   HarnessAuthHeadersProvider,
+  HarnessClientToolDefinition,
+  HarnessClientToolExecutor,
+  HarnessClientToolOutput,
+  HarnessClientToolPolicy,
+  HarnessClientToolRequiredPayload,
   HarnessCustomTransport,
 } from '@fyraopen/ai-chat-vue';
 
@@ -53,11 +58,20 @@ export interface WidgetClientLike {
   readonly baseUrl: string;
   streamChat(request: Record<string, unknown>, options?: Record<string, unknown>): AsyncGenerator<unknown>;
   streamRun(request: Record<string, unknown>, options?: Record<string, unknown>): AsyncGenerator<unknown>;
+  submitToolOutputs?(
+    request: Record<string, unknown>,
+    options?: Record<string, unknown>,
+  ): AsyncGenerator<unknown>;
   cancelRun(runId: string, reason?: string, options?: Record<string, unknown>): Promise<unknown>;
 }
 
 export type WidgetAuthHeadersProvider = HarnessAuthHeadersProvider;
 export type WidgetCustomTransport = HarnessCustomTransport;
+export type WidgetClientToolDefinition = HarnessClientToolDefinition;
+export type WidgetClientToolPolicy = HarnessClientToolPolicy;
+export type WidgetClientToolExecutor = HarnessClientToolExecutor;
+export type WidgetClientToolOutput = HarnessClientToolOutput;
+export type WidgetClientToolRequiredEvent = HarnessClientToolRequiredPayload;
 
 export interface WidgetImperativeApi {
   openDrawer: () => void;

@@ -513,3 +513,320 @@ test('8. Cross-language Golden Contract Vectors (contracts/golden-vectors.v1.jso
   assert.equal(patchResult.archived, true)
   assert.equal(patchResult.pinned, true)
 })
+
+test('9. HANDOFF-004 Client-Side Tool Loop: 2-round Golden Vector replay, submitToolOutputs Idempotency-Key, proposal invariants & healthz flag', async () => {
+  const vectorsPath = resolve(PKG_ROOT, '..', '..', 'contracts', 'golden-vectors.v1.json')
+  const vectors = JSON.parse(readFileSync(vectorsPath, 'utf8'))
+  const ctVectors = vectors.client_tool_vectors
+  assert.ok(ctVectors, 'golden-vectors.v1.json must define client_tool_vectors')
+
+  const requiredVectorNames = [
+    'client_tool_two_round_success',
+    'client_tool_name_collision_400',
+    'client_tool_principal_mismatch_403',
+    'client_tool_wait_expired_409',
+    'client_tool_duplicate_round_409',
+    'client_tool_non_vision_graceful_strip',
+    'client_tool_max_rounds_auto_converge',
+    'client_tool_cancel_while_awaiting',
+  ]
+  for (const name of requiredVectorNames) {
+    assert.ok(ctVectors[name], `Missing required golden vector: ${name}`)
+  }
+
+  const gv = ctVectors.client_tool_two_round_success
+  const toRawFrames = frames => frames.map(f => `event: ${f.event}\ndata: ${JSON.stringify(f.data)}\n\n`)
+  const captured = []
+
+  const client = createHarnessWebClient({
+    baseUrl: '/api/dsh/v1',
+    appId: 'fyraspan',
+    fetchImpl: async (url, init) => {
+      const parsedBody = init?.body ? JSON.parse(String(init.body)) : undefined
+      captured.push({ url, method: init?.method ?? 'GET', headers: init?.headers ?? {}, body: parsedBody })
+
+      if (url === '/api/dsh/v1/healthz') {
+        return new Response(
+          JSON.stringify({
+            status: 'ok',
+            service: 'fyraharness',
+            protocol: 'rafter.dsh.sse.v1',
+            mode: 'server',
+            dsh_base_version: '2.1.0',
+            session_store: 'sqlite',
+            client_tool_delegation_supported: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url === gv.step_1_request.path) {
+        return makeTextSseResponse(toRawFrames(gv.step_1_sse_expected.frames))
+      }
+      if (url === gv.step_2_resume_round_1.path && parsedBody?.round === 1) {
+        return makeTextSseResponse(toRawFrames(gv.step_2_resume_round_1.sse_expected_frames))
+      }
+      if (url === gv.step_3_resume_round_2_and_complete.path && parsedBody?.round === 2) {
+        return makeTextSseResponse(toRawFrames(gv.step_3_resume_round_2_and_complete.sse_expected_frames))
+      }
+      return new Response('{}', { status: 404 })
+    },
+  })
+
+  const health = await client.healthz()
+  assert.equal(health.client_tool_delegation_supported, true)
+
+  const requiredEvents = []
+  const round1Pause = await client.streamChat({
+    sessionId: gv.principal.session_id,
+    prompt: gv.step_1_request.body.prompt,
+    agentPresetId: gv.step_1_request.body.agent_preset_id,
+    scopeContext: gv.step_1_request.body.scope_context,
+    clientTools: gv.step_1_request.body.client_tools,
+    clientToolPolicy: gv.step_1_request.body.client_tool_policy,
+    onClientToolRequired: ev => requiredEvents.push(ev),
+  })
+  assert.equal(round1Pause.ok, true)
+  assert.equal(round1Pause.awaitingClientTools, true)
+  assert.equal(round1Pause.pendingClientTools?.round, 1)
+  assert.equal(round1Pause.pendingClientTools?.calls[0]?.name, 'viewer_query_objects')
+  assert.equal(requiredEvents.length, 1)
+
+  // Resume round 1 with explicit Idempotency-Key -> pauses at round 2
+  const round2Pause = await client.submitToolOutputs({
+    runId: round1Pause.pendingClientTools.run_id,
+    sessionId: gv.principal.session_id,
+    round: 1,
+    outputs: gv.step_2_resume_round_1.body.outputs,
+    idempotencyKey: gv.step_2_resume_round_1.headers['Idempotency-Key'],
+  })
+  assert.equal(round2Pause.awaitingClientTools, true)
+  assert.equal(round2Pause.pendingClientTools?.round, 2)
+  assert.equal(round2Pause.pendingClientTools?.calls.length, 2)
+
+  // Resume round 2 with auto-generated Idempotency-Key + PNG attachment -> proposal.ready + run.completed
+  let receivedProposal = null
+  const finalResult = await client.submitToolOutputs({
+    runId: round2Pause.pendingClientTools.run_id,
+    sessionId: gv.principal.session_id,
+    round: 2,
+    outputs: gv.step_3_resume_round_2_and_complete.body.outputs,
+    onProposal: p => {
+      receivedProposal = p
+    },
+  })
+  assert.equal(finalResult.ok, true)
+  assert.equal(finalResult.awaitingClientTools, undefined)
+  assert.equal(finalResult.clientToolRounds, 2)
+  assert.ok(finalResult.proposal)
+  assert.equal(finalResult.proposal.canApply, false)
+  assert.equal(finalResult.proposal.sandboxOnly, true)
+  assert.equal(receivedProposal?.proposalId, 'prop_01JFYRA_SBX_01')
+
+  // Verify explicit + auto-generated Idempotency-Key headers
+  assert.equal(captured[2].headers['Idempotency-Key'], gv.step_2_resume_round_1.headers['Idempotency-Key'])
+  assert.match(captured[3].headers['Idempotency-Key'], /^idem-run_01JFYRA_GV_001-r2-[A-Za-z0-9]+$/)
+})
+
+test('10. HANDOFF-004 preflight guards reject oversized schemas, >32 tools, invalid execution_class, oversized outputs, bad image attachments & provider keys', async () => {
+  let fetchCalled = false
+  const client = createHarnessWebClient({
+    baseUrl: '/api/dsh/v1',
+    fetchImpl: async () => {
+      fetchCalled = true
+      return new Response('{}', { status: 200 })
+    },
+  })
+
+  const makeTool = idx => ({
+    name: `tool_${idx}`,
+    description: 'Safe read-only tool',
+    execution_class: 'read_only',
+    parameters: { type: 'object', properties: {} },
+  })
+
+  // > 32 tools
+  await assert.rejects(
+    () => client.streamChat({
+      sessionId: 's1',
+      prompt: 'hi',
+      clientTools: Array.from({ length: 33 }, (_, i) => makeTool(i)),
+    }),
+    /client_tools_limit_exceeded/,
+  )
+
+  // Schema > 16 KiB
+  await assert.rejects(
+    () => client.streamChat({
+      sessionId: 's1',
+      prompt: 'hi',
+      clientTools: [{
+        name: 'big_schema_tool',
+        description: 'Too big',
+        execution_class: 'read_only',
+        parameters: { type: 'object', properties: { blob: { type: 'string', description: 'x'.repeat(17000) } } },
+      }],
+    }),
+    /client_tool_schema_too_large/,
+  )
+
+  // Invalid execution_class
+  await assert.rejects(
+    () => client.streamChat({
+      sessionId: 's1',
+      prompt: 'hi',
+      clientTools: [{
+        name: 'bad_exec_tool',
+        description: 'Forbidden write class',
+        execution_class: 'direct_write',
+        parameters: { type: 'object', properties: {} },
+      }],
+    }),
+    /invalid_client_tool_execution_class/,
+  )
+
+  // Policy out of range
+  await assert.rejects(
+    () => client.streamChat({
+      sessionId: 's1',
+      prompt: 'hi',
+      clientTools: [makeTool(1)],
+      clientToolPolicy: { max_rounds: 13 },
+    }),
+    /invalid_client_tool_policy/,
+  )
+
+  // Output JSON > 256 KiB
+  await assert.rejects(
+    () => client.submitToolOutputs({
+      runId: 'run-1',
+      sessionId: 's1',
+      round: 1,
+      outputs: [{ call_id: 'c1', name: 'tool_1', ok: true, output: { dump: 'a'.repeat(270_000) } }],
+    }),
+    /tool_output_too_large/,
+  )
+
+  // Non-whitelisted MIME (SVG)
+  await assert.rejects(
+    () => client.submitToolOutputs({
+      runId: 'run-1',
+      sessionId: 's1',
+      round: 1,
+      outputs: [{
+        call_id: 'c1',
+        name: 'capture',
+        ok: true,
+        attachments: [{
+          name: 'xss.svg',
+          mime_type: 'image/svg+xml',
+          size_bytes: 32,
+          data_url: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+        }],
+      }],
+    }),
+    /unsupported_attachment_mime/,
+  )
+
+  // Spoofed PNG magic bytes
+  await assert.rejects(
+    () => client.submitToolOutputs({
+      runId: 'run-1',
+      sessionId: 's1',
+      round: 1,
+      outputs: [{
+        call_id: 'c1',
+        name: 'fake.png',
+        ok: true,
+        attachments: [{
+          name: 'fake.png',
+          mime_type: 'image/png',
+          size_bytes: 16,
+          data_url: 'data:image/png;base64,bm90LWEtcG5nLWZpbGU=',
+        }],
+      }],
+    }),
+    /unsupported_attachment_mime/,
+  )
+
+  // > 2 attachments
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  await assert.rejects(
+    () => client.submitToolOutputs({
+      runId: 'run-1',
+      sessionId: 's1',
+      round: 1,
+      outputs: [{
+        call_id: 'c1',
+        name: 'capture',
+        ok: true,
+        attachments: [
+          { name: 'a.png', mime_type: 'image/png', size_bytes: 68, data_url: tinyPng },
+          { name: 'b.png', mime_type: 'image/png', size_bytes: 68, data_url: tinyPng },
+          { name: 'c.png', mime_type: 'image/png', size_bytes: 68, data_url: tinyPng },
+        ],
+      }],
+    }),
+    /too_many_attachments/,
+  )
+
+  // Provider API key header blocked on submitToolOutputs
+  await assert.rejects(
+    () => client.submitToolOutputs({
+      runId: 'run-1',
+      sessionId: 's1',
+      round: 1,
+      headers: { 'x-deepseek-api-key': 'raw-secret' },
+      outputs: [{ call_id: 'c1', name: 'tool_1', ok: true, output: {} }],
+    }),
+    /Forbidden credential/i,
+  )
+
+  assert.equal(fetchCalled, false, 'Preflight guards must reject before invoking fetch')
+})
+
+test('11. HarnessSessionController retains activeRunId while awaiting client tools and stop() cancels with user_stopped', async () => {
+  const cancelCalls = []
+  const client = createHarnessWebClient({
+    baseUrl: '/api/dsh/v1',
+    fetchImpl: async (url, init) => {
+      if (url === '/api/dsh/v1/sessions/sess-ctrl-ct/chat') {
+        return makeTextSseResponse([
+          'event: run.started\ndata: {"run_id":"run-await-99","session_id":"sess-ctrl-ct"}\n\n',
+          'event: client_tool.required\ndata: {"run_id":"run-await-99","session_id":"sess-ctrl-ct","round":1,"max_rounds":6,"expires_at":"2026-12-08T08:00:00Z","resume_endpoint":"/api/dsh/v1/runs/run-await-99/tool-outputs","calls":[{"call_id":"call_1","name":"viewer_get_overview","arguments":{},"execution_class":"read_only"}]}\n\n',
+        ])
+      }
+      if (url === '/api/dsh/v1/runs/run-await-99/cancel') {
+        cancelCalls.push(JSON.parse(String(init?.body ?? '{}')))
+        return new Response(
+          JSON.stringify({ ok: true, run_id: 'run-await-99', cancelled: true, status: 'cancelled' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 404 })
+    },
+  })
+
+  const controller = createHarnessSessionController({
+    client,
+    initialSessionId: 'sess-ctrl-ct',
+  })
+
+  const paused = await controller.send('检查三维视口', {
+    clientTools: [{
+      name: 'viewer_get_overview',
+      description: 'Read scene overview',
+      execution_class: 'read_only',
+      parameters: { type: 'object', properties: {} },
+    }],
+  })
+  assert.equal(paused.awaitingClientTools, true)
+  assert.equal(controller.getState().awaitingClientTools, true)
+  assert.equal(controller.getState().activeRunId, 'run-await-99')
+
+  await controller.stop()
+  assert.equal(cancelCalls.length, 1)
+  assert.deepEqual(cancelCalls[0], { reason: 'user_stopped' })
+  assert.equal(controller.getState().awaitingClientTools, false)
+  assert.equal(controller.getState().activeRunId, null)
+  assert.equal(controller.getState().pendingClientTools, null)
+})

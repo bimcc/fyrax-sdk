@@ -1,6 +1,6 @@
 {
   "name": "@fyraopen/fyrax-sdk",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Zero-runtime-dependency TypeScript/JavaScript SDK for FyraBase (OIDC/RBAC/AI Gateway) & FyraX-Web (fyra.mfe.v1 iframe SSO bridge).",
   "license": "MIT",
   "type": "module",

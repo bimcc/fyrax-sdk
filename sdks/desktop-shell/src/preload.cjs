@@ -11,6 +11,13 @@ const CHANNELS = Object.freeze({
   AUTH_SEND_SMS_CODE: "fyraDesktop:auth:sendSmsCode",
   AUTH_SIGN_IN_SMS: "fyraDesktop:auth:signInSms",
   AUTH_SIGN_IN_PKCE: "fyraDesktop:auth:signInPkce",
+  AUTH_QR_CREATE: "fyraDesktop:auth:qrCreate",
+  AUTH_QR_POLL: "fyraDesktop:auth:qrPoll",
+  AUTH_QR_EXCHANGE: "fyraDesktop:auth:qrExchange",
+  AUTH_QR_CANCEL: "fyraDesktop:auth:qrCancel",
+  AUTH_TOTP_VERIFY: "fyraDesktop:auth:totpVerify",
+  AUTH_LIST_DESKTOP_SESSIONS: "fyraDesktop:auth:listDesktopSessions",
+  AUTH_REVOKE_DESKTOP_SESSION: "fyraDesktop:auth:revokeDesktopSession",
   AUTH_SIGN_OUT: "fyraDesktop:auth:signOut",
   AUTH_SESSION_CHANGED: "fyraDesktop:auth:sessionChanged",
   SHELL_OPEN_EXTERNAL: "fyraDesktop:shell:openExternal",
@@ -20,6 +27,21 @@ const CHANNELS = Object.freeze({
   WINDOW_TOGGLE_MAXIMIZE: "fyraDesktop:window:toggleMaximize",
   WINDOW_CLOSE: "fyraDesktop:window:close",
   WINDOW_SET_TITLE: "fyraDesktop:window:setTitle",
+});
+
+const qrLoginBridge = Object.freeze({
+  createChallenge(options) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_QR_CREATE, options);
+  },
+  pollStatus(challengeId) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_QR_POLL, challengeId);
+  },
+  exchange(input) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_QR_EXCHANGE, input);
+  },
+  cancel(challengeId) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_QR_CANCEL, challengeId);
+  },
 });
 
 const authBridge = Object.freeze({
@@ -37,6 +59,16 @@ const authBridge = Object.freeze({
   },
   signInPkce(options) {
     return ipcRenderer.invoke(CHANNELS.AUTH_SIGN_IN_PKCE, options);
+  },
+  qrLogin: qrLoginBridge,
+  totpVerify(input) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_TOTP_VERIFY, input);
+  },
+  listDesktopSessions() {
+    return ipcRenderer.invoke(CHANNELS.AUTH_LIST_DESKTOP_SESSIONS);
+  },
+  revokeDesktopSession(sessionId) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_REVOKE_DESKTOP_SESSION, sessionId);
   },
   signOut() {
     return ipcRenderer.invoke(CHANNELS.AUTH_SIGN_OUT);

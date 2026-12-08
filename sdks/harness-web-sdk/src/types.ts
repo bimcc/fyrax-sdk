@@ -138,6 +138,8 @@ export interface HarnessHealthResponse {
   readonly compiler?: string
   readonly governed_service?: string
   readonly active_app_context_supported?: boolean
+  /** Capability flag advertising HANDOFF-004 client_tool.required + /runs/:runId/tool-outputs support. */
+  readonly client_tool_delegation_supported?: boolean
 }
 
 /** Read-only application catalog descriptor returned by `GET /api/dsh/v1/applications`. */
@@ -272,7 +274,90 @@ export interface HarnessToolTrace {
   readonly status: 'running' | 'completed' | 'failed'
   readonly readOnly: boolean
   readonly summary?: string
+  readonly attachmentsStripped?: boolean
   readonly data?: Readonly<Record<string, unknown>>
+}
+
+/** Strict side-effect classification whitelist for client-side delegated tools. */
+export type HarnessClientToolExecutionClass = 'read_only' | 'sandbox_preview'
+
+/** Client-side tool declaration forwarded to FyraHarness Server Mode (`max 32`, `schema <= 16 KiB`). */
+export interface HarnessClientToolDefinition {
+  readonly name: string
+  readonly description: string
+  readonly execution_class: HarnessClientToolExecutionClass
+  readonly parameters?: Readonly<Record<string, unknown>>
+  readonly input_schema?: Readonly<Record<string, unknown>>
+}
+
+/** Fail-closed loop policy governing client-side tool delegation. */
+export interface HarnessClientToolPolicy {
+  readonly max_rounds?: number
+  readonly max_calls_per_round?: number
+  readonly wait_timeout_ms?: number
+  readonly allow_image_attachments?: boolean
+  readonly maxRounds?: number
+  readonly maxCallsPerRound?: number
+  readonly waitTimeoutMs?: number
+  readonly allowImageAttachments?: boolean
+}
+
+/** Single client tool invocation requested by `event: client_tool.required`. */
+export interface HarnessClientToolCall {
+  readonly call_id: string
+  readonly name: string
+  readonly arguments: Readonly<Record<string, unknown>>
+  readonly execution_class: HarnessClientToolExecutionClass
+}
+
+/** Payload delivered by SSE `event: client_tool.required` before clean EOF pause. */
+export interface HarnessClientToolRequiredEvent {
+  readonly run_id: string
+  readonly session_id: string
+  readonly round: number
+  readonly max_rounds: number
+  readonly expires_at: string
+  readonly resume_endpoint: string
+  readonly calls: readonly HarnessClientToolCall[]
+}
+
+/** Whitelisted raster image attachment returned from a client tool (`<= 2 MiB`, `<= 2/round`). */
+export interface HarnessClientToolAttachment {
+  readonly name: string
+  readonly mime_type: 'image/png' | 'image/jpeg' | 'image/webp' | string
+  readonly size_bytes: number
+  readonly width?: number
+  readonly height?: number
+  readonly data_url: string
+}
+
+/** Single client tool execution result submitted via `POST /api/dsh/v1/runs/:runId/tool-outputs`. */
+export interface HarnessClientToolOutput {
+  readonly call_id: string
+  readonly name: string
+  readonly ok: boolean
+  readonly output?: unknown
+  readonly error?: string
+  readonly attachments?: readonly HarnessClientToolAttachment[]
+  readonly duration_ms?: number
+}
+
+/** Parameters for resuming a paused run via `POST /api/dsh/v1/runs/:runId/tool-outputs`. */
+export interface SubmitToolOutputsParams {
+  readonly runId: string
+  readonly sessionId: string
+  readonly round: number
+  readonly outputs: readonly HarnessClientToolOutput[]
+  readonly idempotencyKey?: string
+  readonly appId?: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly signal?: AbortSignal
+  readonly onEvent?: (event: HarnessSseEvent) => void
+  readonly onDelta?: (delta: string) => void
+  readonly onToolCall?: (trace: HarnessToolTrace) => void
+  readonly onToolResult?: (trace: HarnessToolTrace) => void
+  readonly onProposal?: (proposal: HarnessProposal) => void
+  readonly onClientToolRequired?: (event: HarnessClientToolRequiredEvent) => void
 }
 
 /** Human-readable change entry inside a read-only proposal. */
@@ -319,12 +404,16 @@ export interface StreamChatParams {
   readonly scopeContext?: HarnessScopeContext | null
   readonly workspaceContext?: Readonly<Record<string, unknown>> | null
   readonly attachments?: readonly HarnessAttachment[]
+  readonly clientTools?: readonly HarnessClientToolDefinition[]
+  readonly clientToolPolicy?: HarnessClientToolPolicy
   readonly headers?: Readonly<Record<string, string>>
   readonly signal?: AbortSignal
   readonly onEvent?: (event: HarnessSseEvent) => void
   readonly onDelta?: (delta: string) => void
   readonly onToolCall?: (trace: HarnessToolTrace) => void
   readonly onToolResult?: (trace: HarnessToolTrace) => void
+  readonly onProposal?: (proposal: HarnessProposal) => void
+  readonly onClientToolRequired?: (event: HarnessClientToolRequiredEvent) => void
 }
 
 /** Parameters for streaming a proposal run via `POST /runs`. */
@@ -345,6 +434,8 @@ export interface StreamRunParams {
   readonly scopeContext?: HarnessScopeContext | null
   readonly workspaceContext?: Readonly<Record<string, unknown>> | null
   readonly attachments?: readonly HarnessAttachment[]
+  readonly clientTools?: readonly HarnessClientToolDefinition[]
+  readonly clientToolPolicy?: HarnessClientToolPolicy
   readonly headers?: Readonly<Record<string, string>>
   readonly signal?: AbortSignal
   readonly onEvent?: (event: HarnessSseEvent) => void
@@ -352,6 +443,7 @@ export interface StreamRunParams {
   readonly onToolCall?: (trace: HarnessToolTrace) => void
   readonly onToolResult?: (trace: HarnessToolTrace) => void
   readonly onProposal?: (proposal: HarnessProposal) => void
+  readonly onClientToolRequired?: (event: HarnessClientToolRequiredEvent) => void
 }
 
 /** Aggregated result returned once a chat or proposal stream settles. */
@@ -366,6 +458,9 @@ export interface StreamResult {
   readonly model?: string
   readonly text: string
   readonly cancelled: boolean
+  readonly awaitingClientTools?: boolean
+  readonly pendingClientTools?: HarnessClientToolRequiredEvent
+  readonly clientToolRounds?: number
   readonly toolTraces: readonly HarnessToolTrace[]
   readonly proposal?: HarnessProposal
   readonly session?: HarnessSessionDetail
@@ -595,6 +690,7 @@ export interface HarnessWebClient {
   /** Alias for `streamChat` matching Wave 99 cross-SDK protocol naming. */
   chatStream(params: StreamChatParams): Promise<StreamResult>
   streamRun(params: StreamRunParams): Promise<StreamResult>
+  submitToolOutputs(params: SubmitToolOutputsParams): Promise<StreamResult>
   cancelRun(runId: string, reason?: string): Promise<HarnessCancelResponse>
   syncPush(payload: HarnessSyncPushPayload): Promise<HarnessSyncPushResult>
   syncPull(options?: HarnessSyncPullOptions): Promise<HarnessSyncPullResult>
@@ -631,6 +727,8 @@ export interface HarnessControllerState {
   readonly proposals: readonly HarnessProposal[]
   readonly streaming: boolean
   readonly activeRunId: string | null
+  readonly awaitingClientTools?: boolean
+  readonly pendingClientTools?: HarnessClientToolRequiredEvent | null
   readonly error: string | null
 }
 
@@ -647,6 +745,9 @@ export interface HarnessControllerSendOptions {
   readonly scopeContext?: HarnessScopeContext | null
   readonly workspaceContext?: Readonly<Record<string, unknown>> | null
   readonly attachments?: readonly HarnessAttachment[]
+  readonly clientTools?: readonly HarnessClientToolDefinition[]
+  readonly clientToolPolicy?: HarnessClientToolPolicy
+  readonly onClientToolRequired?: (event: HarnessClientToolRequiredEvent) => void
   readonly appId?: string
   readonly agentPresetId?: string
 }
@@ -666,6 +767,9 @@ export interface HarnessSessionController {
   loadSessions(filter?: HarnessSessionFilter): Promise<readonly HarnessSessionSummary[]>
   switchSession(sessionId: string): Promise<HarnessSessionDetail>
   send(message: string, opts?: HarnessControllerSendOptions): Promise<StreamResult>
+  submitToolOutputs?(
+    params: Omit<SubmitToolOutputsParams, 'sessionId'> & { readonly sessionId?: string },
+  ): Promise<StreamResult>
   stop(reason?: string): Promise<void>
   clear(): Promise<void>
   resolveProposal(proposalId: string, decision: HarnessProposalDecision): HarnessProposal | null

@@ -1,6 +1,6 @@
 {
   "name": "@fyraopen/harness-web-sdk",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Zero-dependency isomorphic browser and Node.js client SDK and reactive session controller for FyraHarness Server Mode (standalone or Fyra Suite).",
   "license": "MIT",
   "type": "module",

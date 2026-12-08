@@ -1043,6 +1043,13 @@ test("dist/preload.cjs exposes strictly allowlisted window.fyraDesktop bridge ma
   await bridge.auth.sendSmsCode({ phone: "13800138000" });
   await bridge.auth.signInSms({ phone: "13800138000", code: "123456" });
   await bridge.auth.signInPkce({});
+  await bridge.auth.qrLogin.createChallenge({});
+  await bridge.auth.qrLogin.pollStatus("qr-1");
+  await bridge.auth.qrLogin.exchange({ challengeId: "qr-1" });
+  await bridge.auth.qrLogin.cancel("qr-1");
+  await bridge.auth.totpVerify({ code: "123456" });
+  await bridge.auth.listDesktopSessions();
+  await bridge.auth.revokeDesktopSession("dsk-1");
   await bridge.auth.signOut();
   await bridge.shell.openExternal("https://example.com");
   await bridge.shell.notify({ title: "Hi", body: "Body" });
@@ -1138,7 +1145,7 @@ test("CLI init scaffolds a white-label project that immediately passes validate 
 
     const generatedConfig = join(projectDir, "fyrax-desktop.config.json");
     const generatedPkg = JSON.parse(readFileSync(join(projectDir, "package.json"), "utf8"));
-    assert.equal(generatedPkg.dependencies["@fyraopen/desktop-shell"], "^2.0.0");
+    assert.equal(generatedPkg.dependencies["@fyraopen/desktop-shell"], "^2.1.0");
     assert.equal(JSON.stringify(generatedPkg).includes("file:.."), false);
     assert.equal(JSON.stringify(generatedPkg).includes("workspace:*"), false);
 
@@ -1177,7 +1184,7 @@ test("CLI init scaffolds a white-label project that immediately passes validate 
 test("package exports, zero runtime deps, and self-contained .d.ts declarations", async () => {
   const pkg = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
   assert.equal(pkg.name, "@fyraopen/desktop-shell");
-  assert.equal(pkg.version, "2.0.0");
+  assert.equal(pkg.version, "2.1.0");
   assert.deepEqual(pkg.dependencies, {});
   assert.equal(pkg.publishConfig?.access, "public");
   assert.equal(pkg.repository?.directory, "sdks/desktop-shell");
@@ -1206,6 +1213,301 @@ test("package exports, zero runtime deps, and self-contained .d.ts declarations"
       false,
       `${dts} must not hard-import "electron"`
     );
+  }
+});
+
+// ============================================================================
+// 6. HANDOFF-002 [Desktop]: QR Login, TOTP 2FA & Online Desktop Sessions IPC
+// ============================================================================
+
+test("HANDOFF-002 Desktop-Lite IPC: qrLogin (client_type=desktop) PKCE flow, OS-encrypted storage, replay guard & desktop sessions management", async () => {
+  const tmpDir = createTempDir("fyrax-desktop-qr-");
+  try {
+    const mockElectron = createMockElectron({ userDataDir: tmpDir, encryptionAvailable: true });
+    let storedChallenge = null;
+    const apiCalls = [];
+
+    const fetchImpl = async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      const method = init.method ?? "GET";
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      apiCalls.push({ method, path: parsed.pathname, headers: init.headers ?? {}, body });
+
+      if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges") {
+        assert.equal(body.client_type, "desktop");
+        assert.equal(body.code_challenge_method, "S256");
+        storedChallenge = body.code_challenge;
+        return new Response(
+          JSON.stringify({
+            challenge_id: "qr_dsk_0123456789abcdef0123456789abcdef",
+            user_code: "WXYZ-2345",
+            qr_uri: "fyrax://qr-login?c=qr_dsk_0123456789abcdef0123456789abcdef&h=fyra.bimcc.com&v=1",
+            expires_at: "2099-12-08T08:02:00Z",
+            poll_interval_ms: 2000,
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      if (method === "GET" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_dsk_0123456789abcdef0123456789abcdef/status") {
+        return new Response(
+          JSON.stringify({
+            challenge_id: "qr_dsk_0123456789abcdef0123456789abcdef",
+            status: "approved",
+            confirm_code: "73",
+            expires_at: "2099-12-08T08:02:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_dsk_0123456789abcdef0123456789abcdef/exchange") {
+        const computedChallenge = createHash("sha256").update(body.code_verifier).digest("base64url");
+        assert.equal(computedChallenge, storedChallenge, "PKCE S256 verifier must match original challenge");
+        return new Response(
+          JSON.stringify({
+            authenticated: true,
+            accessToken: "dsk_qr_secret_token_xyz",
+            tokenType: "Bearer",
+            session: {
+              sessionId: "dsk_sess_current",
+              clientId: "fyrax-desktop",
+              deviceName: "DEV-WORKSTATION",
+              expiresAt: "2099-12-31T00:00:00Z",
+              tenantId: "ten_01",
+            },
+            user: {
+              id: "usr_42",
+              username: "alice",
+              displayName: "Alice",
+              tenantId: "ten_01",
+              roles: ["member"],
+              permissions: ["ai:chat"],
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      if (method === "GET" && parsed.pathname === "/api/v1/auth/desktop/sessions") {
+        assert.equal(init.headers?.Authorization, "Bearer dsk_qr_secret_token_xyz");
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                sessionId: "dsk_sess_current",
+                clientId: "fyrax-desktop",
+                deviceName: "DEV-WORKSTATION",
+                createdAt: "2026-12-08T07:00:00Z",
+                expiresAt: "2099-12-31T00:00:00Z",
+              },
+              {
+                sessionId: "dsk_sess_other",
+                clientId: "fyrax-desktop",
+                deviceName: "OFFICE-LAPTOP",
+                createdAt: "2026-12-07T09:00:00Z",
+                expiresAt: "2099-12-31T00:00:00Z",
+              },
+            ],
+            total: 2,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      if (method === "POST" && parsed.pathname.startsWith("/api/v1/auth/desktop/sessions/") && parsed.pathname.endsWith(":revoke")) {
+        assert.equal(init.headers?.Authorization, "Bearer dsk_qr_secret_token_xyz");
+        return new Response(JSON.stringify({ revoked: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+
+      return new Response(JSON.stringify({ message: "Not found" }), { status: 404 });
+    };
+
+    const app = createDesktopLiteApp(
+      {
+        appId: "com.bimcc.fyrax.lite",
+        brandName: "FyraX Desktop Lite",
+        startUrl: "https://fyra.bimcc.com:8450/",
+        fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+      },
+      {
+        electron: mockElectron.electron,
+        fetchImpl,
+        headless: true,
+        logger: { info() {}, warn() {}, error() {} },
+      }
+    );
+
+    await app.start();
+    const invoke = (channel, event, ...args) => {
+      const handler = mockElectron.state.ipcHandlers.get(channel);
+      assert.ok(handler, `Missing IPC handler for ${channel}`);
+      return handler(event, ...args);
+    };
+    const trustedEvent = { senderFrame: { url: "https://fyra.bimcc.com:8450/login" } };
+    const untrustedEvent = { senderFrame: { url: "https://evil.example.com/phish" } };
+
+    // Untrusted renderer origin must be blocked on new channels
+    await assert.rejects(
+      async () => invoke(DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_CREATE, untrustedEvent, {}),
+      /not allowlisted/i
+    );
+
+    // 1. Create QR challenge (verifier never exposed to renderer!)
+    const created = await invoke(DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_CREATE, trustedEvent, {
+      clientId: "fyrax-desktop",
+      deviceName: "DEV-WORKSTATION",
+    });
+    assert.equal(created.userCode, "WXYZ-2345");
+    assert.equal("codeVerifier" in created, false);
+
+    // 2. Poll QR status
+    const polled = await invoke(
+      DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_POLL,
+      trustedEvent,
+      created.challengeId
+    );
+    assert.equal(polled.status, "approved");
+    assert.equal(polled.confirmCode, "73");
+
+    // 3. Exchange QR challenge -> saves encrypted dsk_ session, returns sanitized snapshot
+    const snapshot = await invoke(DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_EXCHANGE, trustedEvent, {
+      challengeId: created.challengeId,
+    });
+    assert.equal(snapshot.authenticated, true);
+    assert.equal(snapshot.authMethod, "qr");
+    assert.equal(snapshot.sessionId, "dsk_sess_current");
+    assert.equal(snapshot.storageMode, "os-encrypted");
+    assert.equal("accessToken" in snapshot, false);
+
+    // 4. Single-use replay guard: second exchange must fail locally before hitting network
+    await assert.rejects(
+      () =>
+        invoke(DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_EXCHANGE, trustedEvent, {
+          challengeId: created.challengeId,
+        }),
+      /missing, expired, or already consumed/i
+    );
+
+    // 5. List unified online desktop sessions
+    const sessions = await invoke(
+      DESKTOP_LITE_IPC_CHANNELS.AUTH_LIST_DESKTOP_SESSIONS,
+      trustedEvent
+    );
+    assert.equal(sessions.items.length, 2);
+    assert.equal(sessions.items[0].current, true);
+    assert.equal(sessions.items[1].current, false);
+
+    // 6. Revoke another device keeps current session signed in
+    const revokeOther = await invoke(
+      DESKTOP_LITE_IPC_CHANNELS.AUTH_REVOKE_DESKTOP_SESSION,
+      trustedEvent,
+      "dsk_sess_other"
+    );
+    assert.equal(revokeOther.revoked, true);
+    assert.equal(revokeOther.signedOutCurrent, false);
+    assert.equal(app.getSessionSnapshot().authenticated, true);
+
+    // 7. Revoke current device clears local session
+    const revokeSelf = await invoke(
+      DESKTOP_LITE_IPC_CHANNELS.AUTH_REVOKE_DESKTOP_SESSION,
+      trustedEvent,
+      "dsk_sess_current"
+    );
+    assert.equal(revokeSelf.revoked, true);
+    assert.equal(revokeSelf.signedOutCurrent, true);
+    assert.equal(app.getSessionSnapshot().authenticated, false);
+
+    await app.dispose();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("HANDOFF-002 Desktop-Lite IPC: password login -> mfa_required -> totpVerify completes 2FA without exposing mfa_challenge_token", async () => {
+  const tmpDir = createTempDir("fyrax-desktop-totp-");
+  try {
+    const mockElectron = createMockElectron({ userDataDir: tmpDir, encryptionAvailable: true });
+    let capturedTotpAuth = null;
+
+    const fetchImpl = async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      if (parsed.pathname === "/api/v1/auth/login") {
+        return new Response(
+          JSON.stringify({
+            mfa_required: true,
+            mfa_challenge_token: "mfa_secret_challenge_tok_12345",
+            methods: ["totp"],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (parsed.pathname === "/api/v1/auth/mfa/totp/verify") {
+        capturedTotpAuth = init.headers?.Authorization;
+        const body = JSON.parse(String(init.body));
+        assert.equal(body.code, "123456");
+        return new Response(
+          JSON.stringify({
+            verified: true,
+            authenticated: true,
+            access_token: "tok_after_totp_2fa",
+            user: { id: "u_9", username: "bob", displayName: "Bob", roles: ["member"], permissions: [] },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("{}", { status: 404 });
+    };
+
+    const app = createDesktopLiteApp(
+      {
+        appId: "com.bimcc.fyrax.lite",
+        brandName: "FyraX Desktop Lite",
+        startUrl: "https://fyra.bimcc.com:8450/",
+        fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+      },
+      {
+        electron: mockElectron.electron,
+        fetchImpl,
+        headless: true,
+        logger: { info() {}, warn() {}, error() {} },
+      }
+    );
+
+    await app.start();
+    const invoke = (channel, event, ...args) => {
+      const handler = mockElectron.state.ipcHandlers.get(channel);
+      assert.ok(handler, `Missing IPC handler for ${channel}`);
+      return handler(event, ...args);
+    };
+    const trustedEvent = { senderFrame: { url: "https://fyra.bimcc.com:8450/login" } };
+
+    const loginSnap = await invoke(DESKTOP_LITE_IPC_CHANNELS.AUTH_SIGN_IN_PASSWORD, trustedEvent, {
+      username: "bob",
+      password: "Password123!",
+    });
+    assert.equal(loginSnap.authenticated, false);
+    assert.equal(loginSnap.mfaRequired, true);
+    assert.deepEqual(loginSnap.mfaMethods, ["totp"]);
+    assert.equal("mfaChallengeToken" in loginSnap, false);
+    assert.equal("mfa_challenge_token" in loginSnap, false);
+
+    const totpRes = await invoke(DESKTOP_LITE_IPC_CHANNELS.AUTH_TOTP_VERIFY, trustedEvent, {
+      code: "123456",
+    });
+    assert.equal(capturedTotpAuth, "Bearer mfa_secret_challenge_tok_12345");
+    assert.equal(totpRes.verified, true);
+    assert.equal(totpRes.authenticated, true);
+    assert.equal(totpRes.session?.authenticated, true);
+    assert.equal(totpRes.session?.user?.username, "bob");
+    assert.equal("accessToken" in (totpRes.session ?? {}), false);
+
+    await app.dispose();
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 

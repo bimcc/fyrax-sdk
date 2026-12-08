@@ -509,6 +509,11 @@ export interface LoginResponse {
   authenticated?: boolean;
   token?: string;
   expiresAt?: string;
+  mfa_required?: boolean;
+  mfaRequired?: boolean;
+  mfa_challenge_token?: string;
+  mfaChallengeToken?: string;
+  methods?: string[];
   user?: AuthUser;
   session?: AuthSessionSummary;
   actor?: {

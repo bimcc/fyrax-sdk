@@ -103,7 +103,12 @@ function isValidStoredSession(value: unknown): value is StoredDesktopSession {
   if (obj.schemaVersion !== STORED_DESKTOP_SESSION_SCHEMA_VERSION || obj.authenticated !== true) {
     return false;
   }
-  if (obj.authMethod !== "password" && obj.authMethod !== "sms" && obj.authMethod !== "pkce") {
+  if (
+    obj.authMethod !== "password" &&
+    obj.authMethod !== "sms" &&
+    obj.authMethod !== "pkce" &&
+    obj.authMethod !== "qr"
+  ) {
     return false;
   }
   if (typeof obj.user !== "object" || obj.user === null || Array.isArray(obj.user)) {

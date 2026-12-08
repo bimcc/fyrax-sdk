@@ -1,12 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  approveQrChallenge,
   createFyraxbaseClient,
   createFyraxbaseExternalAppClient,
+  createQrChallenge,
   createRafterGovernedModelBridge,
+  disableTotp,
+  enrollTotp,
+  exchangeQrChallenge,
   FyraxbaseApiError,
+  generatePkceS256Pair,
+  getQrChallengeByCode,
+  getTotpStatus,
+  normalizeQrUserCode,
   OPENAPI_V2_CORE_PATH_COUNT,
+  pollQrChallengeStatus,
+  rejectQrChallenge,
+  scanQrChallenge,
   toRafterConsumerContextV3,
+  verifyTotp,
+  verifyTotpEnrollment,
 } from "../dist/index.js";
 
 function jsonResponse(body, status = 200) {
@@ -3670,5 +3684,282 @@ test("R23 Tenant Auth Config Override: getTenantGovernanceProfile/updateTenantGo
       registrationMode: "open",
       requireAdminApproval: false,
     },
+  });
+});
+
+test("HANDOFF-001 PKCE S256: generatePkceS256Pair produces valid RFC 7636 verifier & SHA-256 challenge", async () => {
+  const { createHash } = await import("node:crypto");
+  const pair1 = await generatePkceS256Pair();
+  const pair2 = await generatePkceS256Pair(48);
+
+  assert.equal(pair1.codeChallengeMethod, "S256");
+  assert.ok(pair1.codeVerifier.length >= 43 && pair1.codeVerifier.length <= 128);
+  assert.match(pair1.codeVerifier, /^[A-Za-z0-9_-]+$/);
+  assert.match(pair1.codeChallenge, /^[A-Za-z0-9_-]{43}$/);
+  assert.notEqual(pair1.codeVerifier, pair2.codeVerifier);
+
+  const expectedChallenge1 = createHash("sha256").update(pair1.codeVerifier).digest("base64url");
+  const expectedChallenge2 = createHash("sha256").update(pair2.codeVerifier).digest("base64url");
+  assert.equal(pair1.codeChallenge, expectedChallenge1);
+  assert.equal(pair2.codeChallenge, expectedChallenge2);
+  assert.equal(normalizeQrUserCode(" abcd-efgh "), "ABCDEFGH");
+  assert.throws(() => normalizeQrUserCode("!!"), /pairing code/i);
+});
+
+test("HANDOFF-001 QR Challenge helpers: full create -> poll -> scan/by-code -> approve/reject -> exchange flow", async () => {
+  const pkce = await generatePkceS256Pair();
+  const requests = [];
+  const baseUrl = "https://fyra.bimcc.com:8444";
+
+  const mockFetch = async (url, init = {}) => {
+    const parsed = new URL(String(url));
+    const method = init.method ?? "GET";
+    const body = init.body ? JSON.parse(String(init.body)) : undefined;
+    requests.push({ method, path: parsed.pathname, headers: init.headers ?? {}, body });
+
+    if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges") {
+      return jsonResponse(
+        {
+          challenge_id: "qr_chal_0123456789abcdef0123456789abcdef",
+          user_code: "ABCD-EFGH",
+          qr_uri: "fyrax://qr-login?c=qr_chal_0123456789abcdef0123456789abcdef&h=fyra.bimcc.com&v=1",
+          expires_at: "2026-12-08T08:02:00Z",
+          poll_interval_ms: 2000,
+        },
+        201
+      );
+    }
+    if (method === "GET" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/status") {
+      return jsonResponse({
+        challenge_id: "qr_chal_0123456789abcdef0123456789abcdef",
+        status: "scanned",
+        confirm_code: "42",
+        expires_at: "2026-12-08T08:02:00Z",
+      });
+    }
+    if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/scan") {
+      return jsonResponse({
+        challenge_id: "qr_chal_0123456789abcdef0123456789abcdef",
+        user_code: "ABCD-EFGH",
+        client_id: "fyrax-web",
+        client_type: "web",
+        device_name: "Chrome on Windows",
+        ip_address: "203.0.113.10",
+        location: "Shanghai, CN",
+        confirm_code: "42",
+        requires_confirm_code: true,
+        status: "scanned",
+        expires_at: "2026-12-08T08:02:00Z",
+      });
+    }
+    if (method === "GET" && parsed.pathname === "/api/v1/auth/qr/challenges/by-code/ABCDEFGH") {
+      return jsonResponse({
+        challenge_id: "qr_chal_0123456789abcdef0123456789abcdef",
+        user_code: "ABCD-EFGH",
+        client_id: "fyrax-desktop",
+        client_type: "desktop",
+        device_name: "WORKSTATION-01",
+        confirm_code: "42",
+        requires_confirm_code: true,
+        status: "scanned",
+        expires_at: "2026-12-08T08:02:00Z",
+      });
+    }
+    if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/approve") {
+      return jsonResponse({
+        challenge_id: "qr_chal_0123456789abcdef0123456789abcdef",
+        status: "approved",
+        approved: true,
+      });
+    }
+    if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/reject") {
+      return jsonResponse({
+        challenge_id: "qr_chal_0123456789abcdef0123456789abcdef",
+        status: "rejected",
+        approved: false,
+      });
+    }
+    if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/exchange") {
+      return jsonResponse({
+        authenticated: true,
+        active_tenant_id: "ten_01",
+        user: { id: "u_1", username: "alice", roles: ["member"], permissions: [] },
+      });
+    }
+    return jsonResponse({ code: "not_found", message: "Not found" }, 404);
+  };
+
+  // Anonymous PC/Web side using standalone options
+  const anonTarget = { baseUrl, fetch: mockFetch, credentials: "include" };
+  const created = await createQrChallenge(anonTarget, {
+    clientId: "fyrax-web",
+    clientType: "web",
+    deviceName: "Chrome on Windows",
+    codeChallenge: pkce.codeChallenge,
+    codeChallengeMethod: "S256",
+  });
+  assert.equal(created.user_code, "ABCD-EFGH");
+  assert.equal(created.poll_interval_ms, 2000);
+
+  const polled = await pollQrChallengeStatus(anonTarget, created.challenge_id);
+  assert.equal(polled.status, "scanned");
+  assert.equal(polled.confirm_code, "42");
+
+  // Authenticated mobile side using FyraxbaseClient instance
+  const mobileClient = createFyraxbaseClient({
+    baseUrl,
+    token: "mob_session_token",
+    fetch: mockFetch,
+  });
+  const scanned = await scanQrChallenge(mobileClient, created.challenge_id);
+  assert.equal(scanned.requires_confirm_code, true);
+  assert.equal(scanned.device_name, "Chrome on Windows");
+
+  const byCode = await getQrChallengeByCode(mobileClient, "abcd-efgh");
+  assert.equal(byCode.challenge_id, created.challenge_id);
+
+  const approved = await approveQrChallenge(mobileClient, created.challenge_id, {
+    confirmCode: "42",
+    tenantId: "ten_01",
+    workspaceId: "ws_01",
+  });
+  assert.equal(approved.approved, true);
+
+  const rejected = await rejectQrChallenge(mobileClient, created.challenge_id, {
+    reason: "not_me",
+  });
+  assert.equal(rejected.status, "rejected");
+  assert.equal(rejected.approved, false);
+
+  const exchanged = await exchangeQrChallenge(anonTarget, created.challenge_id, {
+    codeVerifier: pkce.codeVerifier,
+    deviceName: "Chrome on Windows",
+  });
+  assert.equal(exchanged.authenticated, true);
+  assert.equal(exchanged.active_tenant_id, "ten_01");
+
+  // Verify exact wire paths and snake_case payloads
+  assert.deepEqual(
+    requests.map((r) => `${r.method} ${r.path}`),
+    [
+      "POST /api/v1/auth/qr/challenges",
+      "GET /api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/status",
+      "POST /api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/scan",
+      "GET /api/v1/auth/qr/challenges/by-code/ABCDEFGH",
+      "POST /api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/approve",
+      "POST /api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/reject",
+      "POST /api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/exchange",
+    ]
+  );
+  assert.equal(requests[0].body.code_challenge_method, "S256");
+  assert.equal(requests[0].body.code_challenge, pkce.codeChallenge);
+  assert.equal(requests[0].headers["Authorization"], undefined);
+  assert.equal(requests[2].headers["Authorization"], "Bearer mob_session_token");
+  assert.deepEqual(requests[4].body, {
+    confirm_code: "42",
+    tenant_id: "ten_01",
+    workspace_id: "ws_01",
+  });
+  assert.deepEqual(requests[6].body, {
+    code_verifier: pkce.codeVerifier,
+    device_name: "Chrome on Windows",
+  });
+});
+
+test("HANDOFF-001 TOTP 2FA helpers: status, enroll, verify-enrollment, verify (challenge token), disable", async () => {
+  const requests = [];
+  const baseUrl = "https://fyra.bimcc.com:8444";
+
+  const mockFetch = async (url, init = {}) => {
+    const parsed = new URL(String(url));
+    const method = init.method ?? "GET";
+    const body = init.body ? JSON.parse(String(init.body)) : undefined;
+    requests.push({ method, path: parsed.pathname, headers: init.headers ?? {}, body });
+
+    if (method === "GET" && parsed.pathname === "/api/v1/auth/mfa/totp/status") {
+      return jsonResponse({ enabled: false, enrolled: false, recovery_codes_remaining: 0 });
+    }
+    if (method === "POST" && parsed.pathname === "/api/v1/auth/mfa/totp/enroll") {
+      return jsonResponse({
+        secret_base32: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+        otpauth_uri: "otpauth://totp/FyraX:alice@bimcc.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=FyraX",
+        issuer: "FyraX",
+        account_name: "alice@bimcc.com",
+        recovery_codes: [
+          "RC01-AAAA",
+          "RC02-BBBB",
+          "RC03-CCCC",
+          "RC04-DDDD",
+          "RC05-EEEE",
+          "RC06-FFFF",
+          "RC07-GGGG",
+          "RC08-HHHH",
+        ],
+      });
+    }
+    if (method === "POST" && parsed.pathname === "/api/v1/auth/mfa/totp/verify-enrollment") {
+      return jsonResponse({ enrolled: true, verified: true });
+    }
+    if (method === "POST" && parsed.pathname === "/api/v1/auth/mfa/totp/verify") {
+      return jsonResponse({
+        verified: true,
+        authenticated: true,
+        active_tenant_id: "ten_01",
+      });
+    }
+    if (method === "DELETE" && parsed.pathname === "/api/v1/auth/mfa/totp") {
+      return jsonResponse({ disabled: true, enabled: false });
+    }
+    return jsonResponse({ code: "not_found", message: "Not found" }, 404);
+  };
+
+  const client = createFyraxbaseClient({
+    baseUrl,
+    token: "usr_session_tok",
+    fetch: mockFetch,
+  });
+
+  const status = await getTotpStatus(client);
+  assert.equal(status.enabled, false);
+
+  const enrolled = await enrollTotp(client);
+  assert.equal(enrolled.issuer, "FyraX");
+  assert.equal(enrolled.recovery_codes.length, 8);
+
+  const confirmed = await verifyTotpEnrollment(client, { code: "123456" });
+  assert.equal(confirmed.enrolled, true);
+  assert.equal(confirmed.verified, true);
+
+  // Login 2FA verification via standalone options + mfa_challenge_token
+  const loginVerified = await verifyTotp(
+    { baseUrl, fetch: mockFetch, credentials: "include" },
+    { code: "654321", mfaChallengeToken: "mfa_chal_tok_999" }
+  );
+  assert.equal(loginVerified.verified, true);
+  assert.equal(loginVerified.authenticated, true);
+
+  const disabled = await disableTotp(client, { currentPassword: "StrongPassword1!", code: "654321" });
+  assert.equal(disabled.disabled, true);
+
+  assert.throws(() => disableTotp(client, {}), /current_password or code/i);
+
+  assert.deepEqual(
+    requests.map((r) => `${r.method} ${r.path}`),
+    [
+      "GET /api/v1/auth/mfa/totp/status",
+      "POST /api/v1/auth/mfa/totp/enroll",
+      "POST /api/v1/auth/mfa/totp/verify-enrollment",
+      "POST /api/v1/auth/mfa/totp/verify",
+      "DELETE /api/v1/auth/mfa/totp",
+    ]
+  );
+  assert.equal(requests[3].headers["Authorization"], "Bearer mfa_chal_tok_999");
+  assert.deepEqual(requests[3].body, {
+    code: "654321",
+    mfa_challenge_token: "mfa_chal_tok_999",
+  });
+  assert.deepEqual(requests[4].body, {
+    current_password: "StrongPassword1!",
+    code: "654321",
   });
 });

@@ -1,5 +1,32 @@
 import { parseAIStream } from "./ai-stream.js";
 import {
+  buildApproveQrChallengePayload,
+  buildCreateQrChallengePayload,
+  buildDisableTotpPayload,
+  buildExchangeQrChallengePayload,
+  buildVerifyTotpEnrollmentPayload,
+  buildVerifyTotpRequest,
+  normalizeQrUserCode,
+  type ApproveQrChallengeInput,
+  type CreateQrChallengeInput,
+  type DisableTotpInput,
+  type ExchangeQrChallengeInput,
+  type QrChallengeApproveResponse,
+  type QrChallengeCreateResponse,
+  type QrChallengeExchangeResponse,
+  type QrChallengeRejectResponse,
+  type QrChallengeScanResponse,
+  type QrChallengeStatusResponse,
+  type RejectQrChallengeInput,
+  type TotpDisableResponse,
+  type TotpEnrollResponse,
+  type TotpStatusResponse,
+  type TotpVerifyEnrollmentResponse,
+  type TotpVerifyResponse,
+  type VerifyTotpEnrollmentInput,
+  type VerifyTotpInput,
+} from "./auth-qr-totp.js";
+import {
   FyraxbaseApiError,
   type AccessibleWorkspacesOverview,
   type AddOrgUnitMemberInput,
@@ -552,6 +579,29 @@ export class FyraxbaseClient {
     revokeGuestMember: (userId: number | string, tenantId?: string) => Promise<void>;
     sendSmsLoginCode: (phone: string) => Promise<SmsCodeAcceptedResponse>;
     loginWithSmsCode: (input: { phone: string; code: string }) => Promise<LoginResponse>;
+    createQrChallenge: (input: CreateQrChallengeInput) => Promise<QrChallengeCreateResponse>;
+    pollQrChallengeStatus: (challengeId: string) => Promise<QrChallengeStatusResponse>;
+    exchangeQrChallenge: (
+      challengeId: string,
+      input: ExchangeQrChallengeInput
+    ) => Promise<QrChallengeExchangeResponse>;
+    scanQrChallenge: (challengeId: string) => Promise<QrChallengeScanResponse>;
+    getQrChallengeByCode: (userCode: string) => Promise<QrChallengeScanResponse>;
+    approveQrChallenge: (
+      challengeId: string,
+      input?: ApproveQrChallengeInput
+    ) => Promise<QrChallengeApproveResponse>;
+    rejectQrChallenge: (
+      challengeId: string,
+      input?: RejectQrChallengeInput
+    ) => Promise<QrChallengeRejectResponse>;
+    getTotpStatus: () => Promise<TotpStatusResponse>;
+    enrollTotp: () => Promise<TotpEnrollResponse>;
+    verifyTotpEnrollment: (
+      input: VerifyTotpEnrollmentInput | string
+    ) => Promise<TotpVerifyEnrollmentResponse>;
+    verifyTotp: (input: VerifyTotpInput) => Promise<TotpVerifyResponse>;
+    disableTotp: (input: DisableTotpInput) => Promise<TotpDisableResponse>;
     sendSmsPasswordResetCode: (input: { phone: string; username?: string }) => Promise<SmsCodeAcceptedResponse>;
     confirmSmsPasswordReset: (input: {
       phone: string;
@@ -1538,6 +1588,100 @@ export class FyraxbaseClient {
           input,
           true
         ),
+      createQrChallenge: (input) =>
+        this.requestJson<QrChallengeCreateResponse>(
+          "POST",
+          "/api/v1/auth/qr/challenges",
+          buildCreateQrChallengePayload(input),
+          true,
+          undefined,
+          false
+        ),
+      pollQrChallengeStatus: (challengeId) =>
+        this.requestJson<QrChallengeStatusResponse>(
+          "GET",
+          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/status`,
+          undefined,
+          true,
+          undefined,
+          false
+        ),
+      exchangeQrChallenge: (challengeId, input) =>
+        this.requestJson<QrChallengeExchangeResponse>(
+          "POST",
+          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/exchange`,
+          buildExchangeQrChallengePayload(input),
+          true,
+          undefined,
+          false
+        ),
+      scanQrChallenge: (challengeId) =>
+        this.requestJson<QrChallengeScanResponse>(
+          "POST",
+          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/scan`,
+          {},
+          true
+        ),
+      getQrChallengeByCode: (userCode) =>
+        this.requestJson<QrChallengeScanResponse>(
+          "GET",
+          `/api/v1/auth/qr/challenges/by-code/${encodeURIComponent(normalizeQrUserCode(userCode))}`,
+          undefined,
+          true
+        ),
+      approveQrChallenge: (challengeId, input) =>
+        this.requestJson<QrChallengeApproveResponse>(
+          "POST",
+          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/approve`,
+          buildApproveQrChallengePayload(input),
+          true
+        ),
+      rejectQrChallenge: (challengeId, input) =>
+        this.requestJson<QrChallengeRejectResponse>(
+          "POST",
+          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/reject`,
+          input?.reason?.trim() ? { reason: input.reason.trim() } : {},
+          true
+        ),
+      getTotpStatus: () =>
+        this.requestJson<TotpStatusResponse>(
+          "GET",
+          "/api/v1/auth/mfa/totp/status",
+          undefined,
+          true
+        ),
+      enrollTotp: () =>
+        this.requestJson<TotpEnrollResponse>(
+          "POST",
+          "/api/v1/auth/mfa/totp/enroll",
+          {},
+          true
+        ),
+      verifyTotpEnrollment: (input) =>
+        this.requestJson<TotpVerifyEnrollmentResponse>(
+          "POST",
+          "/api/v1/auth/mfa/totp/verify-enrollment",
+          buildVerifyTotpEnrollmentPayload(input),
+          true
+        ),
+      verifyTotp: (input) => {
+        const { body, mfaChallengeToken } = buildVerifyTotpRequest(input);
+        return this.requestJson<TotpVerifyResponse>(
+          "POST",
+          "/api/v1/auth/mfa/totp/verify",
+          body,
+          true,
+          mfaChallengeToken ? { Authorization: `Bearer ${mfaChallengeToken}` } : undefined,
+          false
+        );
+      },
+      disableTotp: (input) =>
+        this.requestJson<TotpDisableResponse>(
+          "DELETE",
+          "/api/v1/auth/mfa/totp",
+          buildDisableTotpPayload(input),
+          true
+        ),
       sendSmsPasswordResetCode: (input) =>
         this.requestJson<SmsCodeAcceptedResponse>(
           "POST",
@@ -2336,7 +2480,10 @@ export class FyraxbaseClient {
     return (
       pathname === "/api/v1/auth/login" ||
       pathname === "/api/v1/auth/refresh" ||
-      pathname === "/api/v1/auth/logout"
+      pathname === "/api/v1/auth/logout" ||
+      pathname === "/api/v1/auth/qr/challenges" ||
+      pathname === "/api/v1/auth/mfa/totp/verify" ||
+      /^\/api\/v1\/auth\/qr\/challenges\/[^/]+\/(?:status|exchange)$/.test(pathname)
     );
   }
 

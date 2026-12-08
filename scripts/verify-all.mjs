@@ -82,7 +82,47 @@ run("npm test", desktopShellDir);
 
 // 8. Standalone Non-FyraBase BFF Example syntax check + Contract schemas & Golden Vectors validation
 run(`node --check "${path.join(ROOT, "examples", "standalone-ai-chat-bff", "server.mjs")}"`, ROOT);
-JSON.parse(fs.readFileSync(path.join(ROOT, "contracts", "harness-sse-v1.schema.json"), "utf8"));
+const harnessSchema = JSON.parse(
+  fs.readFileSync(path.join(ROOT, "contracts", "harness-sse-v1.schema.json"), "utf8")
+);
+for (const defName of [
+  "ClientToolDefinition",
+  "ClientToolPolicy",
+  "ClientToolRequiredFrame",
+  "SubmitToolOutputsRequest",
+  "ClientToolErrorCode",
+]) {
+  if (!harnessSchema?.$defs?.[defName]) {
+    throw new Error(`contracts/harness-sse-v1.schema.json missing $defs.${defName}`);
+  }
+}
+if ((harnessSchema.$defs.ClientToolErrorCode.enum || []).length !== 17) {
+  throw new Error(
+    `contracts/harness-sse-v1.schema.json ClientToolErrorCode expected 17 codes, got ${harnessSchema.$defs.ClientToolErrorCode.enum?.length}`
+  );
+}
+
+const qrTotpSchema = JSON.parse(
+  fs.readFileSync(path.join(ROOT, "contracts", "auth-qr-totp-v1.schema.json"), "utf8")
+);
+for (const defName of [
+  "QrChallengeCreateRequest",
+  "QrChallengeCreateResponse",
+  "QrChallengeStatusResponse",
+  "QrChallengeScanResponse",
+  "QrChallengeApproveRequest",
+  "QrChallengeRejectRequest",
+  "QrChallengeExchangeRequest",
+  "TotpStatusResponse",
+  "TotpEnrollResponse",
+  "TotpVerifyEnrollmentRequest",
+  "TotpVerifyRequest",
+  "TotpDisableRequest",
+]) {
+  if (!qrTotpSchema?.$defs?.[defName]) {
+    throw new Error(`contracts/auth-qr-totp-v1.schema.json missing $defs.${defName}`);
+  }
+}
 
 const goldenVectorsPath = path.join(ROOT, "contracts", "golden-vectors.v1.json");
 const goldenVectors = JSON.parse(fs.readFileSync(goldenVectorsPath, "utf8"));
@@ -113,7 +153,31 @@ if (
 ) {
   throw new Error("Golden vector session_archive_patch must include { archived: true, pinned: true }");
 }
-console.log("\n>>> [contracts/golden-vectors.v1.json] Verified HMAC-SHA256, SSE frames, and session_archive_patch");
+const requiredClientToolVectors = [
+  "client_tool_two_round_success",
+  "client_tool_name_collision_400",
+  "client_tool_principal_mismatch_403",
+  "client_tool_wait_expired_409",
+  "client_tool_duplicate_round_409",
+  "client_tool_non_vision_graceful_strip",
+  "client_tool_max_rounds_auto_converge",
+  "client_tool_cancel_while_awaiting",
+];
+for (const key of requiredClientToolVectors) {
+  if (!goldenVectors?.client_tool_vectors?.[key]) {
+    throw new Error(`contracts/golden-vectors.v1.json missing client_tool_vectors.${key}`);
+  }
+}
+const gvProposal =
+  goldenVectors.client_tool_vectors.client_tool_two_round_success?.step_3_resume_round_2_and_complete?.sse_expected_frames?.find(
+    (f) => f.event === "proposal.ready"
+  )?.data;
+if (gvProposal?.canApply !== false || gvProposal?.sandboxOnly !== true) {
+  throw new Error("Golden vector client_tool_two_round_success proposal.ready must enforce canApply=false & sandboxOnly=true");
+}
+console.log(
+  "\n>>> [contracts] Verified auth-qr-totp-v1.schema.json, harness-sse-v1.schema.json (17 error codes), and golden-vectors.v1.json (HMAC-SHA256, SSE frames, session_archive_patch & 8 client-tool vectors)"
+);
 
 // 9. Repository-wide secret leak scan
 const SECRET_PATTERNS = [

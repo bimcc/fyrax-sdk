@@ -1,0 +1,466 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bimcc/fyrax-sdk/contracts/auth-qr-totp-v1.schema.json",
+  "title": "FyraBase Cross-Device PKCE QR / Pairing Code Login & RFC 6238 TOTP 2FA Contract (fyra.auth.qr-totp.v1)",
+  "description": "Public wire contract for HANDOFF-001 covering the strong-security PKCE QR / 8-char Crockford Base32 pairing code login state machine (/api/v1/auth/qr/challenges*) and RFC 6238 TOTP 2FA / Step-Up MFA endpoints (/api/v1/auth/mfa/totp/*), plus unified desktop device sessions (/api/v1/auth/desktop/sessions).",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "fyra.auth.qr-totp.v1"
+    },
+    "qrChallengeCreateRequest": {
+      "$ref": "#/$defs/QrChallengeCreateRequest"
+    },
+    "qrChallengeCreateResponse": {
+      "$ref": "#/$defs/QrChallengeCreateResponse"
+    },
+    "qrChallengeStatusResponse": {
+      "$ref": "#/$defs/QrChallengeStatusResponse"
+    },
+    "qrChallengeScanResponse": {
+      "$ref": "#/$defs/QrChallengeScanResponse"
+    },
+    "qrChallengeApproveRequest": {
+      "$ref": "#/$defs/QrChallengeApproveRequest"
+    },
+    "qrChallengeApproveResponse": {
+      "$ref": "#/$defs/QrChallengeApproveResponse"
+    },
+    "qrChallengeRejectRequest": {
+      "$ref": "#/$defs/QrChallengeRejectRequest"
+    },
+    "qrChallengeRejectResponse": {
+      "$ref": "#/$defs/QrChallengeRejectResponse"
+    },
+    "qrChallengeExchangeRequest": {
+      "$ref": "#/$defs/QrChallengeExchangeRequest"
+    },
+    "qrChallengeExchangeResponse": {
+      "$ref": "#/$defs/QrChallengeExchangeResponse"
+    },
+    "loginMfaRequiredResponse": {
+      "$ref": "#/$defs/LoginMfaRequiredResponse"
+    },
+    "totpStatusResponse": {
+      "$ref": "#/$defs/TotpStatusResponse"
+    },
+    "totpEnrollResponse": {
+      "$ref": "#/$defs/TotpEnrollResponse"
+    },
+    "totpVerifyEnrollmentRequest": {
+      "$ref": "#/$defs/TotpVerifyEnrollmentRequest"
+    },
+    "totpVerifyEnrollmentResponse": {
+      "$ref": "#/$defs/TotpVerifyEnrollmentResponse"
+    },
+    "totpVerifyRequest": {
+      "$ref": "#/$defs/TotpVerifyRequest"
+    },
+    "totpVerifyResponse": {
+      "$ref": "#/$defs/TotpVerifyResponse"
+    },
+    "totpDisableRequest": {
+      "$ref": "#/$defs/TotpDisableRequest"
+    },
+    "totpDisableResponse": {
+      "$ref": "#/$defs/TotpDisableResponse"
+    },
+    "desktopSessionsListResponse": {
+      "$ref": "#/$defs/DesktopSessionsListResponse"
+    }
+  },
+  "$defs": {
+    "QrChallengeClientType": {
+      "type": "string",
+      "enum": ["desktop", "web"],
+      "description": "Originating client type requesting cross-device QR or 8-char pairing code authorization."
+    },
+    "QrChallengeStatus": {
+      "type": "string",
+      "enum": ["pending", "scanned", "approved", "rejected", "expired", "consumed"],
+      "description": "Irreversible state machine: pending -> scanned -> approved | rejected | expired -> consumed (strictly single-use)."
+    },
+    "QrChallengeAuditEvent": {
+      "type": "string",
+      "enum": [
+        "auth.qr.created",
+        "auth.qr.scanned",
+        "auth.qr.approved",
+        "auth.qr.rejected",
+        "auth.qr.exchanged"
+      ],
+      "description": "Mandatory end-to-end audit events emitted for every QR challenge transition."
+    },
+    "QrChallengeCreateRequest": {
+      "title": "POST /api/v1/auth/qr/challenges Request Body",
+      "description": "Anonymous rate-limited request from PC or Web client. Caller generates RFC 7636 S256 PKCE code_verifier in memory only (never localStorage) and submits only code_challenge.",
+      "type": "object",
+      "required": [
+        "client_id",
+        "client_type",
+        "device_name",
+        "code_challenge",
+        "code_challenge_method"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "client_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Client identifier such as fyrax-web or fyrax-desktop."
+        },
+        "client_type": {
+          "$ref": "#/$defs/QrChallengeClientType"
+        },
+        "device_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Human-readable requesting device label displayed on mobile for anti-phishing verification."
+        },
+        "code_challenge": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43,128}$",
+          "description": "Base64URL-encoded SHA-256 digest of the memory-only PKCE code_verifier."
+        },
+        "code_challenge_method": {
+          "const": "S256"
+        }
+      }
+    },
+    "QrChallengeCreateResponse": {
+      "title": "POST /api/v1/auth/qr/challenges Response (HTTP 201)",
+      "description": "QR URI and 8-char Crockford Base32 user_code MUST NEVER embed any session cookie, JWT, or refresh token. Default TTL is 120s.",
+      "type": "object",
+      "required": [
+        "challenge_id",
+        "user_code",
+        "qr_uri",
+        "expires_at",
+        "poll_interval_ms"
+      ],
+      "properties": {
+        "challenge_id": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 128,
+          "description": "256-bit CSPRNG challenge identifier."
+        },
+        "user_code": {
+          "type": "string",
+          "pattern": "^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$",
+          "description": "8-character Crockford Base32 manual pairing code (e.g. ABCD-EFGH)."
+        },
+        "qr_uri": {
+          "type": "string",
+          "pattern": "^fyrax://qr-login\\?c=[^&]+&h=[^&]+&v=1$",
+          "description": "Deep-link URI encoded in the QR code, e.g. fyrax://qr-login?c=<challenge_id>&h=fyra.bimcc.com&v=1."
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO-8601 UTC expiration timestamp (120 seconds from creation)."
+        },
+        "poll_interval_ms": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 10000,
+          "default": 2000
+        }
+      }
+    },
+    "QrChallengeStatusResponse": {
+      "title": "GET /api/v1/auth/qr/challenges/:id/status Response (HTTP 200)",
+      "type": "object",
+      "required": ["challenge_id", "status", "expires_at"],
+      "properties": {
+        "challenge_id": { "type": "string" },
+        "status": { "$ref": "#/$defs/QrChallengeStatus" },
+        "confirm_code": {
+          "type": "string",
+          "pattern": "^[0-9]{2}$",
+          "description": "2-digit anti-QRLJacking verification number generated after mobile scan."
+        },
+        "expires_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "QrChallengeScanResponse": {
+      "title": "POST /api/v1/auth/qr/challenges/:id/scan & GET /api/v1/auth/qr/challenges/by-code/:userCode Response (HTTP 200)",
+      "description": "Requires authenticated mobile session (Bearer or Cookie). Transitions pending -> scanned and exposes origin metadata for explicit user verification.",
+      "type": "object",
+      "required": [
+        "challenge_id",
+        "user_code",
+        "client_id",
+        "client_type",
+        "device_name",
+        "confirm_code",
+        "requires_confirm_code",
+        "status",
+        "expires_at"
+      ],
+      "properties": {
+        "challenge_id": { "type": "string" },
+        "user_code": { "type": "string" },
+        "client_id": { "type": "string" },
+        "client_type": { "$ref": "#/$defs/QrChallengeClientType" },
+        "device_name": { "type": "string" },
+        "ip_address": { "type": "string" },
+        "location": { "type": "string" },
+        "confirm_code": {
+          "type": "string",
+          "pattern": "^[0-9]{2}$"
+        },
+        "requires_confirm_code": { "type": "boolean" },
+        "status": { "const": "scanned" },
+        "expires_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "QrChallengeApproveRequest": {
+      "title": "POST /api/v1/auth/qr/challenges/:id/approve Request Body",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "confirm_code": {
+          "type": "string",
+          "pattern": "^[0-9]{2}$",
+          "description": "Required when requires_confirm_code is true."
+        },
+        "tenant_id": { "type": "string" },
+        "workspace_id": { "type": "string" }
+      }
+    },
+    "QrChallengeApproveResponse": {
+      "title": "POST /api/v1/auth/qr/challenges/:id/approve Response (HTTP 200)",
+      "type": "object",
+      "required": ["challenge_id", "status", "approved"],
+      "properties": {
+        "challenge_id": { "type": "string" },
+        "status": { "const": "approved" },
+        "approved": { "const": true }
+      }
+    },
+    "QrChallengeRejectRequest": {
+      "title": "POST /api/v1/auth/qr/challenges/:id/reject Request Body",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": { "type": "string", "maxLength": 256 }
+      }
+    },
+    "QrChallengeRejectResponse": {
+      "title": "POST /api/v1/auth/qr/challenges/:id/reject Response (HTTP 200)",
+      "type": "object",
+      "required": ["challenge_id", "status", "approved"],
+      "properties": {
+        "challenge_id": { "type": "string" },
+        "status": { "const": "rejected" },
+        "approved": { "const": false }
+      }
+    },
+    "QrChallengeExchangeRequest": {
+      "title": "POST /api/v1/auth/qr/challenges/:id/exchange Request Body",
+      "description": "Atomically verifies status === approved and SHA256(code_verifier) === code_challenge, consuming the challenge permanently (single-use anti-replay).",
+      "type": "object",
+      "required": ["code_verifier"],
+      "additionalProperties": false,
+      "properties": {
+        "code_verifier": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+          "description": "RFC 7636 PKCE code_verifier generated in memory on the originating PC or Web client."
+        },
+        "device_name": {
+          "type": "string",
+          "maxLength": 160
+        }
+      }
+    },
+    "QrChallengeExchangeResponse": {
+      "title": "POST /api/v1/auth/qr/challenges/:id/exchange Response (HTTP 200)",
+      "description": "For client_type='web', sets HttpOnly cookie (fyraxbase_tenant_token) and returns { authenticated: true, user, active_tenant_id }. For client_type='desktop', issues a dsk_ Desktop Session or OIDC token pair registered under /api/v1/auth/desktop/sessions.",
+      "type": "object",
+      "properties": {
+        "authenticated": { "type": "boolean" },
+        "user": { "type": "object", "additionalProperties": true },
+        "active_tenant_id": { "type": "string" },
+        "activeTenantId": { "type": "string" },
+        "access_token": { "type": "string" },
+        "accessToken": { "type": "string" },
+        "refresh_token": { "type": "string" },
+        "refreshToken": { "type": "string" },
+        "token_type": { "type": "string" },
+        "tokenType": { "type": "string" },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "session": { "$ref": "#/$defs/DesktopSessionItem" }
+      }
+    },
+    "LoginMfaRequiredResponse": {
+      "title": "POST /api/v1/auth/login MFA Challenge Response",
+      "description": "Returned after primary credential verification (password/SMS) when user has mfa_enabled=true. Single-factor passwordless TOTP login is strictly prohibited.",
+      "type": "object",
+      "required": ["mfa_required", "mfa_challenge_token", "methods"],
+      "properties": {
+        "mfa_required": { "const": true },
+        "mfa_challenge_token": { "type": "string", "minLength": 16 },
+        "methods": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "enum": ["totp", "recovery_code"] }
+        }
+      }
+    },
+    "TotpStatusResponse": {
+      "title": "GET /api/v1/auth/mfa/totp/status Response (HTTP 200)",
+      "type": "object",
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "enrolled": { "type": "boolean" },
+        "pending_enrollment": { "type": "boolean" },
+        "issuer": { "type": "string" },
+        "account_name": { "type": "string" },
+        "recovery_codes_remaining": { "type": "integer", "minimum": 0 },
+        "enrolled_at": { "type": "string", "format": "date-time" },
+        "last_verified_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "TotpEnrollResponse": {
+      "title": "POST /api/v1/auth/mfa/totp/enroll Response (HTTP 200)",
+      "description": "Server generates 160-bit CSPRNG secret, encrypts at rest with AES-256-GCM, and issues 8-10 single-use recovery codes (stored hashed only). Follows RFC 6238 (HMAC-SHA1, 6 digits, 30s period, +/-1 step skew).",
+      "type": "object",
+      "required": [
+        "secret_base32",
+        "otpauth_uri",
+        "issuer",
+        "account_name",
+        "recovery_codes"
+      ],
+      "properties": {
+        "secret_base32": {
+          "type": "string",
+          "pattern": "^[A-Z2-7]{26,64}$"
+        },
+        "otpauth_uri": {
+          "type": "string",
+          "pattern": "^otpauth://totp/.+"
+        },
+        "issuer": { "type": "string", "default": "FyraX" },
+        "account_name": { "type": "string", "minLength": 1 },
+        "recovery_codes": {
+          "type": "array",
+          "minItems": 8,
+          "maxItems": 10,
+          "items": { "type": "string", "minLength": 8 }
+        }
+      }
+    },
+    "TotpVerifyEnrollmentRequest": {
+      "title": "POST /api/v1/auth/mfa/totp/verify-enrollment Request Body",
+      "type": "object",
+      "required": ["code"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[0-9]{6}$",
+          "description": "6-digit RFC 6238 TOTP code proving authenticator setup."
+        }
+      }
+    },
+    "TotpVerifyEnrollmentResponse": {
+      "title": "POST /api/v1/auth/mfa/totp/verify-enrollment Response (HTTP 200)",
+      "type": "object",
+      "required": ["enrolled", "verified"],
+      "properties": {
+        "enrolled": { "type": "boolean" },
+        "verified": { "type": "boolean" }
+      }
+    },
+    "TotpVerifyRequest": {
+      "title": "POST /api/v1/auth/mfa/totp/verify Request Body",
+      "description": "Authenticated via mfa_challenge_token (second-factor login) or existing authenticated session (step-up MFA). Rejects same-step replay via last_used_step and locks out after 5 consecutive failures in 5 minutes.",
+      "type": "object",
+      "required": ["code"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "description": "6-digit TOTP code or one-time recovery code."
+        },
+        "challenge_id": { "type": "string" },
+        "mfa_challenge_token": { "type": "string" }
+      }
+    },
+    "TotpVerifyResponse": {
+      "title": "POST /api/v1/auth/mfa/totp/verify Response (HTTP 200)",
+      "type": "object",
+      "required": ["verified"],
+      "properties": {
+        "verified": { "type": "boolean" },
+        "authenticated": { "type": "boolean" },
+        "user": { "type": "object", "additionalProperties": true },
+        "active_tenant_id": { "type": "string" },
+        "access_token": { "type": "string" },
+        "token_type": { "type": "string" },
+        "step_up_token": { "type": "string" },
+        "expires_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "TotpDisableRequest": {
+      "title": "DELETE /api/v1/auth/mfa/totp Request Body",
+      "description": "Requires authenticated session plus current_password and/or current TOTP code.",
+      "type": "object",
+      "additionalProperties": false,
+      "anyOf": [
+        { "required": ["current_password"] },
+        { "required": ["code"] }
+      ],
+      "properties": {
+        "current_password": { "type": "string", "minLength": 1 },
+        "code": { "type": "string", "minLength": 6, "maxLength": 32 }
+      }
+    },
+    "TotpDisableResponse": {
+      "title": "DELETE /api/v1/auth/mfa/totp Response (HTTP 200)",
+      "type": "object",
+      "required": ["disabled"],
+      "properties": {
+        "disabled": { "type": "boolean" },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "DesktopSessionItem": {
+      "title": "Unified Online Desktop Session Item (/api/v1/auth/desktop/sessions)",
+      "type": "object",
+      "required": ["sessionId", "clientId", "deviceName", "createdAt", "expiresAt"],
+      "properties": {
+        "sessionId": { "type": "string" },
+        "clientId": { "type": "string" },
+        "deviceName": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "username": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "revokedAt": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "DesktopSessionsListResponse": {
+      "title": "GET /api/v1/auth/desktop/sessions Response (HTTP 200)",
+      "type": "object",
+      "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DesktopSessionItem" }
+        },
+        "total": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

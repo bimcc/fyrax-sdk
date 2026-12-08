@@ -6,6 +6,35 @@
     :data-app-id="appId"
     :data-session-id="activeSessionId"
   >
+    <div
+      v-if="clientToolProgress"
+      class="fyra-hc-client-tool-progress"
+      :class="{ 'is-dark': theme === 'dark' }"
+      role="status"
+      data-harness-client-tool-progress="true"
+      :data-client-tool-round="clientToolProgress.round"
+      :data-client-tool-max-rounds="clientToolProgress.maxRounds"
+    >
+      <div class="fyra-hc-ctp-row">
+        <span class="fyra-hc-ctp-label">
+          正在本地执行客户端工具 · 第 {{ clientToolProgress.round }}/{{ clientToolProgress.maxRounds }} 轮
+        </span>
+        <button
+          type="button"
+          class="fyra-hc-ctp-stop"
+          data-harness-client-tool-stop="true"
+          @click="stop"
+        >
+          停止
+        </button>
+      </div>
+      <div class="fyra-hc-ctp-track" aria-hidden="true">
+        <div
+          class="fyra-hc-ctp-bar"
+          :style="{ width: `${Math.min(100, Math.round((clientToolProgress.round / Math.max(1, clientToolProgress.maxRounds)) * 100))}%` }"
+        />
+      </div>
+    </div>
     <FyraAiChatBox
       ref="chatBoxRef"
       :messages="messages"
@@ -140,8 +169,13 @@ import {
   type ChatAttachment,
   type HarnessAuthHeadersProvider,
   type HarnessClient,
+  type HarnessClientToolCall,
+  type HarnessClientToolDefinition,
+  type HarnessClientToolOutput,
+  type HarnessClientToolPolicy,
   type HarnessProposal,
   type HarnessSessionSummary,
+  type HarnessSseEvent,
   type HarnessSuggestedAction,
   type HarnessToolSummary,
 } from './harnessClient';
@@ -249,6 +283,21 @@ export type HarnessCustomTransport = (
   req: HarnessTransportRequest,
 ) => Promise<void | HarnessTransportResult> | void | HarnessTransportResult;
 
+export interface HarnessClientToolRequiredPayload {
+  readonly runId: string;
+  readonly sessionId: string;
+  readonly round: number;
+  readonly maxRounds: number;
+  readonly expiresAt: string;
+  readonly resumeEndpoint: string;
+  readonly calls: readonly HarnessClientToolCall[];
+}
+
+export type HarnessClientToolExecutor = (
+  event: HarnessClientToolRequiredPayload,
+  signal: AbortSignal,
+) => Promise<readonly HarnessClientToolOutput[]> | readonly HarnessClientToolOutput[];
+
 const props = withDefaults(
   defineProps<{
     apiBaseUrl?: string;
@@ -278,6 +327,12 @@ const props = withDefaults(
     scopeContext?: Readonly<Record<string, unknown>> | null;
     /** Optional custom AI backend transport (enables zero-FyraBase / zero-Harness standalone UI mode). */
     transport?: HarnessCustomTransport | null;
+    /** Optional HANDOFF-004 client-side tool definitions (`max 32`, `read_only` | `sandbox_preview`). */
+    clientTools?: ReadonlyArray<HarnessClientToolDefinition> | null;
+    /** Optional HANDOFF-004 client-side tool loop policy. */
+    clientToolPolicy?: HarnessClientToolPolicy | null;
+    /** Optional local executor invoked automatically when `event: client_tool.required` arrives. */
+    clientToolExecutor?: HarnessClientToolExecutor | null;
     streamEndpoint?: 'chat' | 'run';
     placeholder?: string;
     emptyTitle?: string;
@@ -316,6 +371,9 @@ const props = withDefaults(
     getAuthHeaders: null,
     scopeContext: null,
     transport: null,
+    clientTools: null,
+    clientToolPolicy: null,
+    clientToolExecutor: null,
     streamEndpoint: 'chat',
     placeholder: '输入问题或指令，Enter 发送 · Shift+Enter 换行…',
     emptyTitle: '',
@@ -336,6 +394,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: 'proposal', proposal: HarnessProposal): void;
   (e: 'tool', event: HarnessToolEventPayload): void;
+  (e: 'client-tool-required', payload: HarnessClientToolRequiredPayload): void;
   (e: 'session-change', sessionId: string): void;
   (e: 'error', error: HarnessErrorEventPayload): void;
   (e: 'sent', payload: HarnessSentEventPayload): void;
@@ -370,6 +429,7 @@ const messages = ref<HarnessChatMessage[]>([]);
 const loading = ref(false);
 const streaming = ref(false);
 const streamingStatusText = ref('');
+const clientToolProgress = ref<{ readonly round: number; readonly maxRounds: number } | null>(null);
 const errorMessage = ref('');
 const memoryTurnCount = ref(0);
 const activeSessionId = ref<string>(
@@ -716,6 +776,7 @@ function stop(): void {
   loading.value = false;
   streaming.value = false;
   streamingStatusText.value = '';
+  clientToolProgress.value = null;
 
   const last = messages.value[messages.value.length - 1];
   if (last && last.role === 'assistant' && last.streaming) {
@@ -941,7 +1002,13 @@ async function sendPrompt(
           ? activeContext.selected_node_id
           : undefined;
 
-    const stream =
+    const effectiveClientTools =
+      Array.isArray(props.clientTools) && props.clientTools.length > 0
+        ? props.clientTools
+        : undefined;
+    const effectiveClientToolPolicy = props.clientToolPolicy ?? undefined;
+
+    let currentStream: AsyncGenerator<HarnessSseEvent> | null =
       props.streamEndpoint === 'run'
         ? client!.streamRun(
             {
@@ -954,6 +1021,8 @@ async function sendPrompt(
               attachments: safeAttachments,
               activeAppContext: activeContext,
               ...(resolvedScope ? { scopeContext: resolvedScope } : {}),
+              ...(effectiveClientTools ? { clientTools: effectiveClientTools } : {}),
+              ...(effectiveClientToolPolicy ? { clientToolPolicy: effectiveClientToolPolicy } : {}),
             },
             { signal: controller.signal },
           )
@@ -968,152 +1037,228 @@ async function sendPrompt(
               attachments: safeAttachments,
               activeAppContext: activeContext,
               ...(resolvedScope ? { scopeContext: resolvedScope } : {}),
+              ...(effectiveClientTools ? { clientTools: effectiveClientTools } : {}),
+              ...(effectiveClientToolPolicy ? { clientToolPolicy: effectiveClientToolPolicy } : {}),
             },
             { signal: controller.signal },
           );
 
-    for await (const event of stream) {
-      if (disposed || generation !== runGeneration) break;
-      const target = getAssistant();
-      if (!target) break;
+    while (currentStream) {
+      let pendingClientTool: HarnessClientToolRequiredPayload | null = null;
+      for await (const event of currentStream) {
+        if (disposed || generation !== runGeneration) break;
+        const target = getAssistant();
+        if (!target) break;
 
-      switch (event.type) {
-        case 'session.meta': {
-          if (event.sessionId && event.sessionId !== activeSessionId.value) {
-            activeSessionId.value = event.sessionId;
-            emit('session-change', event.sessionId);
+        switch (event.type) {
+          case 'session.meta': {
+            if (event.sessionId && event.sessionId !== activeSessionId.value) {
+              activeSessionId.value = event.sessionId;
+              emit('session-change', event.sessionId);
+            }
+            break;
           }
-          break;
-        }
 
-        case 'run.started': {
-          if (event.runId) activeRunId = event.runId;
-          if (event.sessionId && event.sessionId !== activeSessionId.value) {
-            activeSessionId.value = event.sessionId;
-            emit('session-change', event.sessionId);
+          case 'run.started': {
+            if (event.runId) activeRunId = event.runId;
+            if (event.sessionId && event.sessionId !== activeSessionId.value) {
+              activeSessionId.value = event.sessionId;
+              emit('session-change', event.sessionId);
+            }
+            if (event.engine) target.engine = event.engine;
+            if (event.model) target.model = event.model;
+            target.statusText = 'AI 正在思考并规划工具调用…';
+            streamingStatusText.value = target.statusText;
+            break;
           }
-          if (event.engine) target.engine = event.engine;
-          if (event.model) target.model = event.model;
-          target.statusText = 'AI 正在思考并规划工具调用…';
-          streamingStatusText.value = target.statusText;
-          break;
-        }
 
-        case 'tool.status': {
-          target.statusText = event.label;
-          streamingStatusText.value = event.label;
-          emit('tool', {
-            phase: 'status',
-            toolName: event.phase || 'status',
-            label: event.label,
-          });
-          break;
-        }
-
-        case 'tool.call': {
-          target.statusText = `正在调用工具 ${event.toolName}…`;
-          streamingStatusText.value = target.statusText;
-          const nextCalls = [...(target.toolCalls || [])];
-          nextCalls.push({
-            tool: event.toolName,
-            callId: event.callId,
-            summary: event.argsSummary || '执行中',
-            readOnly: event.readOnly,
-          });
-          target.toolCalls = nextCalls;
-          emit('tool', {
-            phase: 'call',
-            toolName: event.toolName,
-            callId: event.callId,
-            summary: event.argsSummary,
-          });
-          break;
-        }
-
-        case 'tool.result': {
-          const nextCalls = [...(target.toolCalls || [])];
-          const matchIdx = nextCalls.findIndex(
-            (tc) =>
-              (event.callId && tc.callId === event.callId) ||
-              (!event.callId && tc.tool === event.toolName),
-          );
-          const updated: HarnessToolSummary = {
-            tool: event.toolName,
-            callId: event.callId,
-            summary: event.summary || (event.ok ? '已完成' : '失败'),
-            ok: event.ok,
-          };
-          if (matchIdx >= 0) {
-            nextCalls[matchIdx] = updated;
-          } else {
-            nextCalls.push(updated);
+          case 'tool.status': {
+            target.statusText = event.label;
+            streamingStatusText.value = event.label;
+            emit('tool', {
+              phase: 'status',
+              toolName: event.phase || 'status',
+              label: event.label,
+            });
+            break;
           }
-          target.toolCalls = nextCalls;
-          emit('tool', {
-            phase: 'result',
-            toolName: event.toolName,
-            callId: event.callId,
-            ok: event.ok,
-            summary: event.summary,
-            data: event.data,
-          });
-          break;
-        }
 
-        case 'delta': {
-          loading.value = false;
-          target.statusText = '';
-          streamingStatusText.value = '';
-          target.content += event.delta;
-          break;
-        }
-
-        case 'proposal.ready': {
-          target.proposal = event.proposal;
-          emit('proposal', event.proposal);
-          break;
-        }
-
-        case 'run.completed': {
-          if (event.reply && !target.content) {
-            target.content = event.reply;
+          case 'tool.call': {
+            target.statusText = `正在调用工具 ${event.toolName}…`;
+            streamingStatusText.value = target.statusText;
+            const nextCalls = [...(target.toolCalls || [])];
+            nextCalls.push({
+              tool: event.toolName,
+              callId: event.callId,
+              summary: event.argsSummary || '执行中',
+              readOnly: event.readOnly,
+            });
+            target.toolCalls = nextCalls;
+            emit('tool', {
+              phase: 'call',
+              toolName: event.toolName,
+              callId: event.callId,
+              summary: event.argsSummary,
+            });
+            break;
           }
-          if (event.engine) target.engine = event.engine;
-          if (event.model) target.model = event.model;
-          if (event.toolCalls && event.toolCalls.length > 0 && (!target.toolCalls || target.toolCalls.length === 0)) {
-            target.toolCalls = [...event.toolCalls];
-          }
-          if (event.actions && event.actions.length > 0) {
-            target.actions = [...event.actions];
-          }
-          if (typeof event.memoryTurns === 'number') {
-            memoryTurnCount.value = event.memoryTurns;
-          } else {
-            memoryTurnCount.value = messages.value.filter((m) => m.role === 'user').length;
-          }
-          target.streaming = false;
-          target.statusText = '';
-          upsertManagedSessionAfterRun(prompt, target.content);
-          break;
-        }
 
-        case 'cancelled': {
-          target.streaming = false;
-          target.statusText = '';
-          break;
-        }
+          case 'tool.result': {
+            const nextCalls = [...(target.toolCalls || [])];
+            const matchIdx = nextCalls.findIndex(
+              (tc) =>
+                (event.callId && tc.callId === event.callId) ||
+                (!event.callId && tc.tool === event.toolName),
+            );
+            const updated: HarnessToolSummary = {
+              tool: event.toolName,
+              callId: event.callId,
+              summary: event.summary || (event.ok ? '已完成' : '失败'),
+              ok: event.ok,
+            };
+            if (matchIdx >= 0) {
+              nextCalls[matchIdx] = updated;
+            } else {
+              nextCalls.push(updated);
+            }
+            target.toolCalls = nextCalls;
+            emit('tool', {
+              phase: 'result',
+              toolName: event.toolName,
+              callId: event.callId,
+              ok: event.ok,
+              summary: event.summary,
+              data: event.data,
+            });
+            break;
+          }
 
-        case 'error': {
-          target.streaming = false;
-          target.statusText = '';
-          errorMessage.value = event.message;
-          emit('error', { code: event.code, message: event.message });
-          break;
-        }
+          case 'client_tool.required': {
+            if (event.runId) activeRunId = event.runId;
+            const payload: HarnessClientToolRequiredPayload = {
+              runId: event.runId,
+              sessionId: event.sessionId || activeSessionId.value,
+              round: event.round,
+              maxRounds: event.maxRounds,
+              expiresAt: event.expiresAt,
+              resumeEndpoint: event.resumeEndpoint,
+              calls: event.calls,
+            };
+            pendingClientTool = payload;
+            clientToolProgress.value = {
+              round: payload.round,
+              maxRounds: payload.maxRounds,
+            };
+            const progressText = `正在本地执行客户端工具 · 第 ${payload.round}/${payload.maxRounds} 轮`;
+            target.statusText = progressText;
+            streamingStatusText.value = progressText;
+            const nextCalls = [...(target.toolCalls || [])];
+            for (const call of payload.calls) {
+              nextCalls.push({
+                tool: call.name,
+                callId: call.call_id,
+                summary: `本地执行（第 ${payload.round}/${payload.maxRounds} 轮）`,
+                readOnly: call.execution_class === 'read_only',
+              });
+              emit('tool', {
+                phase: 'call',
+                toolName: call.name,
+                callId: call.call_id,
+                summary: progressText,
+              });
+            }
+            target.toolCalls = nextCalls;
+            emit('client-tool-required', payload);
+            break;
+          }
 
-        default:
-          break;
+          case 'delta': {
+            loading.value = false;
+            clientToolProgress.value = null;
+            target.statusText = '';
+            streamingStatusText.value = '';
+            target.content += event.delta;
+            break;
+          }
+
+          case 'proposal.ready': {
+            target.proposal = event.proposal;
+            emit('proposal', event.proposal);
+            break;
+          }
+
+          case 'run.completed': {
+            clientToolProgress.value = null;
+            if (event.reply && !target.content) {
+              target.content = event.reply;
+            }
+            if (event.engine) target.engine = event.engine;
+            if (event.model) target.model = event.model;
+            if (event.toolCalls && event.toolCalls.length > 0 && (!target.toolCalls || target.toolCalls.length === 0)) {
+              target.toolCalls = [...event.toolCalls];
+            }
+            if (event.actions && event.actions.length > 0) {
+              target.actions = [...event.actions];
+            }
+            if (typeof event.memoryTurns === 'number') {
+              memoryTurnCount.value = event.memoryTurns;
+            } else {
+              memoryTurnCount.value = messages.value.filter((m) => m.role === 'user').length;
+            }
+            target.streaming = false;
+            target.statusText = '';
+            upsertManagedSessionAfterRun(prompt, target.content);
+            break;
+          }
+
+          case 'cancelled': {
+            clientToolProgress.value = null;
+            target.streaming = false;
+            target.statusText = '';
+            break;
+          }
+
+          case 'error': {
+            clientToolProgress.value = null;
+            target.streaming = false;
+            target.statusText = '';
+            errorMessage.value = event.message;
+            emit('error', { code: event.code, message: event.message });
+            break;
+          }
+
+          default:
+            break;
+        }
       }
+
+      if (
+        !pendingClientTool ||
+        disposed ||
+        generation !== runGeneration ||
+        controller.signal.aborted ||
+        typeof props.clientToolExecutor !== 'function'
+      ) {
+        currentStream = null;
+        break;
+      }
+
+      const outputs = await props.clientToolExecutor(pendingClientTool, controller.signal);
+      if (disposed || generation !== runGeneration || controller.signal.aborted) {
+        currentStream = null;
+        break;
+      }
+
+      currentStream = client!.submitToolOutputs(
+        {
+          runId: pendingClientTool.runId,
+          sessionId: pendingClientTool.sessionId || activeSessionId.value,
+          round: pendingClientTool.round,
+          outputs,
+          appId: effectiveAppId,
+        },
+        { signal: controller.signal },
+      );
     }
   } catch (err) {
     if (disposed || generation !== runGeneration) {
@@ -1138,6 +1283,7 @@ async function sendPrompt(
       loading.value = false;
       streaming.value = false;
       streamingStatusText.value = '';
+      clientToolProgress.value = null;
       activeAbortController = null;
       activeRunId = null;
       const target = getAssistant();
@@ -1400,5 +1546,58 @@ defineExpose({
   justify-content: space-between;
   font-size: 11px;
   opacity: 0.75;
+}
+
+.fyra-hc-client-tool-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  background: rgba(37, 99, 235, 0.08);
+  border-bottom: 1px solid rgba(37, 99, 235, 0.22);
+  color: #1e3a8a;
+  font-size: 12px;
+}
+
+.fyra-hc-client-tool-progress.is-dark {
+  background: rgba(59, 130, 246, 0.14);
+  border-bottom-color: rgba(96, 165, 250, 0.28);
+  color: #dbeafe;
+}
+
+.fyra-hc-ctp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fyra-hc-ctp-label {
+  font-weight: 600;
+}
+
+.fyra-hc-ctp-stop {
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.fyra-hc-ctp-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.28);
+  overflow: hidden;
+}
+
+.fyra-hc-ctp-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: #2563eb;
+  transition: width 0.2s ease;
 }
 </style>

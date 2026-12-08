@@ -15,6 +15,13 @@ export const DESKTOP_LITE_IPC_CHANNELS = Object.freeze({
   AUTH_SEND_SMS_CODE: "fyraDesktop:auth:sendSmsCode",
   AUTH_SIGN_IN_SMS: "fyraDesktop:auth:signInSms",
   AUTH_SIGN_IN_PKCE: "fyraDesktop:auth:signInPkce",
+  AUTH_QR_CREATE: "fyraDesktop:auth:qrCreate",
+  AUTH_QR_POLL: "fyraDesktop:auth:qrPoll",
+  AUTH_QR_EXCHANGE: "fyraDesktop:auth:qrExchange",
+  AUTH_QR_CANCEL: "fyraDesktop:auth:qrCancel",
+  AUTH_TOTP_VERIFY: "fyraDesktop:auth:totpVerify",
+  AUTH_LIST_DESKTOP_SESSIONS: "fyraDesktop:auth:listDesktopSessions",
+  AUTH_REVOKE_DESKTOP_SESSION: "fyraDesktop:auth:revokeDesktopSession",
   AUTH_SIGN_OUT: "fyraDesktop:auth:signOut",
   AUTH_SESSION_CHANGED: "fyraDesktop:auth:sessionChanged",
   SHELL_OPEN_EXTERNAL: "fyraDesktop:shell:openExternal",
@@ -29,7 +36,7 @@ export const DESKTOP_LITE_IPC_CHANNELS = Object.freeze({
 export type DesktopLiteIpcChannel =
   (typeof DESKTOP_LITE_IPC_CHANNELS)[keyof typeof DESKTOP_LITE_IPC_CHANNELS];
 
-export type DesktopLiteAuthMethod = "password" | "sms" | "pkce";
+export type DesktopLiteAuthMethod = "password" | "sms" | "pkce" | "qr";
 
 export type DesktopLiteSessionStorageMode = "os-encrypted" | "memory-only";
 
@@ -82,6 +89,9 @@ export interface DesktopLiteSessionSnapshot {
   tenantId?: string;
   tenantCode?: string;
   workspaceId?: string;
+  /** True when primary login succeeded and RFC 6238 TOTP 2FA verification is required. */
+  mfaRequired?: boolean;
+  mfaMethods?: string[];
   user: DesktopLiteUserSnapshot | null;
   storageMode: DesktopLiteSessionStorageMode;
   updatedAt: string;
@@ -116,6 +126,86 @@ export interface DesktopLitePkceSignInOptions {
   useDeepLink?: boolean;
 }
 
+export interface DesktopLiteQrChallengeCreateOptions {
+  clientId?: string;
+  deviceName?: string;
+}
+
+export type DesktopLiteQrChallengeStatus =
+  | "pending"
+  | "scanned"
+  | "approved"
+  | "rejected"
+  | "expired"
+  | "consumed";
+
+/**
+ * Sanitized QR/pairing challenge returned to the renderer.
+ * PKCE `codeVerifier` remains strictly in main-process memory and is never exposed.
+ */
+export interface DesktopLiteQrChallengeInfo {
+  challengeId: string;
+  userCode: string;
+  qrUri: string;
+  expiresAt: string;
+  pollIntervalMs: number;
+}
+
+export interface DesktopLiteQrPollResult {
+  challengeId: string;
+  status: DesktopLiteQrChallengeStatus;
+  confirmCode?: string;
+  expiresAt: string;
+}
+
+export interface DesktopLiteQrExchangeInput {
+  challengeId: string;
+  deviceName?: string;
+}
+
+export interface DesktopLiteTotpVerifyInput {
+  code: string;
+  challengeId?: string;
+  mfaChallengeToken?: string;
+}
+
+export interface DesktopLiteTotpVerifyResult {
+  verified: boolean;
+  authenticated: boolean;
+  session?: DesktopLiteSessionSnapshot;
+}
+
+export interface DesktopLiteDeviceSessionItem {
+  sessionId: string;
+  clientId: string;
+  deviceName: string;
+  subjectId?: string;
+  tenantId?: string;
+  username?: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt?: string;
+  current?: boolean;
+}
+
+export interface DesktopLiteDeviceSessionsResult {
+  items: DesktopLiteDeviceSessionItem[];
+  total: number;
+}
+
+export interface DesktopLiteRevokeDeviceSessionResult {
+  revoked: boolean;
+  sessionId: string;
+  signedOutCurrent?: boolean;
+}
+
+export interface FyraDesktopQrLoginBridge {
+  createChallenge(options?: DesktopLiteQrChallengeCreateOptions): Promise<DesktopLiteQrChallengeInfo>;
+  pollStatus(challengeId: string): Promise<DesktopLiteQrPollResult>;
+  exchange(input: DesktopLiteQrExchangeInput): Promise<DesktopLiteSessionSnapshot>;
+  cancel(challengeId?: string): Promise<{ canceled: boolean }>;
+}
+
 export interface DesktopLiteNotifyInput {
   title: string;
   body: string;
@@ -146,6 +236,10 @@ export interface FyraDesktopAuthBridge {
   sendSmsCode(input: DesktopLiteSendSmsCodeInput): Promise<DesktopLiteSendSmsCodeResult>;
   signInSms(input: DesktopLiteSmsSignInInput): Promise<DesktopLiteSessionSnapshot>;
   signInPkce(options?: DesktopLitePkceSignInOptions): Promise<DesktopLiteSessionSnapshot>;
+  readonly qrLogin: FyraDesktopQrLoginBridge;
+  totpVerify(input: DesktopLiteTotpVerifyInput): Promise<DesktopLiteTotpVerifyResult>;
+  listDesktopSessions(): Promise<DesktopLiteDeviceSessionsResult>;
+  revokeDesktopSession(sessionId: string): Promise<DesktopLiteRevokeDeviceSessionResult>;
   signOut(): Promise<DesktopLiteSessionSnapshot>;
   onSessionChange(callback: (session: DesktopLiteSessionSnapshot) => void): () => void;
 }

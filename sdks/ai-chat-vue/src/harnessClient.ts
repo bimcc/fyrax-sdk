@@ -189,6 +189,62 @@ export interface HarnessSessionListFilter {
   readonly cursor?: string;
 }
 
+export type HarnessClientToolExecutionClass = 'read_only' | 'sandbox_preview';
+
+export interface HarnessClientToolDefinition {
+  readonly name: string;
+  readonly description: string;
+  readonly execution_class: HarnessClientToolExecutionClass;
+  readonly parameters?: Readonly<Record<string, unknown>>;
+  readonly input_schema?: Readonly<Record<string, unknown>>;
+}
+
+export interface HarnessClientToolPolicy {
+  readonly max_rounds?: number;
+  readonly max_calls_per_round?: number;
+  readonly wait_timeout_ms?: number;
+  readonly allow_image_attachments?: boolean;
+  readonly maxRounds?: number;
+  readonly maxCallsPerRound?: number;
+  readonly waitTimeoutMs?: number;
+  readonly allowImageAttachments?: boolean;
+}
+
+export interface HarnessClientToolCall {
+  readonly call_id: string;
+  readonly name: string;
+  readonly arguments: Readonly<Record<string, unknown>>;
+  readonly execution_class: HarnessClientToolExecutionClass;
+}
+
+export interface HarnessClientToolAttachment {
+  readonly name: string;
+  readonly mime_type: 'image/png' | 'image/jpeg' | 'image/webp' | string;
+  readonly size_bytes: number;
+  readonly width?: number;
+  readonly height?: number;
+  readonly data_url: string;
+}
+
+export interface HarnessClientToolOutput {
+  readonly call_id: string;
+  readonly name: string;
+  readonly ok: boolean;
+  readonly output?: unknown;
+  readonly error?: string;
+  readonly attachments?: readonly HarnessClientToolAttachment[];
+  readonly duration_ms?: number;
+}
+
+export interface HarnessSubmitToolOutputsRequest {
+  readonly runId: string;
+  readonly sessionId: string;
+  readonly round: number;
+  readonly outputs: readonly HarnessClientToolOutput[];
+  readonly idempotencyKey?: string;
+  readonly appId?: string;
+}
+
 export interface HarnessChatRequest {
   readonly sessionId: string;
   readonly prompt: string;
@@ -204,6 +260,8 @@ export interface HarnessChatRequest {
   readonly scopeContext?: Readonly<Record<string, unknown>> | null;
   /** Optional workspace context forwarded as `workspace_context`. */
   readonly workspaceContext?: Readonly<Record<string, unknown>> | null;
+  readonly clientTools?: readonly HarnessClientToolDefinition[];
+  readonly clientToolPolicy?: HarnessClientToolPolicy;
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
@@ -224,6 +282,8 @@ export interface HarnessRunRequest {
   readonly scopeContext?: Readonly<Record<string, unknown>> | null;
   /** Optional workspace context forwarded as `workspace_context`. */
   readonly workspaceContext?: Readonly<Record<string, unknown>> | null;
+  readonly clientTools?: readonly HarnessClientToolDefinition[];
+  readonly clientToolPolicy?: HarnessClientToolPolicy;
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
@@ -274,7 +334,18 @@ export type HarnessSseEvent =
       readonly callId: string;
       readonly ok: boolean;
       readonly summary?: string;
+      readonly attachmentsStripped?: boolean;
       readonly data?: unknown;
+    }
+  | {
+      readonly type: 'client_tool.required';
+      readonly runId: string;
+      readonly sessionId: string;
+      readonly round: number;
+      readonly maxRounds: number;
+      readonly expiresAt: string;
+      readonly resumeEndpoint: string;
+      readonly calls: readonly HarnessClientToolCall[];
     }
   | {
       readonly type: 'proposal.ready';
@@ -291,6 +362,7 @@ export type HarnessSseEvent =
       readonly toolCalls?: readonly HarnessToolSummary[];
       readonly actions?: readonly HarnessSuggestedAction[];
       readonly memoryTurns?: number;
+      readonly clientToolRounds?: number;
       readonly usage?: HarnessUsage;
       readonly confirmed: true;
     }
@@ -356,6 +428,10 @@ export interface HarnessClient {
   ): AsyncGenerator<HarnessSseEvent>;
   streamRun(
     request: HarnessRunRequest,
+    options?: HarnessStreamOptions,
+  ): AsyncGenerator<HarnessSseEvent>;
+  submitToolOutputs(
+    request: HarnessSubmitToolOutputsRequest,
     options?: HarnessStreamOptions,
   ): AsyncGenerator<HarnessSseEvent>;
   cancelRun(
@@ -624,6 +700,370 @@ function normalizeProposal(payload: Record<string, unknown>): HarnessProposal {
   });
 }
 
+const CLIENT_TOOL_MAX_COUNT = 32;
+const CLIENT_TOOL_MAX_SCHEMA_BYTES = 16 * 1024;
+const CLIENT_TOOL_MAX_SCHEMA_DEPTH = 8;
+const CLIENT_TOOL_MAX_ROUNDS = 12;
+const CLIENT_TOOL_MAX_CALLS_PER_ROUND = 4;
+const CLIENT_TOOL_MIN_WAIT_TIMEOUT_MS = 5000;
+const CLIENT_TOOL_MAX_WAIT_TIMEOUT_MS = 120000;
+const CLIENT_TOOL_MAX_OUTPUT_JSON_BYTES = 256 * 1024;
+const CLIENT_TOOL_MAX_IMAGE_ATTACHMENTS = 2;
+const CLIENT_TOOL_MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const CLIENT_TOOL_NAME_RE = /^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$/;
+const CLIENT_TOOL_IMAGE_DATA_URL_RE = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/;
+const IDEMPOTENCY_KEY_RE = /^[\x21-\x7e]{8,128}$/;
+const PROTO_POLLUTION_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function utf8Bytes(text: string): number {
+  return new TextEncoder().encode(text).byteLength;
+}
+
+function assertCleanClientToolValue(value: unknown, maxDepth?: number, depth = 0): void {
+  if (maxDepth !== undefined && depth > maxDepth) {
+    throw new HarnessClientError(
+      'invalid_request_payload',
+      `invalid_client_tool_schema: nesting depth exceeds ${maxDepth}.`,
+    );
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      assertCleanClientToolValue(item, maxDepth, depth + 1);
+    }
+    return;
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      if (PROTO_POLLUTION_KEYS.has(key)) {
+        throw new HarnessClientError(
+          'invalid_request_payload',
+          `Forbidden key "${key}" detected in client tool payload.`,
+        );
+      }
+      assertCleanClientToolValue((value as Record<string, unknown>)[key], maxDepth, depth + 1);
+    }
+  }
+}
+
+function sanitizeClientToolArgs(value: unknown, depth = 0): unknown {
+  if (depth > 16 || value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeClientToolArgs(item, depth + 1));
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (PROTO_POLLUTION_KEYS.has(k)) continue;
+    clean[k] = sanitizeClientToolArgs(v, depth + 1);
+  }
+  return clean;
+}
+
+function decodeBase64Bytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function checkImageMagicBytes(mime: string, bytes: Uint8Array): boolean {
+  if (mime === 'image/png') {
+    return (
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    );
+  }
+  if (mime === 'image/jpeg') {
+    return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (mime === 'image/webp') {
+    return (
+      bytes.length >= 12 &&
+      bytes[0] === 0x52 &&
+      bytes[1] === 0x49 &&
+      bytes[2] === 0x46 &&
+      bytes[3] === 0x46 &&
+      bytes[8] === 0x57 &&
+      bytes[9] === 0x45 &&
+      bytes[10] === 0x42 &&
+      bytes[11] === 0x50
+    );
+  }
+  return false;
+}
+
+function serializeClientToolsOrThrow(
+  tools?: readonly HarnessClientToolDefinition[],
+): readonly Record<string, unknown>[] | undefined {
+  if (!tools || tools.length === 0) return undefined;
+  if (tools.length > CLIENT_TOOL_MAX_COUNT) {
+    throw new HarnessClientError(
+      'invalid_request_payload',
+      `client_tools_limit_exceeded: max ${CLIENT_TOOL_MAX_COUNT} client tools allowed.`,
+    );
+  }
+  const seen = new Set<string>();
+  const out: Record<string, unknown>[] = [];
+  for (const tool of tools) {
+    const name = typeof tool?.name === 'string' ? tool.name.trim() : '';
+    if (!CLIENT_TOOL_NAME_RE.test(name)) {
+      throw new HarnessClientError(
+        'invalid_request_payload',
+        `invalid_client_tool_name: "${tool?.name ?? ''}" is invalid.`,
+      );
+    }
+    const lower = name.toLowerCase();
+    if (seen.has(lower)) {
+      throw new HarnessClientError(
+        'invalid_request_payload',
+        `client_tool_name_duplicate: duplicate tool "${name}".`,
+      );
+    }
+    seen.add(lower);
+    const description = typeof tool.description === 'string' ? tool.description.trim() : '';
+    if (description.length < 1 || description.length > 1024) {
+      throw new HarnessClientError(
+        'invalid_request_payload',
+        `invalid_client_tool_description: tool "${name}" description must be 1..1024 chars.`,
+      );
+    }
+    if (tool.execution_class !== 'read_only' && tool.execution_class !== 'sandbox_preview') {
+      throw new HarnessClientError(
+        'invalid_request_payload',
+        `invalid_client_tool_execution_class: "${String(tool.execution_class)}" is forbidden.`,
+      );
+    }
+    const schema = tool.parameters ?? tool.input_schema;
+    if (!isRecord(schema) || schema.type !== 'object') {
+      throw new HarnessClientError(
+        'invalid_request_payload',
+        `invalid_client_tool_schema: tool "${name}" requires parameters/input_schema with type "object".`,
+      );
+    }
+    assertCleanClientToolValue(schema, CLIENT_TOOL_MAX_SCHEMA_DEPTH);
+    if (utf8Bytes(JSON.stringify(schema)) > CLIENT_TOOL_MAX_SCHEMA_BYTES) {
+      throw new HarnessClientError(
+        'invalid_request_payload',
+        `client_tool_schema_too_large: tool "${name}" schema exceeds 16 KiB.`,
+      );
+    }
+    out.push({
+      name,
+      description,
+      execution_class: tool.execution_class,
+      parameters: schema,
+    });
+  }
+  return out;
+}
+
+function serializeClientToolPolicyOrThrow(
+  policy?: HarnessClientToolPolicy,
+): Record<string, unknown> | undefined {
+  if (!policy) return undefined;
+  const out: Record<string, unknown> = {};
+  const maxRounds = policy.max_rounds ?? policy.maxRounds;
+  if (maxRounds !== undefined) {
+    if (!Number.isInteger(maxRounds) || maxRounds < 1 || maxRounds > CLIENT_TOOL_MAX_ROUNDS) {
+      throw new HarnessClientError(
+        'invalid_request_payload',
+        `invalid_client_tool_policy: max_rounds must be 1..${CLIENT_TOOL_MAX_ROUNDS}.`,
+      );
+    }
+    out.max_rounds = maxRounds;
+  }
+  const maxCalls = policy.max_calls_per_round ?? policy.maxCallsPerRound;
+  if (maxCalls !== undefined) {
+    if (!Number.isInteger(maxCalls) || maxCalls < 1 || maxCalls > CLIENT_TOOL_MAX_CALLS_PER_ROUND) {
+      throw new HarnessClientError(
+        'invalid_request_payload',
+        `invalid_client_tool_policy: max_calls_per_round must be 1..${CLIENT_TOOL_MAX_CALLS_PER_ROUND}.`,
+      );
+    }
+    out.max_calls_per_round = maxCalls;
+  }
+  const waitTimeoutMs = policy.wait_timeout_ms ?? policy.waitTimeoutMs;
+  if (waitTimeoutMs !== undefined) {
+    if (
+      !Number.isInteger(waitTimeoutMs) ||
+      waitTimeoutMs < CLIENT_TOOL_MIN_WAIT_TIMEOUT_MS ||
+      waitTimeoutMs > CLIENT_TOOL_MAX_WAIT_TIMEOUT_MS
+    ) {
+      throw new HarnessClientError(
+        'invalid_request_payload',
+        `invalid_client_tool_policy: wait_timeout_ms must be ${CLIENT_TOOL_MIN_WAIT_TIMEOUT_MS}..${CLIENT_TOOL_MAX_WAIT_TIMEOUT_MS}.`,
+      );
+    }
+    out.wait_timeout_ms = waitTimeoutMs;
+  }
+  const allowImages = policy.allow_image_attachments ?? policy.allowImageAttachments;
+  if (allowImages !== undefined) {
+    if (typeof allowImages !== 'boolean') {
+      throw new HarnessClientError(
+        'invalid_request_payload',
+        'invalid_client_tool_policy: allow_image_attachments must be a boolean.',
+      );
+    }
+    out.allow_image_attachments = allowImages;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function makeDefaultIdempotencyKey(runId: string, round: number): string {
+  const safeRun = runId.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 48) || 'run';
+  const rand =
+    typeof globalThis.crypto?.randomUUID === 'function'
+      ? globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  return `idem-${safeRun}-r${round}-${rand}`;
+}
+
+function validateAndSerializeSubmitOutputs(request: HarnessSubmitToolOutputsRequest): {
+  readonly runId: string;
+  readonly sessionId: string;
+  readonly round: number;
+  readonly idempotencyKey: string;
+  readonly outputs: readonly Record<string, unknown>[];
+} {
+  const runId = assertSafeIdentifier(request.runId, 'runId');
+  const sessionId = assertSafeIdentifier(request.sessionId, 'sessionId');
+  if (!Number.isInteger(request.round) || request.round < 1 || request.round > CLIENT_TOOL_MAX_ROUNDS) {
+    throw new HarnessClientError(
+      'invalid_request_payload',
+      `round must be an integer between 1 and ${CLIENT_TOOL_MAX_ROUNDS}.`,
+    );
+  }
+  if (!Array.isArray(request.outputs) || request.outputs.length === 0) {
+    throw new HarnessClientError(
+      'invalid_request_payload',
+      'invalid_tool_call_ids: outputs must be a non-empty array.',
+    );
+  }
+  const idempotencyKey =
+    request.idempotencyKey !== undefined
+      ? String(request.idempotencyKey).trim()
+      : makeDefaultIdempotencyKey(runId, request.round);
+  if (!IDEMPOTENCY_KEY_RE.test(idempotencyKey)) {
+    throw new HarnessClientError(
+      'invalid_request_payload',
+      'missing_idempotency_key: Idempotency-Key must be 8..128 printable ASCII chars.',
+    );
+  }
+
+  let totalAttachments = 0;
+  const budgetList: Record<string, unknown>[] = [];
+  const wireList: Record<string, unknown>[] = [];
+  for (const item of request.outputs) {
+    const callId = typeof item?.call_id === 'string' ? item.call_id.trim() : '';
+    const name = typeof item?.name === 'string' ? item.name.trim() : '';
+    if (!callId || !name || typeof item?.ok !== 'boolean') {
+      throw new HarnessClientError(
+        'invalid_request_payload',
+        'invalid_tool_call_ids: each output requires call_id, name, and boolean ok.',
+      );
+    }
+    if (item.output !== undefined) {
+      assertCleanClientToolValue(item.output);
+    }
+    const wireAtts: Record<string, unknown>[] = [];
+    const budgetAtts: Record<string, unknown>[] = [];
+    if (item.attachments !== undefined) {
+      if (!Array.isArray(item.attachments)) {
+        throw new HarnessClientError(
+          'invalid_request_payload',
+          'unsupported_attachment_mime: attachments must be an array.',
+        );
+      }
+      for (const att of item.attachments) {
+        totalAttachments += 1;
+        if (totalAttachments > CLIENT_TOOL_MAX_IMAGE_ATTACHMENTS) {
+          throw new HarnessClientError(
+            'invalid_request_payload',
+            `too_many_attachments: max ${CLIENT_TOOL_MAX_IMAGE_ATTACHMENTS} image attachments per round.`,
+          );
+        }
+        const mime = typeof att?.mime_type === 'string' ? att.mime_type.trim().toLowerCase() : '';
+        if (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/webp') {
+          throw new HarnessClientError(
+            'invalid_request_payload',
+            `unsupported_attachment_mime: "${att?.mime_type ?? ''}" is not allowed.`,
+          );
+        }
+        const dataUrl = typeof att.data_url === 'string' ? att.data_url.trim() : '';
+        const match = CLIENT_TOOL_IMAGE_DATA_URL_RE.exec(dataUrl);
+        if (!match || match[1].toLowerCase() !== mime) {
+          throw new HarnessClientError(
+            'invalid_request_payload',
+            `unsupported_attachment_mime: attachment "${att.name}" data_url does not match ${mime}.`,
+          );
+        }
+        let decoded: Uint8Array;
+        try {
+          decoded = decodeBase64Bytes(match[2]);
+        } catch {
+          throw new HarnessClientError(
+            'invalid_request_payload',
+            `unsupported_attachment_mime: invalid base64 in attachment "${att.name}".`,
+          );
+        }
+        if (
+          decoded.byteLength > CLIENT_TOOL_MAX_IMAGE_BYTES ||
+          (typeof att.size_bytes === 'number' && att.size_bytes > CLIENT_TOOL_MAX_IMAGE_BYTES)
+        ) {
+          throw new HarnessClientError(
+            'invalid_request_payload',
+            `attachment_too_large: attachment "${att.name}" exceeds 2 MiB.`,
+          );
+        }
+        if (!checkImageMagicBytes(mime, decoded)) {
+          throw new HarnessClientError(
+            'invalid_request_payload',
+            `unsupported_attachment_mime: attachment "${att.name}" magic bytes mismatch ${mime}.`,
+          );
+        }
+        const meta: Record<string, unknown> = {
+          name: String(att.name ?? '').trim() || 'viewport.png',
+          mime_type: mime,
+          size_bytes:
+            typeof att.size_bytes === 'number' && att.size_bytes > 0
+              ? att.size_bytes
+              : decoded.byteLength,
+          ...(typeof att.width === 'number' ? { width: att.width } : {}),
+          ...(typeof att.height === 'number' ? { height: att.height } : {}),
+        };
+        budgetAtts.push(meta);
+        wireAtts.push({ ...meta, data_url: dataUrl });
+      }
+    }
+    const baseOut: Record<string, unknown> = {
+      call_id: callId,
+      name,
+      ok: item.ok,
+      ...(item.output !== undefined ? { output: item.output } : {}),
+      ...(typeof item.error === 'string' && item.error.length > 0 ? { error: item.error } : {}),
+      ...(typeof item.duration_ms === 'number' ? { duration_ms: item.duration_ms } : {}),
+    };
+    budgetList.push(budgetAtts.length > 0 ? { ...baseOut, attachments: budgetAtts } : baseOut);
+    wireList.push(wireAtts.length > 0 ? { ...baseOut, attachments: wireAtts } : baseOut);
+  }
+
+  if (utf8Bytes(JSON.stringify(budgetList)) > CLIENT_TOOL_MAX_OUTPUT_JSON_BYTES) {
+    throw new HarnessClientError(
+      'invalid_request_payload',
+      `tool_output_too_large: structured outputs exceed 256 KiB.`,
+    );
+  }
+  return { runId, sessionId, round: request.round, idempotencyKey, outputs: wireList };
+}
+
 function normalizeUsage(raw: unknown): HarnessUsage | undefined {
   if (!isRecord(raw)) return undefined;
   const inputTokens =
@@ -779,8 +1219,59 @@ function parseSseFrameBlock(block: string): HarnessSseEvent | null {
         ...(readString(payload, 'summary', 'message')
           ? { summary: readString(payload, 'summary', 'message') }
           : {}),
+        ...(payload.attachments_stripped === true || payload.attachmentsStripped === true
+          ? { attachmentsStripped: true }
+          : {}),
         ...('data' in payload ? { data: payload.data } : {}),
       });
+
+    case 'client_tool.required': {
+      const runId = readString(payload, 'run_id', 'runId');
+      const sessionId = readString(payload, 'session_id', 'sessionId');
+      const round = typeof payload.round === 'number' && Number.isInteger(payload.round) ? payload.round : 1;
+      const maxRounds =
+        typeof payload.max_rounds === 'number'
+          ? payload.max_rounds
+          : typeof payload.maxRounds === 'number'
+            ? payload.maxRounds
+            : 6;
+      const expiresAt = readString(payload, 'expires_at', 'expiresAt');
+      const resumeEndpoint =
+        readString(payload, 'resume_endpoint', 'resumeEndpoint') ||
+        (runId ? `/api/dsh/v1/runs/${encodeURIComponent(runId)}/tool-outputs` : '');
+      const rawCalls = Array.isArray(payload.calls) ? payload.calls : [];
+      const calls: HarnessClientToolCall[] = [];
+      for (const item of rawCalls) {
+        if (!isRecord(item)) continue;
+        const callId = readString(item, 'call_id', 'callId');
+        const name = readString(item, 'name', 'tool_name', 'toolName');
+        if (!callId || !name) continue;
+        const rawClass = readString(item, 'execution_class', 'executionClass');
+        const executionClass: HarnessClientToolExecutionClass =
+          rawClass === 'sandbox_preview' ? 'sandbox_preview' : 'read_only';
+        const args = isRecord(item.arguments)
+          ? (sanitizeClientToolArgs(item.arguments) as Record<string, unknown>)
+          : {};
+        calls.push(
+          Object.freeze({
+            call_id: callId,
+            name,
+            arguments: Object.freeze(args),
+            execution_class: executionClass,
+          }),
+        );
+      }
+      return Object.freeze({
+        type: 'client_tool.required' as const,
+        runId,
+        sessionId,
+        round,
+        maxRounds,
+        expiresAt,
+        resumeEndpoint,
+        calls: Object.freeze(calls),
+      });
+    }
 
     case 'proposal.ready': {
       const proposal = normalizeProposal(payload);
@@ -807,6 +1298,12 @@ function parseSseFrameBlock(block: string): HarnessSseEvent | null {
           : typeof payload.memoryTurns === 'number'
             ? payload.memoryTurns
             : undefined;
+      const clientToolRounds =
+        typeof payload.client_tool_rounds === 'number'
+          ? payload.client_tool_rounds
+          : typeof payload.clientToolRounds === 'number'
+            ? payload.clientToolRounds
+            : undefined;
       const usage = normalizeUsage(payload.usage);
       return Object.freeze({
         type: 'run.completed' as const,
@@ -818,6 +1315,7 @@ function parseSseFrameBlock(block: string): HarnessSseEvent | null {
         ...(toolCalls ? { toolCalls } : {}),
         ...(actions ? { actions } : {}),
         ...(memoryTurns !== undefined ? { memoryTurns } : {}),
+        ...(clientToolRounds !== undefined ? { clientToolRounds } : {}),
         ...(usage ? { usage } : {}),
         confirmed: true as const,
       });
@@ -1408,6 +1906,8 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
         request.scopeContext === null
           ? undefined
           : mergePlainRecords(defaultScopeContext, request.scopeContext);
+      const wireClientTools = serializeClientToolsOrThrow(request.clientTools);
+      const wireClientToolPolicy = serializeClientToolPolicyOrThrow(request.clientToolPolicy);
 
       const body: Record<string, unknown> = {
         prompt,
@@ -1427,6 +1927,8 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
         ...(request.activeAppContext ? { active_app_context: request.activeAppContext } : {}),
         ...(mergedScope ? { scope_context: mergedScope } : {}),
         ...(request.workspaceContext ? { workspace_context: request.workspaceContext } : {}),
+        ...(wireClientTools ? { client_tools: wireClientTools } : {}),
+        ...(wireClientToolPolicy ? { client_tool_policy: wireClientToolPolicy } : {}),
         ...(request.metadata ? { metadata: request.metadata } : {}),
       };
 
@@ -1507,6 +2009,8 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
         request.scopeContext === null
           ? undefined
           : mergePlainRecords(defaultScopeContext, request.scopeContext);
+      const wireClientTools = serializeClientToolsOrThrow(request.clientTools);
+      const wireClientToolPolicy = serializeClientToolPolicyOrThrow(request.clientToolPolicy);
 
       const body: Record<string, unknown> = {
         session_id: sid,
@@ -1528,6 +2032,8 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
         ...(request.activeAppContext ? { active_app_context: request.activeAppContext } : {}),
         ...(mergedScope ? { scope_context: mergedScope } : {}),
         ...(request.workspaceContext ? { workspace_context: request.workspaceContext } : {}),
+        ...(wireClientTools ? { client_tools: wireClientTools } : {}),
+        ...(wireClientToolPolicy ? { client_tool_policy: wireClientToolPolicy } : {}),
         ...(request.metadata ? { metadata: request.metadata } : {}),
       };
 
@@ -1548,6 +2054,53 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
         throw new HarnessClientError(
           'stream_truncated_eof',
           'Harness run response did not include a readable SSE stream.',
+        );
+      }
+
+      yield* parseHarnessSseStream(response.body, streamOptions);
+    },
+
+    async *submitToolOutputs(
+      request: HarnessSubmitToolOutputsRequest,
+      streamOptions: HarnessStreamOptions = {},
+    ): AsyncGenerator<HarnessSseEvent> {
+      const fetchFn = getFetch();
+      const validated = validateAndSerializeSubmitOutputs(request);
+      const headers = await resolveHeaders(streamOptions.headers, {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        'Idempotency-Key': validated.idempotencyKey,
+        ...(request.appId ? { 'X-Fyra-App-Id': request.appId } : {}),
+      });
+
+      const response = await fetchFn(
+        `${baseUrl}/runs/${encodeURIComponent(validated.runId)}/tool-outputs`,
+        {
+          method: 'POST',
+          credentials,
+          signal: streamOptions.signal,
+          headers,
+          body: JSON.stringify({
+            session_id: validated.sessionId,
+            round: validated.round,
+            outputs: validated.outputs,
+          }),
+        },
+      );
+
+      if (!response.ok) {
+        const msg = await parseErrorMessage(response);
+        throw new HarnessClientError(
+          'http_error',
+          `submitToolOutputs failed: ${msg}`,
+          response.status,
+        );
+      }
+
+      if (!response.body) {
+        throw new HarnessClientError(
+          'stream_truncated_eof',
+          'Harness tool-outputs response did not include a readable SSE stream.',
         );
       }
 

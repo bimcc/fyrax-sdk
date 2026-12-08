@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/bimcc/fyrax-sdk/contracts/harness-sse-v1.schema.json",
-  "title": "FyraHarness Server Mode SSE & Trusted-BFF Contract (rafter.dsh.sse.v1)",
-  "description": "Public wire contract for FyraHarness Server Mode (/api/dsh/v1/*) covering rafter.dsh.sse.v1 Server-Sent Events, generic non-FyraBase scope_context payloads, and HARNESS_AUTH_MODE=trusted-bff HMAC-SHA256 authentication headers.",
+  "title": "FyraHarness Server Mode SSE, Trusted-BFF & Client-Side Tool Loop Contract (rafter.dsh.sse.v1)",
+  "description": "Public wire contract for FyraHarness Server Mode (/api/dsh/v1/*) covering rafter.dsh.sse.v1 Server-Sent Events, generic non-FyraBase scope_context payloads, HARNESS_AUTH_MODE=trusted-bff HMAC-SHA256 authentication headers, and HANDOFF-004 Client-Side Tool Loop (client_tool.required + POST /api/dsh/v1/runs/:runId/tool-outputs).",
   "type": "object",
   "properties": {
     "protocol": {
@@ -11,17 +11,32 @@
     "trustedBffHeaders": {
       "$ref": "#/$defs/TrustedBffHeaders"
     },
+    "healthResponse": {
+      "$ref": "#/$defs/HealthResponse"
+    },
     "chatRequest": {
       "$ref": "#/$defs/ChatRequest"
     },
+    "runRequest": {
+      "$ref": "#/$defs/RunRequest"
+    },
+    "submitToolOutputsRequest": {
+      "$ref": "#/$defs/SubmitToolOutputsRequest"
+    },
+    "clientToolRequiredFrame": {
+      "$ref": "#/$defs/ClientToolRequiredFrame"
+    },
     "sseEvent": {
       "$ref": "#/$defs/SseEvent"
+    },
+    "errorCode": {
+      "$ref": "#/$defs/ClientToolErrorCode"
     }
   },
   "$defs": {
     "TrustedBffHeaders": {
       "title": "Trusted BFF HMAC-SHA256 Authentication Headers (HARNESS_AUTH_MODE=trusted-bff)",
-      "description": "Server-to-server headers signed by a non-FyraBase host BFF when proxying browser traffic to FyraHarness Server Mode. Never expose the HMAC secret to browsers. Canonical signing payload: `${timestamp}\\n${METHOD}\\n${pathname}\\n${actor}\\n${tenant}\\n${sha256Hex(rawBody)}`.",
+      "description": "Server-to-server headers signed by a non-FyraBase host BFF when proxying browser traffic to FyraHarness Server Mode. Never expose the HMAC secret to browsers. Canonical signing payload: `${timestamp}.${tenant}.${actor}.${METHOD}.${pathname}`.",
       "type": "object",
       "required": [
         "X-Fyra-Actor",
@@ -52,6 +67,21 @@
           "type": "string",
           "pattern": "^(?:sha256=)?[0-9a-fA-F]{64}$",
           "description": "Hex-encoded HMAC-SHA256 signature computed over `${timestamp}.${tenant}.${actor}.${METHOD}.${pathname}` with shared HARNESS_BFF_HMAC_SECRET."
+        }
+      }
+    },
+    "HealthResponse": {
+      "title": "GET /api/dsh/v1/healthz Response",
+      "type": "object",
+      "required": ["ok"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "protocol": { "type": "string" },
+        "service": { "type": "string" },
+        "version": { "type": "string" },
+        "client_tool_delegation_supported": {
+          "type": "boolean",
+          "description": "Capability flag advertising support for HANDOFF-004 client_tool.required and POST /api/dsh/v1/runs/:runId/tool-outputs."
         }
       }
     },
@@ -87,6 +117,220 @@
         }
       }
     },
+    "ClientToolExecutionClass": {
+      "title": "Client Tool Side-Effect Classification Whitelist",
+      "description": "Strictly limited to read_only and sandbox_preview. Persistent mutations MUST still flow through proposal.ready (canApply=false, sandboxOnly=true).",
+      "type": "string",
+      "enum": ["read_only", "sandbox_preview"]
+    },
+    "ClientToolSchemaObject": {
+      "title": "Client Tool Input JSON Schema Object (<= 16 KiB UTF-8, max depth 8)",
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "object" },
+        "properties": { "type": "object" },
+        "required": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "additionalProperties": { "type": ["boolean", "object"] }
+      },
+      "additionalProperties": true
+    },
+    "ClientToolDefinition": {
+      "title": "Client-Side Tool Definition (max 32 per request)",
+      "description": "Declares a browser/desktop client tool that FyraHarness Server Mode may pause and delegate via event: client_tool.required. Accepts either parameters or input_schema (serialized UTF-8 size <= 16384 bytes).",
+      "type": "object",
+      "required": ["name", "description", "execution_class"],
+      "anyOf": [
+        { "required": ["parameters"] },
+        { "required": ["input_schema"] }
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$",
+          "description": "Unique tool identifier. Must not collide with server built-in or registered MCP tools."
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "execution_class": {
+          "$ref": "#/$defs/ClientToolExecutionClass"
+        },
+        "parameters": {
+          "$ref": "#/$defs/ClientToolSchemaObject"
+        },
+        "input_schema": {
+          "$ref": "#/$defs/ClientToolSchemaObject"
+        }
+      }
+    },
+    "ClientToolPolicy": {
+      "title": "Client-Side Tool Loop Execution Policy",
+      "description": "Fail-closed loop bounds applied when client_tools is non-empty. Out-of-range values return HTTP 400 invalid_client_tool_policy.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_rounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12,
+          "default": 6
+        },
+        "max_calls_per_round": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "default": 4
+        },
+        "wait_timeout_ms": {
+          "type": "integer",
+          "minimum": 5000,
+          "maximum": 120000,
+          "default": 45000
+        },
+        "allow_image_attachments": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "ClientToolCallItem": {
+      "title": "Single Delegated Client Tool Call",
+      "type": "object",
+      "required": ["call_id", "name", "arguments", "execution_class"],
+      "additionalProperties": false,
+      "properties": {
+        "call_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$" },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Parsed and prototype-pollution-sanitized arguments object."
+        },
+        "execution_class": { "$ref": "#/$defs/ClientToolExecutionClass" }
+      }
+    },
+    "ClientToolRequiredFrame": {
+      "title": "event: client_tool.required",
+      "description": "Emitted when the model requests one or more declared client_tools. After flushing this frame, the server persists awaiting_client_tools state, closes the SSE stream cleanly (EOF, no run.completed/error), and releases the concurrency slot.",
+      "type": "object",
+      "required": ["event", "data"],
+      "properties": {
+        "event": { "const": "client_tool.required" },
+        "data": {
+          "type": "object",
+          "required": [
+            "run_id",
+            "session_id",
+            "round",
+            "max_rounds",
+            "expires_at",
+            "resume_endpoint",
+            "calls"
+          ],
+          "properties": {
+            "run_id": { "type": "string", "minLength": 1 },
+            "session_id": { "type": "string", "minLength": 1 },
+            "round": { "type": "integer", "minimum": 1, "maximum": 12 },
+            "max_rounds": { "type": "integer", "minimum": 1, "maximum": 12 },
+            "expires_at": { "type": "string", "format": "date-time" },
+            "resume_endpoint": {
+              "type": "string",
+              "pattern": "^/api/dsh/v1/runs/[^/]+/tool-outputs$"
+            },
+            "calls": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "items": { "$ref": "#/$defs/ClientToolCallItem" }
+            }
+          }
+        }
+      }
+    },
+    "ClientToolAttachment": {
+      "title": "Client Tool Output Image Attachment (<= 2 MiB decoded, <= 2 per round)",
+      "description": "Strictly whitelisted to image/png, image/jpeg, and image/webp. Non-vision target models strip data_url gracefully and set attachments_stripped: true.",
+      "type": "object",
+      "required": ["name", "mime_type", "size_bytes", "data_url"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mime_type": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp"] },
+        "size_bytes": { "type": "integer", "minimum": 1, "maximum": 2097152 },
+        "width": { "type": "integer", "minimum": 1, "maximum": 16384 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 16384 },
+        "data_url": {
+          "type": "string",
+          "pattern": "^data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$"
+        }
+      }
+    },
+    "ClientToolOutputItem": {
+      "title": "Single Client Tool Execution Output",
+      "type": "object",
+      "required": ["call_id", "name", "ok"],
+      "additionalProperties": false,
+      "properties": {
+        "call_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$" },
+        "ok": { "type": "boolean" },
+        "output": {},
+        "error": { "type": "string", "maxLength": 4096 },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "attachments": {
+          "type": "array",
+          "maxItems": 2,
+          "items": { "$ref": "#/$defs/ClientToolAttachment" }
+        }
+      }
+    },
+    "SubmitToolOutputsRequest": {
+      "title": "POST /api/dsh/v1/runs/:runId/tool-outputs Request Body",
+      "description": "Resumes an awaiting_client_tools run and returns a rafter.dsh.sse.v1 SSE stream. Requires HTTP header Idempotency-Key (8..128 printable ASCII), strict 5-tuple principal validation (tenant_id, user_id, app_id, session_id, auth_mode), structured JSON output budget <= 262144 bytes (256 KiB excluding attachment data_url), and <= 2 whitelisted image attachments (<= 2 MiB each) per round.",
+      "type": "object",
+      "required": ["session_id", "round", "outputs"],
+      "additionalProperties": false,
+      "properties": {
+        "session_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "round": { "type": "integer", "minimum": 1, "maximum": 12 },
+        "outputs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/ClientToolOutputItem" }
+        }
+      }
+    },
+    "ClientToolErrorCode": {
+      "title": "HANDOFF-004 Client-Side Tool Loop Stable Error Codes (17 codes)",
+      "type": "string",
+      "enum": [
+        "client_tools_limit_exceeded",
+        "client_tool_schema_too_large",
+        "invalid_client_tool_execution_class",
+        "client_tool_name_duplicate",
+        "client_tool_name_collision",
+        "invalid_client_tool_policy",
+        "missing_idempotency_key",
+        "invalid_tool_call_ids",
+        "image_attachments_not_allowed",
+        "unsupported_attachment_mime",
+        "too_many_attachments",
+        "session_forbidden",
+        "client_tools_not_enabled",
+        "run_tool_wait_expired",
+        "run_round_already_submitted",
+        "tool_output_too_large",
+        "attachment_too_large"
+      ]
+    },
     "ChatRequest": {
       "title": "POST /api/dsh/v1/sessions/:sessionId/chat Request Body",
       "type": "object",
@@ -96,6 +340,8 @@
         "stream": { "type": "boolean", "default": true },
         "app_id": { "type": "string" },
         "agent_preset_id": { "type": "string" },
+        "model": { "type": "string" },
+        "deployment_ref": { "type": "string" },
         "page_id": { "type": "string" },
         "selected_node_id": { "type": ["string", "null"] },
         "scope_context": { "$ref": "#/$defs/ScopeContext" },
@@ -113,10 +359,55 @@
           "maxItems": 12,
           "items": { "$ref": "#/$defs/ChatAttachment" }
         },
+        "client_tools": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/ClientToolDefinition" }
+        },
+        "client_tool_policy": {
+          "$ref": "#/$defs/ClientToolPolicy"
+        },
         "metadata": {
           "type": "object",
           "additionalProperties": true
         }
+      }
+    },
+    "RunRequest": {
+      "title": "POST /api/dsh/v1/runs Request Body",
+      "type": "object",
+      "required": ["session_id", "prompt"],
+      "properties": {
+        "session_id": { "type": "string", "minLength": 1 },
+        "prompt": { "type": "string", "minLength": 1 },
+        "stream": { "type": "boolean", "default": true },
+        "app_id": { "type": "string" },
+        "agent_preset_id": { "type": "string" },
+        "model": { "type": "string" },
+        "deployment_ref": { "type": "string" },
+        "page_id": { "type": "string" },
+        "base_revision": { "type": "integer", "minimum": 0 },
+        "committed_revision": { "type": "integer", "minimum": 0 },
+        "selected_node_id": { "type": ["string", "null"] },
+        "scope_context": { "$ref": "#/$defs/ScopeContext" },
+        "workspace_context": { "type": "object", "additionalProperties": true },
+        "active_app_context": { "type": "object", "additionalProperties": true },
+        "attachments": {
+          "type": "array",
+          "maxItems": 12,
+          "items": { "$ref": "#/$defs/ChatAttachment" }
+        },
+        "client_tools": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/ClientToolDefinition" }
+        },
+        "client_tool_policy": {
+          "$ref": "#/$defs/ClientToolPolicy"
+        },
+        "metadata": { "type": "object", "additionalProperties": true }
       }
     },
     "SseEvent": {
@@ -186,14 +477,20 @@
               "type": "object",
               "required": ["tool_name"],
               "properties": {
+                "run_id": { "type": "string" },
                 "tool_name": { "type": "string" },
                 "call_id": { "type": "string" },
                 "ok": { "type": "boolean" },
+                "read_only": { "type": "boolean" },
                 "summary": { "type": "string" },
+                "attachments_stripped": { "type": "boolean" },
                 "data": {}
               }
             }
           }
+        },
+        {
+          "$ref": "#/$defs/ClientToolRequiredFrame"
         },
         {
           "title": "event: message.delta",
@@ -218,16 +515,22 @@
             "event": { "const": "proposal.ready" },
             "data": {
               "type": "object",
-              "required": ["proposal_id", "canApply", "sandboxOnly"],
+              "required": ["canApply", "sandboxOnly"],
+              "anyOf": [
+                { "required": ["proposal_id"] },
+                { "required": ["proposalId"] }
+              ],
               "properties": {
                 "proposal_id": { "type": "string" },
+                "proposalId": { "type": "string" },
                 "title": { "type": "string" },
                 "summary": { "type": "string" },
                 "canApply": { "const": false },
                 "sandboxOnly": { "const": true },
                 "risk_level": { "type": "string" },
                 "diff_lines": { "type": "array", "items": { "type": "string" } },
-                "operations": { "type": "array", "items": { "type": "object" } }
+                "operations": { "type": "array", "items": { "type": "object" } },
+                "payload": { "type": "object", "additionalProperties": true }
               }
             }
           }
@@ -246,6 +549,8 @@
                 "reply": { "type": "string" },
                 "engine": { "type": "string" },
                 "model": { "type": "string" },
+                "confirmed": { "type": "boolean" },
+                "client_tool_rounds": { "type": "integer", "minimum": 0, "maximum": 12 },
                 "memory_turns": { "type": "integer", "minimum": 0 },
                 "usage": {
                   "type": "object",

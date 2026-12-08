@@ -64,10 +64,14 @@
           :get-auth-headers="resolvedGetAuthHeaders"
           :scope-context="parsedScopeContext"
           :transport="resolvedTransport"
+          :client-tools="parsedClientTools"
+          :client-tool-policy="parsedClientToolPolicy"
+          :client-tool-executor="resolvedClientToolExecutor"
           :suggested-prompts="parsedSuggestedPrompts"
           :client="resolvedClient"
           @proposal="handleProposal"
           @tool="handleTool"
+          @client-tool-required="handleClientToolRequired"
           @error="handleError"
           @session-change="handleSessionChange"
           @archive-session="handleArchiveSession"
@@ -112,10 +116,14 @@
         :get-auth-headers="resolvedGetAuthHeaders"
         :scope-context="parsedScopeContext"
         :transport="resolvedTransport"
+        :client-tools="parsedClientTools"
+        :client-tool-policy="parsedClientToolPolicy"
+        :client-tool-executor="resolvedClientToolExecutor"
         :suggested-prompts="parsedSuggestedPrompts"
         :client="resolvedClient"
         @proposal="handleProposal"
         @tool="handleTool"
+        @client-tool-required="handleClientToolRequired"
         @error="handleError"
         @session-change="handleSessionChange"
         @archive-session="handleArchiveSession"
@@ -137,6 +145,10 @@ import type {
   WidgetAttachment,
   WidgetAuthHeadersProvider,
   WidgetClientLike,
+  WidgetClientToolDefinition,
+  WidgetClientToolExecutor,
+  WidgetClientToolPolicy,
+  WidgetClientToolRequiredEvent,
   WidgetCustomTransport,
   WidgetErrorEvent,
   WidgetImperativeApi,
@@ -177,6 +189,12 @@ const props = withDefaults(
     getAuthHeaders?: WidgetAuthHeadersProvider | null;
     /** Custom AI backend transport for UI-only mode without FyraHarness (JS property `transport`). */
     transport?: WidgetCustomTransport | null;
+    /** Optional HANDOFF-004 client-side tool definitions (JS array or JSON attribute). */
+    clientTools?: string | ReadonlyArray<WidgetClientToolDefinition> | null;
+    /** Optional HANDOFF-004 client-side tool policy (JS object or JSON attribute). */
+    clientToolPolicy?: string | WidgetClientToolPolicy | null;
+    /** Optional local executor callback for `event: client_tool.required` (JS property). */
+    clientToolExecutor?: WidgetClientToolExecutor | null;
     client?: WidgetClientLike | null;
   }>(),
   {
@@ -203,6 +221,9 @@ const props = withDefaults(
     authHeaders: null,
     getAuthHeaders: null,
     transport: null,
+    clientTools: null,
+    clientToolPolicy: null,
+    clientToolExecutor: null,
     client: null,
   },
 );
@@ -294,6 +315,31 @@ const resolvedGetAuthHeaders = computed<WidgetAuthHeadersProvider | null>(() =>
 
 const resolvedTransport = computed<WidgetCustomTransport | null>(() =>
   typeof props.transport === 'function' ? props.transport : null,
+);
+
+const parsedClientTools = computed<ReadonlyArray<WidgetClientToolDefinition> | null>(() => {
+  if (!props.clientTools) return null;
+  if (Array.isArray(props.clientTools)) return [...props.clientTools];
+  if (typeof props.clientTools === 'string' && props.clientTools.trim()) {
+    try {
+      const parsed: unknown = JSON.parse(props.clientTools);
+      return Array.isArray(parsed) ? (parsed as WidgetClientToolDefinition[]) : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+});
+
+const parsedClientToolPolicy = computed<WidgetClientToolPolicy | null>(() => {
+  const raw = parseJsonObjectAttr(
+    props.clientToolPolicy as string | Readonly<Record<string, unknown>> | null | undefined,
+  );
+  return raw ? (raw as WidgetClientToolPolicy) : null;
+});
+
+const resolvedClientToolExecutor = computed<WidgetClientToolExecutor | null>(() =>
+  typeof props.clientToolExecutor === 'function' ? props.clientToolExecutor : null,
 );
 
 const resolvedClient = computed<HarnessClient | null>(
@@ -407,6 +453,10 @@ function handleProposal(proposal: WidgetProposal): void {
 
 function handleTool(event: WidgetToolEvent): void {
   dispatchWidgetEvent('fyra-chat:tool', event);
+}
+
+function handleClientToolRequired(payload: WidgetClientToolRequiredEvent): void {
+  dispatchWidgetEvent('fyra-chat:client-tool-required', payload);
 }
 
 function handleError(error: WidgetErrorEvent): void {

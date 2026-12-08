@@ -1338,4 +1338,268 @@ describe('@fyraopen/ai-chat-vue', () => {
     });
     expect(events.some((e) => e.type === 'delta' && e.delta.includes('指定模型'))).toBe(true);
   });
+
+  it('18. HANDOFF-004 HarnessClient: parses client_tool.required, enforces guards, and resumes via submitToolOutputs', async () => {
+    const captured: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    const tinyPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      captured.push({ url, headers: (init?.headers ?? {}) as Record<string, string>, body });
+
+      if (url.endsWith('/sessions/sess-ct-1/chat')) {
+        return new Response(
+          createSseStream([
+            'event: run.started\ndata: {"run_id":"run-ct-1","session_id":"sess-ct-1"}\n\n',
+            'event: client_tool.required\ndata: {"run_id":"run-ct-1","session_id":"sess-ct-1","round":1,"max_rounds":6,"expires_at":"2026-12-08T08:00:00Z","resume_endpoint":"/api/dsh/v1/runs/run-ct-1/tool-outputs","calls":[{"call_id":"call_1","name":"viewer_query_objects","arguments":{"level":"2F"},"execution_class":"read_only"}]}\n\n',
+          ]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+
+      if (url.endsWith('/runs/run-ct-1/tool-outputs')) {
+        return new Response(
+          createSseStream([
+            'event: tool.result\ndata: {"tool_name":"viewer_query_objects","call_id":"call_1","ok":true,"attachments_stripped":true}\n\n',
+            'event: delta\ndata: {"delta":"已完成二层柱网查询"}\n\n',
+            'event: proposal.ready\ndata: {"proposalId":"prop-ct-1","title":"柱网预演","summary":"共 12 根柱","canApply":true,"sandboxOnly":false}\n\n',
+            'event: run.completed\ndata: {"run_id":"run-ct-1","session_id":"sess-ct-1","client_tool_rounds":1}\n\n',
+          ]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+
+      return new Response('{}', { status: 404 });
+    });
+
+    const client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    // Guard check: reject invalid execution_class
+    await expect(async () => {
+      for await (const _ of client.streamChat({
+        sessionId: 'sess-ct-1',
+        prompt: 'test',
+        clientTools: [
+          {
+            name: 'bad_write',
+            description: 'invalid',
+            execution_class: 'direct_write' as 'read_only',
+            parameters: { type: 'object', properties: {} },
+          },
+        ],
+      })) {
+        // noop
+      }
+    }).rejects.toThrow(/invalid_client_tool_execution_class/);
+
+    const firstEvents = [];
+    for await (const ev of client.streamChat({
+      sessionId: 'sess-ct-1',
+      prompt: '检查二层柱子',
+      clientTools: [
+        {
+          name: 'viewer_query_objects',
+          description: 'Query 3D scene objects',
+          execution_class: 'read_only',
+          parameters: { type: 'object', properties: { level: { type: 'string' } } },
+        },
+      ],
+      clientToolPolicy: { max_rounds: 6, max_calls_per_round: 4, wait_timeout_ms: 45000, allow_image_attachments: true },
+    })) {
+      firstEvents.push(ev);
+    }
+
+    const reqEv = firstEvents.find((e) => e.type === 'client_tool.required');
+    expect(reqEv).toBeTruthy();
+    if (reqEv && reqEv.type === 'client_tool.required') {
+      expect(reqEv.runId).toBe('run-ct-1');
+      expect(reqEv.round).toBe(1);
+      expect(reqEv.maxRounds).toBe(6);
+      expect(reqEv.calls[0]?.name).toBe('viewer_query_objects');
+    }
+
+    const resumedEvents = [];
+    for await (const ev of client.submitToolOutputs({
+      runId: 'run-ct-1',
+      sessionId: 'sess-ct-1',
+      round: 1,
+      outputs: [
+        {
+          call_id: 'call_1',
+          name: 'viewer_query_objects',
+          ok: true,
+          output: { count: 12 },
+          attachments: [{ name: 'view.png', mime_type: 'image/png', size_bytes: 68, data_url: tinyPng }],
+        },
+      ],
+    })) {
+      resumedEvents.push(ev);
+    }
+
+    expect(captured[1]?.headers['Idempotency-Key']).toMatch(/^idem-run-ct-1-r1-/);
+    const toolRes = resumedEvents.find((e) => e.type === 'tool.result');
+    expect(toolRes && toolRes.type === 'tool.result' && toolRes.attachmentsStripped).toBe(true);
+    const proposalEv = resumedEvents.find((e) => e.type === 'proposal.ready');
+    expect(proposalEv && proposalEv.type === 'proposal.ready' && proposalEv.proposal.canApply).toBe(false);
+    expect(proposalEv && proposalEv.type === 'proposal.ready' && proposalEv.proposal.sandboxOnly).toBe(true);
+    const completedEv = resumedEvents.find((e) => e.type === 'run.completed');
+    expect(completedEv && completedEv.type === 'run.completed' && completedEv.clientToolRounds).toBe(1);
+  });
+
+  it('19. HANDOFF-004 FyraHarnessChat: clientToolExecutor multi-round progress UI and stop() cancelRun hookup', async () => {
+    const cancelRequests: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let notifyRound1Entered!: () => void;
+    const round1Entered = new Promise<void>((resolve) => {
+      notifyRound1Entered = resolve;
+    });
+    let releaseRound1!: () => void;
+    const round1Gate = new Promise<void>((resolve) => {
+      releaseRound1 = resolve;
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+
+      if (url.endsWith('/sessions/sess-vue-ct/chat')) {
+        return new Response(
+          createSseStream([
+            'event: run.started\ndata: {"run_id":"run-vue-ct-1","session_id":"sess-vue-ct"}\n\n',
+            'event: client_tool.required\ndata: {"run_id":"run-vue-ct-1","session_id":"sess-vue-ct","round":1,"max_rounds":6,"expires_at":"2026-12-08T08:00:00Z","resume_endpoint":"/api/dsh/v1/runs/run-vue-ct-1/tool-outputs","calls":[{"call_id":"c1","name":"viewer_get_overview","arguments":{},"execution_class":"read_only"}]}\n\n',
+          ]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+
+      if (url.endsWith('/runs/run-vue-ct-1/tool-outputs') && body.round === 1) {
+        return new Response(
+          createSseStream([
+            'event: delta\ndata: {"delta":"本地视口分析完成，共 3 个图层。"}\n\n',
+            'event: run.completed\ndata: {"run_id":"run-vue-ct-1","session_id":"sess-vue-ct","client_tool_rounds":1}\n\n',
+          ]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+
+      if (url.endsWith('/runs/run-vue-ct-1/cancel')) {
+        cancelRequests.push({ url, body });
+        return new Response(JSON.stringify({ ok: true, status: 'cancelled' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return new Response('{}', { status: 404 });
+    });
+
+    const client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    const chatRef = ref<InstanceType<typeof FyraHarnessChat> | null>(null);
+    const seenRequired: number[] = [];
+
+    const mounted = mountVue(() =>
+      h(FyraHarnessChat, {
+        ref: chatRef,
+        client,
+        appId: 'fyraspan',
+        sessionId: 'sess-vue-ct',
+        clientTools: [
+          {
+            name: 'viewer_get_overview',
+            description: 'Read 3D scene overview',
+            execution_class: 'read_only',
+            parameters: { type: 'object', properties: {} },
+          },
+        ],
+        clientToolPolicy: { max_rounds: 6, max_calls_per_round: 4, wait_timeout_ms: 45000 },
+        clientToolExecutor: async (ev) => {
+          seenRequired.push(ev.round);
+          notifyRound1Entered();
+          await round1Gate;
+          return [{ call_id: 'c1', name: 'viewer_get_overview', ok: true, output: { layerCount: 3 } }];
+        },
+      }),
+    );
+
+    try {
+      await flush();
+      const sendPromise = chatRef.value?.sendPrompt('查看当前 3D 图层');
+      await round1Entered;
+      await flush(4);
+
+      const progressEl = mounted.el.querySelector('[data-harness-client-tool-progress="true"]');
+      expect(progressEl).not.toBeNull();
+      expect(progressEl?.textContent).toContain('正在本地执行客户端工具 · 第 1/6 轮');
+      expect(seenRequired).toEqual([1]);
+
+      releaseRound1();
+      await sendPromise;
+      await flush(8);
+
+      expect(mounted.el.querySelector('[data-harness-client-tool-progress="true"]')).toBeNull();
+      expect(mounted.el.textContent).toContain('本地视口分析完成，共 3 个图层。');
+
+      // Second run: stop while executor is awaiting -> aborts signal & triggers cancelRun(runId, 'user_stopped')
+      let abortedDuringExec = false;
+      let notifyCancelExecEntered!: () => void;
+      const cancelExecEntered = new Promise<void>((resolve) => {
+        notifyCancelExecEntered = resolve;
+      });
+      const mountedCancel = mountVue(() =>
+        h(FyraHarnessChat, {
+          client,
+          appId: 'fyraspan',
+          sessionId: 'sess-vue-ct',
+          clientTools: [
+            {
+              name: 'viewer_get_overview',
+              description: 'Read 3D scene overview',
+              execution_class: 'read_only',
+              parameters: { type: 'object', properties: {} },
+            },
+          ],
+          clientToolExecutor: async (_ev, signal) => {
+            notifyCancelExecEntered();
+            return new Promise((_resolve, reject) => {
+              signal.addEventListener('abort', () => {
+                abortedDuringExec = true;
+                reject(new DOMException('Aborted', 'AbortError'));
+              });
+            });
+          },
+        }),
+      );
+
+      try {
+        await flush();
+        const textarea = mountedCancel.el.querySelector('textarea') as HTMLTextAreaElement | null;
+        if (textarea) {
+          textarea.value = '触发取消测试';
+          textarea.dispatchEvent(new Event('input'));
+          textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        }
+        await cancelExecEntered;
+        await flush(4);
+        const stopBtn = mountedCancel.el.querySelector('[data-harness-client-tool-stop="true"]') as HTMLButtonElement | null;
+        expect(stopBtn).not.toBeNull();
+        stopBtn?.click();
+        await flush(8);
+        expect(abortedDuringExec).toBe(true);
+        expect(cancelRequests.length).toBeGreaterThanOrEqual(1);
+        expect(cancelRequests[0]?.body).toMatchObject({ run_id: 'run-vue-ct-1', reason: 'user_stopped' });
+      } finally {
+        mountedCancel.unmount();
+      }
+    } finally {
+      mounted.unmount();
+    }
+  });
 });

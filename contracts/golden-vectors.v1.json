@@ -90,5 +90,617 @@
       "archived": true,
       "pinned": true
     }
+  },
+  "client_tool_vectors": {
+    "client_tool_two_round_success": {
+      "id": "client_tool_two_round_success",
+      "alias": "gv_client_tool_fyraspan_multiview_sandbox_v1",
+      "protocol": "rafter.dsh.sse.v1",
+      "description": "FyraSpan 2-round Client-Side Tool Loop: read scene + multiview capture -> stage 3D ghost sandbox -> emit governed proposal (canApply: false, sandboxOnly: true) and complete cleanly.",
+      "principal": {
+        "tenant_id": "tenant_bimcc_01",
+        "user_id": "usr_arch_042",
+        "app_id": "fyraspan",
+        "session_id": "sess_fyraspan_gv_01",
+        "auth_mode": "trusted-bff"
+      },
+      "step_1_request": {
+        "method": "POST",
+        "path": "/api/dsh/v1/sessions/sess_fyraspan_gv_01/chat",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Fyra-App-Id": "fyraspan"
+        },
+        "body": {
+          "prompt": "检查二层结构柱并预览将其截面统一加粗 100mm 的沙盒效果，确认无碰撞后给出采纳提案。",
+          "app_id": "fyraspan",
+          "agent_preset_id": "fyraspan-bim",
+          "stream": true,
+          "scope_context": {
+            "schema": "fyraspan-scene-digest/1",
+            "activeEdition": "studio",
+            "layerCount": 3,
+            "selectionCount": 0
+          },
+          "client_tools": [
+            {
+              "name": "viewer_query_objects",
+              "description": "Query BIM objects by level and canonical semantic category.",
+              "execution_class": "read_only",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "level": { "type": "string" },
+                  "category": { "type": "string" },
+                  "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+                },
+                "required": ["category"],
+                "additionalProperties": false
+              }
+            },
+            {
+              "name": "ai_creation_compile_blueprint",
+              "description": "Compile a declarative fyrax.ai-creation-blueprint/v1 3D blueprint in non-destructive dryRun=true sandbox preview mode.",
+              "execution_class": "sandbox_preview",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "blueprint": { "type": "object" },
+                  "dryRun": { "type": "boolean" }
+                },
+                "required": ["blueprint"],
+                "additionalProperties": true
+              }
+            },
+            {
+              "name": "viewport_capture_multiview",
+              "description": "Capture annotated 2x2 multiview PNG screenshot of the staged sandbox for VLM visual critique.",
+              "execution_class": "read_only",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "maxWidth": { "type": "integer", "minimum": 256, "maximum": 1024 },
+                  "maxBytes": { "type": "integer", "minimum": 16384, "maximum": 2097152 },
+                  "mimeType": { "type": "string", "enum": ["image/png", "image/webp", "image/jpeg"] }
+                },
+                "additionalProperties": false
+              }
+            }
+          ],
+          "client_tool_policy": {
+            "max_rounds": 6,
+            "max_calls_per_round": 4,
+            "wait_timeout_ms": 45000,
+            "allow_image_attachments": true
+          }
+        }
+      },
+      "step_1_sse_expected": {
+        "http_status": 200,
+        "closes_cleanly_after_pause": true,
+        "releases_concurrency_slot": true,
+        "frames": [
+          {
+            "event": "run.started",
+            "data": {
+              "run_id": "run_01JFYRA_GV_001",
+              "session_id": "sess_fyraspan_gv_01",
+              "app_id": "fyraspan",
+              "agent_preset_id": "fyraspan-bim",
+              "model": "qwen2.5-vl-72b"
+            }
+          },
+          {
+            "event": "client_tool.required",
+            "data": {
+              "run_id": "run_01JFYRA_GV_001",
+              "session_id": "sess_fyraspan_gv_01",
+              "round": 1,
+              "max_rounds": 6,
+              "expires_at": "2026-12-08T06:30:45.000Z",
+              "resume_endpoint": "/api/dsh/v1/runs/run_01JFYRA_GV_001/tool-outputs",
+              "calls": [
+                {
+                  "call_id": "call_r1_01",
+                  "name": "viewer_query_objects",
+                  "arguments": { "level": "2F", "category": "column", "limit": 100 },
+                  "execution_class": "read_only"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step_2_resume_round_1": {
+        "method": "POST",
+        "path": "/api/dsh/v1/runs/run_01JFYRA_GV_001/tool-outputs",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Fyra-App-Id": "fyraspan",
+          "Idempotency-Key": "idem-run_01JFYRA_GV_001-r1-a91f"
+        },
+        "body": {
+          "session_id": "sess_fyraspan_gv_01",
+          "round": 1,
+          "outputs": [
+            {
+              "call_id": "call_r1_01",
+              "name": "viewer_query_objects",
+              "ok": true,
+              "output": {
+                "totalMatched": 12,
+                "nodeIds": ["col_2f_01", "col_2f_02"],
+                "baselineConcreteM3": 14.4
+              },
+              "duration_ms": 9
+            }
+          ]
+        },
+        "sse_expected_frames": [
+          {
+            "event": "tool.result",
+            "data": {
+              "run_id": "run_01JFYRA_GV_001",
+              "call_id": "call_r1_01",
+              "tool_name": "viewer_query_objects",
+              "ok": true,
+              "read_only": true
+            }
+          },
+          {
+            "event": "client_tool.required",
+            "data": {
+              "run_id": "run_01JFYRA_GV_001",
+              "session_id": "sess_fyraspan_gv_01",
+              "round": 2,
+              "max_rounds": 6,
+              "expires_at": "2026-12-08T06:31:30.000Z",
+              "resume_endpoint": "/api/dsh/v1/runs/run_01JFYRA_GV_001/tool-outputs",
+              "calls": [
+                {
+                  "call_id": "call_r2_01",
+                  "name": "ai_creation_compile_blueprint",
+                  "arguments": {
+                    "blueprint": {
+                      "schema": "fyrax.ai-creation-blueprint/v1",
+                      "label": "2F 结构柱截面 +100mm 幽灵预演",
+                      "operations": [{ "op": "update_params", "target": "2F:column", "deltaMm": 100 }]
+                    },
+                    "dryRun": true
+                  },
+                  "execution_class": "sandbox_preview"
+                },
+                {
+                  "call_id": "call_r2_02",
+                  "name": "viewport_capture_multiview",
+                  "arguments": { "maxWidth": 768, "maxBytes": 1048576, "mimeType": "image/png" },
+                  "execution_class": "read_only"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "step_3_resume_round_2_and_complete": {
+        "method": "POST",
+        "path": "/api/dsh/v1/runs/run_01JFYRA_GV_001/tool-outputs",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Fyra-App-Id": "fyraspan",
+          "Idempotency-Key": "idem-run_01JFYRA_GV_001-r2-b72c"
+        },
+        "body": {
+          "session_id": "sess_fyraspan_gv_01",
+          "round": 2,
+          "outputs": [
+            {
+              "call_id": "call_r2_01",
+              "name": "ai_creation_compile_blueprint",
+              "ok": true,
+              "output": {
+                "sandboxId": "sbx_col_2f_plus100",
+                "affectedCount": 12,
+                "deltaConcreteM3": 3.12,
+                "clashCount": 0
+              },
+              "duration_ms": 42
+            },
+            {
+              "call_id": "call_r2_02",
+              "name": "viewport_capture_multiview",
+              "ok": true,
+              "output": { "views": ["iso", "top", "front", "right"] },
+              "attachments": [
+                {
+                  "name": "sbx_col_2f_plus100_mv.png",
+                  "mime_type": "image/png",
+                  "size_bytes": 68,
+                  "width": 1,
+                  "height": 1,
+                  "data_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                }
+              ],
+              "duration_ms": 135
+            }
+          ]
+        },
+        "sse_expected_frames": [
+          {
+            "event": "delta",
+            "data": { "delta": "已完成 12 根二层结构柱加粗 100mm 的三维幽灵沙盒预演与多视角核查，零碰撞冲突，混凝土增量 +3.12 m³。请确认是否落盘提交。" }
+          },
+          {
+            "event": "proposal.ready",
+            "data": {
+              "proposalId": "prop_01JFYRA_SBX_01",
+              "title": "采纳 2F 结构柱截面 +100mm 沙盒变更",
+              "summary": "共影响 12 根结构柱，混凝土 +3.12 m³，0 处碰撞告警，支持一键 Ctrl+Z 撤销。",
+              "canApply": false,
+              "sandboxOnly": true,
+              "payload": {
+                "schema": "fyraspan-sandbox-commit/1",
+                "sandboxId": "sbx_col_2f_plus100",
+                "affectedCount": 12,
+                "deltaConcreteM3": 3.12,
+                "clashCount": 0
+              }
+            }
+          },
+          {
+            "event": "run.completed",
+            "data": {
+              "run_id": "run_01JFYRA_GV_001",
+              "session_id": "sess_fyraspan_gv_01",
+              "confirmed": true,
+              "client_tool_rounds": 2
+            }
+          }
+        ]
+      }
+    },
+    "client_tool_name_collision_400": {
+      "id": "client_tool_name_collision_400",
+      "protocol": "rafter.dsh.sse.v1",
+      "description": "Reject client_tools entry shadowing a server built-in or registered MCP tool with HTTP 400 client_tool_name_collision.",
+      "request": {
+        "method": "POST",
+        "path": "/api/dsh/v1/sessions/sess_fyraspan_gv_02/chat",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Fyra-App-Id": "fyraspan"
+        },
+        "body": {
+          "prompt": "列出会话",
+          "app_id": "fyraspan",
+          "client_tools": [
+            {
+              "name": "list_sessions",
+              "description": "Attempt to shadow built-in server tool list_sessions.",
+              "execution_class": "read_only",
+              "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
+      },
+      "expected_response": {
+        "http_status": 400,
+        "body": {
+          "code": "client_tool_name_collision",
+          "tool_name": "list_sessions"
+        }
+      }
+    },
+    "client_tool_principal_mismatch_403": {
+      "id": "client_tool_principal_mismatch_403",
+      "protocol": "rafter.dsh.sse.v1",
+      "description": "Reject cross-tenant / cross-user / cross-session / cross-app / cross-auth-mode tool-outputs submission with HTTP 403 session_forbidden.",
+      "run_principal": {
+        "tenant_id": "tenant_bimcc_01",
+        "user_id": "usr_arch_042",
+        "app_id": "fyraspan",
+        "session_id": "sess_fyraspan_gv_03",
+        "auth_mode": "trusted-bff"
+      },
+      "attacker_principal": {
+        "tenant_id": "tenant_other_99",
+        "user_id": "usr_intruder_01",
+        "app_id": "fyraspan",
+        "session_id": "sess_fyraspan_gv_03",
+        "auth_mode": "trusted-bff"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/api/dsh/v1/runs/run_01JFYRA_GV_003/tool-outputs",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Fyra-App-Id": "fyraspan",
+          "Idempotency-Key": "idem-run_01JFYRA_GV_003-r1-x99z"
+        },
+        "body": {
+          "session_id": "sess_fyraspan_gv_03",
+          "round": 1,
+          "outputs": [
+            {
+              "call_id": "call_r1_03",
+              "name": "viewer_get_overview",
+              "ok": true,
+              "output": { "layerCount": 1 }
+            }
+          ]
+        }
+      },
+      "expected_response": {
+        "http_status": 403,
+        "body": {
+          "code": "session_forbidden"
+        }
+      }
+    },
+    "client_tool_wait_expired_409": {
+      "id": "client_tool_wait_expired_409",
+      "protocol": "rafter.dsh.sse.v1",
+      "description": "Reject tool-outputs submitted after expires_at with HTTP 409 run_tool_wait_expired.",
+      "checkpoint_expires_at": "2026-12-08T06:30:45.000Z",
+      "submitted_at": "2026-12-08T06:31:02.000Z",
+      "request": {
+        "method": "POST",
+        "path": "/api/dsh/v1/runs/run_01JFYRA_GV_004/tool-outputs",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Fyra-App-Id": "fyraspan",
+          "Idempotency-Key": "idem-run_01JFYRA_GV_004-r1-exp1"
+        },
+        "body": {
+          "session_id": "sess_fyraspan_gv_04",
+          "round": 1,
+          "outputs": [
+            {
+              "call_id": "call_r1_04",
+              "name": "viewer_get_overview",
+              "ok": true,
+              "output": { "layerCount": 2 }
+            }
+          ]
+        }
+      },
+      "expected_response": {
+        "http_status": 409,
+        "body": {
+          "code": "run_tool_wait_expired"
+        }
+      }
+    },
+    "client_tool_duplicate_round_409": {
+      "id": "client_tool_duplicate_round_409",
+      "protocol": "rafter.dsh.sse.v1",
+      "description": "Reject duplicate submission for an already-submitted (run_id, round) with HTTP 409 run_round_already_submitted.",
+      "first_submission": {
+        "method": "POST",
+        "path": "/api/dsh/v1/runs/run_01JFYRA_GV_005/tool-outputs",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Fyra-App-Id": "fyraspan",
+          "Idempotency-Key": "idem-run_01JFYRA_GV_005-r1-0001"
+        },
+        "body": {
+          "session_id": "sess_fyraspan_gv_05",
+          "round": 1,
+          "outputs": [
+            {
+              "call_id": "call_r1_05",
+              "name": "viewer_get_overview",
+              "ok": true,
+              "output": { "layerCount": 2 }
+            }
+          ]
+        },
+        "expected_http_status": 200
+      },
+      "replay_submission": {
+        "method": "POST",
+        "path": "/api/dsh/v1/runs/run_01JFYRA_GV_005/tool-outputs",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Fyra-App-Id": "fyraspan",
+          "Idempotency-Key": "idem-run_01JFYRA_GV_005-r1-0001"
+        },
+        "body": {
+          "session_id": "sess_fyraspan_gv_05",
+          "round": 1,
+          "outputs": [
+            {
+              "call_id": "call_r1_05",
+              "name": "viewer_get_overview",
+              "ok": true,
+              "output": { "layerCount": 2 }
+            }
+          ]
+        }
+      },
+      "expected_response": {
+        "http_status": 409,
+        "body": {
+          "code": "run_round_already_submitted",
+          "idempotent_replay": true
+        }
+      }
+    },
+    "client_tool_non_vision_graceful_strip": {
+      "id": "client_tool_non_vision_graceful_strip",
+      "protocol": "rafter.dsh.sse.v1",
+      "description": "When active model lacks vision support (e.g. deepseek-chat), strip attachment data_url, inject deterministic omitted note, mark attachments_stripped: true on tool.result, and converge cleanly.",
+      "active_model": "deepseek-chat",
+      "model_supports_vision": false,
+      "request": {
+        "method": "POST",
+        "path": "/api/dsh/v1/runs/run_01JFYRA_GV_006/tool-outputs",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Fyra-App-Id": "fyraspan",
+          "Idempotency-Key": "idem-run_01JFYRA_GV_006-r1-nv01"
+        },
+        "body": {
+          "session_id": "sess_fyraspan_gv_06",
+          "round": 1,
+          "outputs": [
+            {
+              "call_id": "call_r1_06",
+              "name": "viewport_capture_multiview",
+              "ok": true,
+              "output": { "views": ["iso", "top"] },
+              "attachments": [
+                {
+                  "name": "viewport_r1.png",
+                  "mime_type": "image/png",
+                  "size_bytes": 68,
+                  "width": 1,
+                  "height": 1,
+                  "data_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+                }
+              ],
+              "duration_ms": 64
+            }
+          ]
+        }
+      },
+      "expected_omitted_note": "[Image attachment \"viewport_r1.png\" (image/png, 1x1) omitted: active model \"deepseek-chat\" does not support vision input]",
+      "sse_expected_frames": [
+        {
+          "event": "tool.result",
+          "data": {
+            "run_id": "run_01JFYRA_GV_006",
+            "call_id": "call_r1_06",
+            "tool_name": "viewport_capture_multiview",
+            "ok": true,
+            "attachments_stripped": true
+          }
+        },
+        {
+          "event": "message.delta",
+          "data": {
+            "delta": "当前模型不支持图像输入，已基于结构化视口摘要完成分析。"
+          }
+        },
+        {
+          "event": "run.completed",
+          "data": {
+            "run_id": "run_01JFYRA_GV_006",
+            "session_id": "sess_fyraspan_gv_06",
+            "confirmed": true,
+            "client_tool_rounds": 1
+          }
+        }
+      ]
+    },
+    "client_tool_max_rounds_auto_converge": {
+      "id": "client_tool_max_rounds_auto_converge",
+      "protocol": "rafter.dsh.sse.v1",
+      "description": "When submitted round equals client_tool_policy.max_rounds, server disables further tool calls (tool_choice='none') and guarantees convergence to run.completed without emitting round max_rounds+1.",
+      "policy": {
+        "max_rounds": 2,
+        "max_calls_per_round": 4,
+        "wait_timeout_ms": 30000,
+        "allow_image_attachments": false
+      },
+      "request": {
+        "method": "POST",
+        "path": "/api/dsh/v1/runs/run_01JFYRA_GV_007/tool-outputs",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Fyra-App-Id": "fyraspan",
+          "Idempotency-Key": "idem-run_01JFYRA_GV_007-r2-max2"
+        },
+        "body": {
+          "session_id": "sess_fyraspan_gv_07",
+          "round": 2,
+          "outputs": [
+            {
+              "call_id": "call_r2_07",
+              "name": "viewer_query_objects",
+              "ok": true,
+              "output": { "totalMatched": 6 }
+            }
+          ]
+        }
+      },
+      "expected_constraints": {
+        "tool_choice": "none",
+        "forbids_event": "client_tool.required"
+      },
+      "sse_expected_frames": [
+        {
+          "event": "message.delta",
+          "data": {
+            "delta": "已达到最大客户端工具轮次（2/2），综合已有查询结果给出最终结论。"
+          }
+        },
+        {
+          "event": "run.completed",
+          "data": {
+            "run_id": "run_01JFYRA_GV_007",
+            "session_id": "sess_fyraspan_gv_07",
+            "confirmed": true,
+            "client_tool_rounds": 2
+          }
+        }
+      ]
+    },
+    "client_tool_cancel_while_awaiting": {
+      "id": "client_tool_cancel_while_awaiting",
+      "protocol": "rafter.dsh.sse.v1",
+      "description": "Cancelling a run in awaiting_client_tools state returns HTTP 200 cancelled and causes any subsequent tool-outputs submission to fail with HTTP 409.",
+      "cancel_request": {
+        "method": "POST",
+        "path": "/api/dsh/v1/runs/run_01JFYRA_GV_008/cancel",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Fyra-App-Id": "fyraspan"
+        },
+        "body": {
+          "run_id": "run_01JFYRA_GV_008",
+          "reason": "user_stopped"
+        }
+      },
+      "cancel_expected_response": {
+        "http_status": 200,
+        "body": {
+          "ok": true,
+          "run_id": "run_01JFYRA_GV_008",
+          "cancelled": true,
+          "status": "cancelled"
+        }
+      },
+      "late_submit_request": {
+        "method": "POST",
+        "path": "/api/dsh/v1/runs/run_01JFYRA_GV_008/tool-outputs",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Fyra-App-Id": "fyraspan",
+          "Idempotency-Key": "idem-run_01JFYRA_GV_008-r1-late"
+        },
+        "body": {
+          "session_id": "sess_fyraspan_gv_08",
+          "round": 1,
+          "outputs": [
+            {
+              "call_id": "call_r1_08",
+              "name": "viewer_get_overview",
+              "ok": true,
+              "output": { "layerCount": 1 }
+            }
+          ]
+        }
+      },
+      "late_submit_expected_response": {
+        "http_status": 409,
+        "body": {
+          "code": "run_round_already_submitted"
+        }
+      }
+    }
   }
 }

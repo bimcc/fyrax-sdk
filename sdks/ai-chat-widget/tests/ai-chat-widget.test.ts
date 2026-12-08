@@ -303,4 +303,81 @@ describe('@fyraopen/ai-chat-widget (<fyra-ai-chat>)', () => {
       el.remove();
     }
   });
+
+  it('7. HANDOFF-004 <fyra-ai-chat> supports clientTools, clientToolPolicy, clientToolExecutor & composed fyra-chat:client-tool-required event', async () => {
+    registerFyraAiChatElement();
+    const el = document.createElement('fyra-ai-chat') as FyraAiChatCustomElement & {
+      clientTools?: unknown;
+      clientToolPolicy?: unknown;
+      clientToolExecutor?: unknown;
+      client?: unknown;
+    };
+    el.setAttribute('mode', 'inline');
+    el.setAttribute('app-id', 'fyraspan');
+    el.setAttribute('session-id', 'sess-widget-ct');
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/sessions/sess-widget-ct/chat')) {
+        return new Response(
+          createSseStream([
+            'event: run.started\ndata: {"run_id":"run-wct-1","session_id":"sess-widget-ct"}\n\n',
+            'event: client_tool.required\ndata: {"run_id":"run-wct-1","session_id":"sess-widget-ct","round":1,"max_rounds":4,"expires_at":"2026-12-08T08:00:00Z","resume_endpoint":"/api/dsh/v1/runs/run-wct-1/tool-outputs","calls":[{"call_id":"wc1","name":"viewer_get_overview","arguments":{},"execution_class":"read_only"}]}\n\n',
+          ]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      if (url.endsWith('/runs/run-wct-1/tool-outputs')) {
+        return new Response(
+          createSseStream([
+            'event: delta\ndata: {"delta":"Web Component 客户端工具闭环完成"}\n\n',
+            'event: run.completed\ndata: {"run_id":"run-wct-1","session_id":"sess-widget-ct","client_tool_rounds":1}\n\n',
+          ]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    el.client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    el.clientTools = [
+      {
+        name: 'viewer_get_overview',
+        description: 'Read 3D scene overview',
+        execution_class: 'read_only',
+        parameters: { type: 'object', properties: {} },
+      },
+    ];
+    el.clientToolPolicy = { max_rounds: 4, max_calls_per_round: 2, wait_timeout_ms: 30000 };
+    el.clientToolExecutor = async () => [
+      { call_id: 'wc1', name: 'viewer_get_overview', ok: true, output: { layerCount: 2 } },
+    ];
+
+    const requiredDetails: Array<Record<string, unknown>> = [];
+    const onReq = (evt: Event) => {
+      requiredDetails.push((evt as CustomEvent<Record<string, unknown>>).detail);
+    };
+    document.body.addEventListener('fyra-chat:client-tool-required', onReq);
+    document.body.appendChild(el);
+
+    try {
+      await flush();
+      await el.sendPrompt('读取当前 3D 视口');
+      await flush(12);
+
+      expect(requiredDetails).toHaveLength(1);
+      expect(requiredDetails[0]).toMatchObject({
+        runId: 'run-wct-1',
+        round: 1,
+        maxRounds: 4,
+      });
+      expect(el.shadowRoot?.textContent ?? '').toContain('Web Component 客户端工具闭环完成');
+    } finally {
+      document.body.removeEventListener('fyra-chat:client-tool-required', onReq);
+      el.remove();
+    }
+  });
 });
