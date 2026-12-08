@@ -8,8 +8,9 @@
  * 5. Harness Web SDK (`sdks/harness-web-sdk`): typecheck + build + unit tests (incl. Golden Contract Vectors)
  * 6. AI Chat Vue 3 (`sdks/ai-chat-vue`) & Web Component (`sdks/ai-chat-widget`): typecheck + build + vitest
  * 7. Lightweight PC Desktop Shell SDK (`sdks/desktop-shell`): typecheck + build + unit tests
- * 8. Contracts (`contracts/harness-sse-v1.schema.json` + `contracts/golden-vectors.v1.json`) & BFF syntax check
- * 9. Zero-secret leak guard across the entire repository
+ * 8. FyraSLAM TypeScript SDK (`sdks/fyraslam-ts`): typecheck + build + unit tests + OpenAPI 3.1.0 contract & Node example check
+ * 9. Contracts (`contracts/harness-sse-v1.schema.json` + `contracts/golden-vectors.v1.json`) & BFF syntax check
+ * 10. Zero-secret leak guard across the entire repository
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -80,7 +81,41 @@ run("npm run typecheck", desktopShellDir);
 run("npm run build", desktopShellDir);
 run("npm test", desktopShellDir);
 
-// 8. Standalone Non-FyraBase BFF Example syntax check + Contract schemas & Golden Vectors validation
+// 8. FyraSLAM TypeScript SDK (@fyraopen/fyraslam-sdk) + OpenAPI 3.1.0 contract + Node quickstart check
+const fyraslamTsDir = path.join(ROOT, "sdks", "fyraslam-ts");
+if (!fs.existsSync(path.join(fyraslamTsDir, "node_modules"))) {
+  run("npm install --no-audit --no-fund", fyraslamTsDir);
+}
+run("npm run typecheck", fyraslamTsDir);
+run("npm test", fyraslamTsDir);
+run(`node --check "${path.join(ROOT, "examples", "fyraslam-client", "node_quickstart.mjs")}"`, ROOT);
+
+const fyraslamOpenApi = JSON.parse(
+  fs.readFileSync(path.join(ROOT, "contracts", "openapi-fyraslam-v1.json"), "utf8")
+);
+if (fyraslamOpenApi?.openapi !== "3.1.0") {
+  throw new Error(`contracts/openapi-fyraslam-v1.json expected openapi=3.1.0, got ${fyraslamOpenApi?.openapi}`);
+}
+if (fyraslamOpenApi?.servers?.[0]?.url !== "https://fyraslam.bimcc.com") {
+  throw new Error(
+    `contracts/openapi-fyraslam-v1.json expected servers[0].url=https://fyraslam.bimcc.com, got ${fyraslamOpenApi?.servers?.[0]?.url}`
+  );
+}
+if (!fyraslamOpenApi?.paths?.["/api/v1/compute/jobs"]?.post || !fyraslamOpenApi?.paths?.["/api/v1/compute/jobs"]?.get) {
+  throw new Error("contracts/openapi-fyraslam-v1.json missing POST/GET /api/v1/compute/jobs");
+}
+const fyraslamJobCapEnum =
+  fyraslamOpenApi.paths["/api/v1/compute/jobs"].get.parameters?.find((p) => p?.name === "capability")?.schema?.enum ||
+  [];
+const fyraslamXCapabilities = fyraslamOpenApi["x-fyraslam-capabilities"] || [];
+if (fyraslamJobCapEnum.length !== 15 || fyraslamXCapabilities.length !== 15) {
+  throw new Error(
+    `contracts/openapi-fyraslam-v1.json expected 15 capabilities, got enum=${fyraslamJobCapEnum.length}, x-fyraslam-capabilities=${fyraslamXCapabilities.length}`
+  );
+}
+console.log("\n>>> [contracts] Verified openapi-fyraslam-v1.json (OpenAPI 3.1.0, /api/v1/compute/jobs, 15 capabilities)");
+
+// 9. Standalone Non-FyraBase BFF Example syntax check + Contract schemas & Golden Vectors validation
 run(`node --check "${path.join(ROOT, "examples", "standalone-ai-chat-bff", "server.mjs")}"`, ROOT);
 const harnessSchema = JSON.parse(
   fs.readFileSync(path.join(ROOT, "contracts", "harness-sse-v1.schema.json"), "utf8")
@@ -249,7 +284,7 @@ console.log(
   "\n>>> [contracts] Verified auth-qr-totp-v1.schema.json, harness-sse-v1.schema.json (17 error codes + Wave 103 $defs), and golden-vectors.v1.json (HMAC-SHA256, SSE frames, session_archive_patch, 8 client-tool vectors & 5 multi-session/dual-track vectors)"
 );
 
-// 9. Repository-wide secret leak scan
+// 10. Repository-wide secret leak scan
 const SECRET_PATTERNS = [
   /glpat-[A-Za-z0-9_-]{18,}/,
   /ghp_[A-Za-z0-9]{24,}/,
@@ -261,11 +296,11 @@ const SECRET_PATTERNS = [
 
 function scanDir(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if ([".git", "node_modules", "dist"].includes(entry.name)) continue;
+    if ([".git", "node_modules", "dist", "__pycache__"].includes(entry.name)) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       scanDir(full);
-    } else if (entry.isFile() && /\.(md|ya?ml|json|ts|mts|js|mjs|cjs|go|html|txt)$/i.test(entry.name)) {
+    } else if (entry.isFile() && /\.(md|ya?ml|json|ts|mts|js|mjs|cjs|go|py|toml|html|txt)$/i.test(entry.name)) {
       const text = fs.readFileSync(full, "utf8");
       for (const re of SECRET_PATTERNS) {
         if (re.test(text)) {

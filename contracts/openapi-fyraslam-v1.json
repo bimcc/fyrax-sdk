@@ -1,0 +1,5385 @@
+{
+  "openapi": "3.1.0",
+  "jsonSchemaDialect": "https://spec.openapis.org/oas/3.1/dialect/base",
+  "info": {
+    "title": "fyraslam Compute & Spatial Intelligence API",
+    "version": "1.0.0",
+    "summary": "Stateless capability-first 3D reconstruction, BIM floor extraction, dense ESDF alignment, panorama tour, AR localization pack, and spatial inspection API.",
+    "description": "Exposes 15 stateless compute capabilities over an idempotent job lifecycle with SSRF-guarded presigned URL staging, SHA-256 input verification, symlink-contained artifact downloads, immutable release serving, HMAC-SHA256 webhooks, and GPU worker leasing."
+  },
+  "servers": [
+    {
+      "url": "https://fyraslam.bimcc.com"
+    }
+  ],
+  "security": [
+    {
+      "BearerAuth": []
+    }
+  ],
+  "paths": {
+    "/health/live": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "operationId": "healthLive",
+        "summary": "Liveness probe (unauthenticated)",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Service is live",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "const": "live"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "operationId": "healthReady",
+        "summary": "Readiness probe",
+        "responses": {
+          "200": {
+            "description": "Service is ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ready": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service not ready",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ready": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "getSession",
+        "summary": "Return authenticated actor identity and permission scopes",
+        "responses": {
+          "200": {
+            "description": "Current session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "actor",
+                    "permissions"
+                  ],
+                  "properties": {
+                    "actor": {
+                      "type": "string"
+                    },
+                    "permissions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "scope": {
+                      "type": "string"
+                    },
+                    "projectIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "operationId": "getOpenApiSpec",
+        "summary": "Return machine-readable OpenAPI 3.1.0 specification (requires read scope)",
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.1.0 document",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compute/capabilities": {
+      "get": {
+        "tags": [
+          "Compute Capabilities"
+        ],
+        "operationId": "listComputeCapabilities",
+        "summary": "List all registered stateless compute capabilities and active provider slots",
+        "responses": {
+          "200": {
+            "description": "Capability catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeCapabilitiesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compute/workers": {
+      "get": {
+        "tags": [
+          "Compute Workers"
+        ],
+        "operationId": "listComputeWorkers",
+        "summary": "Return cached GPU & local CPU worker pool health and active leases",
+        "responses": {
+          "200": {
+            "description": "Worker pool snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeWorkersResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compute/workers/probe": {
+      "post": {
+        "tags": [
+          "Compute Workers"
+        ],
+        "operationId": "probeComputeWorkers",
+        "summary": "Force-refresh SSH GPU worker pool CUDA / VRAM availability (requires operate scope)",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Fresh worker pool snapshot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeWorkersResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compute/jobs": {
+      "post": {
+        "tags": [
+          "Compute Jobs"
+        ],
+        "operationId": "submitComputeJob",
+        "summary": "Submit an idempotent stateless compute job (requires operate scope)",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            },
+            "description": "Optional client idempotency key for safe retries (200 replay, 409 payload mismatch)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComputeJobSubmitRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Job accepted and queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeJob"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Idempotent replay of existing job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency-Key conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Compute queue capacity reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Worker unavailable or service stopping",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Compute Jobs"
+        ],
+        "operationId": "listComputeJobs",
+        "summary": "List recent compute jobs with optional capability, state, or label filters",
+        "parameters": [
+          {
+            "name": "capability",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "media.probe",
+                "tour.build",
+                "tour.verify",
+                "ar-pack.bake",
+                "ar-pack.verify",
+                "reconstruct.verify",
+                "splat.ablation-compare",
+                "pipeline.plan",
+                "llm.vision-inspect",
+                "trajectory.sfm",
+                "reconstruct.run",
+                "alignment.dense-bim",
+                "bim.floor-extract",
+                "media.extract-views",
+                "spatial.inspect"
+              ]
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "queued",
+                "running",
+                "cancelling",
+                "finished",
+                "failed",
+                "cancelled",
+                "interrupted"
+              ]
+            }
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Filtered compute job list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeJobList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compute/jobs/{jobId}": {
+      "get": {
+        "tags": [
+          "Compute Jobs"
+        ],
+        "operationId": "getComputeJob",
+        "summary": "Fetch compute job status, result receipt, webhook delivery status, and tail logs",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Compute job detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Job not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compute/jobs/{jobId}/cancel": {
+      "post": {
+        "tags": [
+          "Compute Jobs"
+        ],
+        "operationId": "cancelComputeJob",
+        "summary": "Cancel a queued or running compute job (requires operate scope)",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated compute job record",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Job not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compute/jobs/{jobId}/artifacts": {
+      "get": {
+        "tags": [
+          "Artifacts & Releases"
+        ],
+        "operationId": "listComputeJobArtifacts",
+        "summary": "List symlink-contained output artifacts produced by a compute job",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "includeSha256",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Job artifacts listing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeArtifactsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Job not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compute/jobs/{jobId}/artifacts/{relPath}": {
+      "get": {
+        "tags": [
+          "Artifacts & Releases"
+        ],
+        "operationId": "downloadComputeJobArtifact",
+        "summary": "Download a single symlink-contained compute job artifact file",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "relPath",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Binary or JSON artifact file stream",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Artifact or job not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid relative path or path escape",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ops/releases": {
+      "get": {
+        "tags": [
+          "Artifacts & Releases"
+        ],
+        "operationId": "listReleases",
+        "summary": "List published immutable release assets and versions",
+        "responses": {
+          "200": {
+            "description": "Release catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ops/releases/{assetId}/{version}/files": {
+      "get": {
+        "tags": [
+          "Artifacts & Releases"
+        ],
+        "operationId": "listReleaseFiles",
+        "summary": "List immutable files inside a published release version",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "includeSha256",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Release file listing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReleaseFilesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Release not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ops/releases/{assetId}/{version}/files/{relPath}": {
+      "get": {
+        "tags": [
+          "Artifacts & Releases"
+        ],
+        "operationId": "downloadReleaseFile",
+        "summary": "Download a single immutable file from a published release version",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "relPath",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Release file content stream",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Release or file not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid relative path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cases": {
+      "get": {
+        "tags": [
+          "Cases & Tasks"
+        ],
+        "operationId": "listCases",
+        "summary": "List configured alignment case bundles",
+        "responses": {
+          "200": {
+            "description": "Case catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/cases/{case_key}/capture-template": {
+      "get": {
+        "tags": [
+          "Cases & Tasks"
+        ],
+        "operationId": "getCaptureTemplate",
+        "summary": "Fetch an empty validated capture template for a case station",
+        "parameters": [
+          {
+            "name": "case_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Capture template",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks": {
+      "get": {
+        "tags": [
+          "Cases & Tasks"
+        ],
+        "operationId": "listTasks",
+        "summary": "List durable single-station alignment tasks",
+        "responses": {
+          "200": {
+            "description": "Task list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Cases & Tasks"
+        ],
+        "operationId": "submitTask",
+        "summary": "Submit an idempotent single-station alignment task",
+        "responses": {
+          "202": {
+            "description": "Task accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{task_id}": {
+      "get": {
+        "tags": [
+          "Cases & Tasks"
+        ],
+        "operationId": "getTask",
+        "summary": "Get durable task status",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Task status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{task_id}/cancel": {
+      "post": {
+        "tags": [
+          "Cases & Tasks"
+        ],
+        "operationId": "cancelTask",
+        "summary": "Cancel a queued or running task",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancelled task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{task_id}/artifacts/{name}": {
+      "get": {
+        "tags": [
+          "Cases & Tasks"
+        ],
+        "operationId": "getTaskArtifact",
+        "summary": "Fetch verified JSON task artifact",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verified JSON artifact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "OpaqueToken",
+        "description": "Bearer token authentication with scoped permissions (read, operate, release, cleanup, providers)."
+      },
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "headers": {
+      "X-FyraSlam-Event": {
+        "description": "Webhook event name",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "job.finished",
+            "job.failed",
+            "job.cancelled"
+          ]
+        }
+      },
+      "X-FyraSlam-Delivery": {
+        "description": "Unique delivery UUID",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "X-FyraSlam-Timestamp": {
+        "description": "Unix epoch seconds when signature was generated",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "X-FyraSlam-Signature": {
+        "description": "HMAC-SHA256 hex signature prefixed with `sha256=`",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "schemas": {
+      "ErrorEnvelope": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "examples": [
+                  "invalid-option",
+                  "unauthorized",
+                  "job-not-found"
+                ]
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "WebhookConfig": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "HTTP(S) callback URL (SSRF-guarded; query params redacted in receipts)."
+          },
+          "secret": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 256,
+            "writeOnly": true,
+            "description": "Optional HMAC-SHA256 signing secret (never persisted or echoed)."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "job.finished",
+                "job.failed",
+                "job.cancelled"
+              ]
+            },
+            "default": [
+              "job.finished",
+              "job.failed"
+            ]
+          },
+          "timeoutSeconds": {
+            "type": "number",
+            "minimum": 1.0,
+            "maximum": 30.0,
+            "default": 10.0
+          }
+        }
+      },
+      "WebhookDeliveryHeaders": {
+        "type": "object",
+        "description": "HTTP headers attached to outgoing webhook event deliveries.",
+        "required": [
+          "X-FyraSlam-Event",
+          "X-FyraSlam-Delivery",
+          "X-FyraSlam-Timestamp"
+        ],
+        "properties": {
+          "X-FyraSlam-Event": {
+            "type": "string",
+            "enum": [
+              "job.finished",
+              "job.failed",
+              "job.cancelled"
+            ]
+          },
+          "X-FyraSlam-Delivery": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "X-FyraSlam-Timestamp": {
+            "type": "string",
+            "description": "Unix epoch seconds string"
+          },
+          "X-FyraSlam-Signature": {
+            "type": "string",
+            "description": "HMAC-SHA256 signature `sha256=<hex>` over `<timestamp>.<raw_body>` when secret configured."
+          }
+        }
+      },
+      "CapabilityFieldSpec": {
+        "type": "object",
+        "required": [
+          "name",
+          "label",
+          "type",
+          "required",
+          "default",
+          "options",
+          "placeholder",
+          "description"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "path",
+              "string",
+              "textarea",
+              "select",
+              "boolean",
+              "integer",
+              "number"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "default": {},
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "placeholder": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "CapabilityDescriptor": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "tier",
+          "requiresGpu",
+          "minVramMiB",
+          "description",
+          "inputFields",
+          "optionFields",
+          "outputs"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "media.probe",
+              "tour.build",
+              "tour.verify",
+              "ar-pack.bake",
+              "ar-pack.verify",
+              "reconstruct.verify",
+              "splat.ablation-compare",
+              "pipeline.plan",
+              "llm.vision-inspect",
+              "trajectory.sfm",
+              "reconstruct.run",
+              "alignment.dense-bim",
+              "bim.floor-extract",
+              "media.extract-views",
+              "spatial.inspect"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "L1",
+              "L2",
+              "L3",
+              "tools"
+            ]
+          },
+          "requiresGpu": {
+            "type": "boolean"
+          },
+          "minVramMiB": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": {
+            "type": "string"
+          },
+          "inputFields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityFieldSpec"
+            }
+          },
+          "optionFields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityFieldSpec"
+            }
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ComputeCapabilitiesResponse": {
+        "type": "object",
+        "required": [
+          "schema",
+          "qualityTiers",
+          "activeProviders",
+          "capabilities"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "fyraslam-compute-capabilities/1"
+          },
+          "qualityTiers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "L1-fast-loc",
+                "L2-balanced-2dgs",
+                "L3-hq-3dgs"
+              ]
+            }
+          },
+          "activeProviders": {
+            "type": "object",
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CapabilityDescriptor"
+            }
+          }
+        }
+      },
+      "ComputeWorkersResponse": {
+        "type": "object",
+        "required": [
+          "schema",
+          "summary",
+          "workers"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "fyraslam-compute-workers/1"
+          },
+          "probedAtUtc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": "object"
+          },
+          "workers": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "ComputeJob": {
+        "type": "object",
+        "required": [
+          "schema",
+          "id",
+          "capability",
+          "tier",
+          "requiresGpu",
+          "state",
+          "stage",
+          "progress",
+          "createdAtUtc"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "fyraslam-compute-job/1"
+          },
+          "id": {
+            "type": "string"
+          },
+          "capability": {
+            "type": "string",
+            "enum": [
+              "media.probe",
+              "tour.build",
+              "tour.verify",
+              "ar-pack.bake",
+              "ar-pack.verify",
+              "reconstruct.verify",
+              "splat.ablation-compare",
+              "pipeline.plan",
+              "llm.vision-inspect",
+              "trajectory.sfm",
+              "reconstruct.run",
+              "alignment.dense-bim",
+              "bim.floor-extract",
+              "media.extract-views",
+              "spatial.inspect"
+            ]
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "L1",
+              "L2",
+              "L3",
+              "tools"
+            ]
+          },
+          "requiresGpu": {
+            "type": "boolean"
+          },
+          "minVramMiB": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "cancelling",
+              "finished",
+              "failed",
+              "cancelled",
+              "interrupted"
+            ]
+          },
+          "stage": {
+            "type": "string"
+          },
+          "progress": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "inputs": {
+            "type": "object"
+          },
+          "options": {
+            "type": "object"
+          },
+          "labels": {
+            "type": "object"
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "stagedInputs": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "worker": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "submittedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "idempotencyKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestSha256": {
+            "type": "string"
+          },
+          "createdAtUtc": {
+            "type": "string"
+          },
+          "startedAtUtc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAtUtc": {
+            "type": "string"
+          },
+          "finishedAtUtc": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "elapsedSeconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cancellation": {
+            "type": "object"
+          },
+          "webhook": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "result": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "logs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ComputeJobList": {
+        "type": "object",
+        "required": [
+          "schema",
+          "total",
+          "items"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "fyraslam-compute-job-list/1"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ComputeJob"
+            }
+          }
+        }
+      },
+      "ArtifactFileEntry": {
+        "type": "object",
+        "required": [
+          "relPath",
+          "sizeBytes",
+          "contentType",
+          "href"
+        ],
+        "properties": {
+          "relPath": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "contentType": {
+            "type": "string"
+          },
+          "href": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "ComputeArtifactsResponse": {
+        "type": "object",
+        "required": [
+          "schema",
+          "jobId",
+          "totalFiles",
+          "totalBytes",
+          "truncated",
+          "files"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "fyraslam-compute-artifacts/1"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "totalFiles": {
+            "type": "integer"
+          },
+          "totalBytes": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactFileEntry"
+            }
+          }
+        }
+      },
+      "ReleaseFilesResponse": {
+        "type": "object",
+        "required": [
+          "schema",
+          "assetId",
+          "version",
+          "totalFiles",
+          "totalBytes",
+          "truncated",
+          "files"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "fyraslam-release-files/1"
+          },
+          "assetId": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "totalFiles": {
+            "type": "integer"
+          },
+          "totalBytes": {
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArtifactFileEntry"
+            }
+          }
+        }
+      },
+      "MediaProbeInputs": {
+        "type": "object",
+        "title": "media.probe inputs",
+        "additionalProperties": false,
+        "properties": {
+          "mediaPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "ERP 媒体路径",
+            "description": "显式本地 ERP 视频文件路径或帧图像目录路径。",
+            "examples": [
+              "D:/testmodel/panocase/officepanocase/bimcoffice.mp4"
+            ]
+          },
+          "mediaKind": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "erp-video",
+              "erp-frames",
+              "insv-raw"
+            ],
+            "title": "媒体类型",
+            "description": "留空或 auto 时按文件/目录自动识别。",
+            "default": "auto"
+          }
+        },
+        "required": [
+          "mediaPath"
+        ]
+      },
+      "MediaProbeOptions": {
+        "type": "object",
+        "title": "media.probe options",
+        "additionalProperties": false,
+        "properties": {
+          "inspect": {
+            "type": "boolean",
+            "title": "执行首/中/末样本解码抽检",
+            "description": "启用时真实解码首/中/末三个样本并校验像素尺寸。",
+            "default": true
+          }
+        }
+      },
+      "MediaProbeJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (media.probe)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "media.probe"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/MediaProbeInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/MediaProbeOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "TourBuildInputs": {
+        "type": "object",
+        "title": "tour.build inputs",
+        "additionalProperties": false,
+        "properties": {
+          "preset": {
+            "type": "string",
+            "enum": [
+              "office-lobby-tour",
+              "factory-g3-tour",
+              "metro-line15-tour",
+              "cdlz-b2-1f-tour"
+            ],
+            "title": "预设场景（可选）",
+            "description": "选择内置校准预设，或留空改为提供显式 mediaPath + trajectoryPath。"
+          },
+          "mediaPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "ERP 媒体路径",
+            "description": "显式 ERP 视频文件或帧序列目录（未选 preset 时必填）。",
+            "examples": [
+              "D:/testmodel/panocase/officepanocase/bimcoffice.mp4"
+            ]
+          },
+          "trajectoryPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "对齐轨迹路径 (.json.gz)",
+            "description": "对齐轨迹 JSON/JSON.GZ（未选 preset 时必填）。",
+            "examples": [
+              "D:/testmodel/fyraslam/validation/.../aligned.json.gz"
+            ]
+          },
+          "proxySpzPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "可选 2DGS 代理 SPZ (.spz)",
+            "description": "可选 SPZ v3 文件，用于地面高度估计、墙体清障与 Guava 过渡代理。"
+          },
+          "placementPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "可选 Placement Sidecar (.json)",
+            "description": "可选 guava-placement-1 配准文件。"
+          },
+          "modelReleaseId": {
+            "type": "string",
+            "title": "可选 BIM 模型发布号",
+            "description": "记录于 coordinateFrame.modelReleaseId 的可选关联号。",
+            "examples": [
+              "officepanocase/20261027-properties-v2"
+            ]
+          }
+        }
+      },
+      "TourBuildOptions": {
+        "type": "object",
+        "title": "tour.build options",
+        "additionalProperties": false,
+        "properties": {
+          "tourId": {
+            "type": "string",
+            "title": "漫游包 ID",
+            "description": "安全标识符；留空时自动派生。",
+            "examples": [
+              "custom-scene-tour"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "title": "显示标题",
+            "description": "写入 tour.json 的人类可读标题。",
+            "examples": [
+              "实景全景漫游"
+            ]
+          },
+          "revision": {
+            "type": "string",
+            "title": "修订版本号",
+            "description": "写入 tour.json 的安全修订号。",
+            "examples": [
+              "20261208-v1"
+            ]
+          },
+          "cleanOccluders": {
+            "type": "boolean",
+            "title": "启用 2DGS 人物/手持遮挡清洗",
+            "description": "启用时自动申请 GPU 算力租约并使用 proxySpz 重投影修补遮挡。",
+            "default": false
+          },
+          "emitLevels": {
+            "type": "boolean",
+            "title": "自动输出楼层分层",
+            "description": "按站位高度与代理点云自动聚类楼层。",
+            "default": true
+          },
+          "maskerProvider": {
+            "type": "string",
+            "title": "遮挡分割提供器 ID",
+            "description": "可选覆盖当前激活的 occluder_segmentation 提供器。",
+            "examples": [
+              "deeplabv3-local"
+            ]
+          },
+          "nadirMaskDeg": {
+            "type": "number",
+            "title": "脚底 Nadir 掩码角度 (deg)",
+            "description": "南极脚底杆掩码张角（0..45 度）。",
+            "default": 16.0
+          },
+          "maxBaseWidth": {
+            "type": "integer",
+            "title": "全景底图最大宽度 (px)",
+            "description": "导出基础 ERP JPEG 的最大宽度上限（偶数，256..4096）。",
+            "default": 4096
+          }
+        }
+      },
+      "TourBuildJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (tour.build)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "tour.build"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/TourBuildInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/TourBuildOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "TourVerifyInputs": {
+        "type": "object",
+        "title": "tour.verify inputs",
+        "additionalProperties": false,
+        "properties": {
+          "tourDir": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "漫游包目录路径",
+            "description": "必须位于 data_root/validation 或 data_root/releases 内。",
+            "examples": [
+              "D:/testmodel/fyraslam/validation/<job-id>/<tour-id>"
+            ]
+          }
+        },
+        "required": [
+          "tourDir"
+        ]
+      },
+      "TourVerifyOptions": {
+        "type": "object",
+        "title": "tour.verify options",
+        "additionalProperties": false,
+        "properties": {
+          "checkJpegHeaders": {
+            "type": "boolean",
+            "title": "校验清洁 JPEG 头（禁 EXIF/ICC）",
+            "description": "逐张检查站位图与缩略图头部与分辨率一致性。",
+            "default": true
+          },
+          "checkManifestSha256": {
+            "type": "boolean",
+            "title": "校验 MANIFEST.sha256 精确闭环",
+            "description": "核验清单与引用文件集合完全一致且无篡改。",
+            "default": true
+          }
+        }
+      },
+      "TourVerifyJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (tour.verify)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "tour.verify"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/TourVerifyInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/TourVerifyOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "ArPackBakeInputs": {
+        "type": "object",
+        "title": "ar-pack.bake inputs",
+        "additionalProperties": false,
+        "properties": {
+          "preset": {
+            "type": "string",
+            "enum": [
+              "office-lobby-ar",
+              "factory-g3-ar",
+              "metro-line15-ar",
+              "cdlz-b2-1f-ar"
+            ],
+            "title": "预设 AR 场景（可选）",
+            "description": "选择内置 AR 预设，或留空并提供 spzPath / tourDir。"
+          },
+          "spzPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "2DGS SPZ v3 路径 (.spz)",
+            "description": "用于烘焙 2.5D 结构 ESDF 墙体与地面掩码的 SPZ v3 文件。"
+          },
+          "tourDir": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "全景漫游包目录（可选）",
+            "description": "可从中自动提取站位轨迹与内嵌 proxy SPZ。"
+          },
+          "trajectoryPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "对齐轨迹路径 (.json.gz)",
+            "description": "可选轨迹文件，用于步行走廊清障、自动布点与隧道中心线合成。"
+          },
+          "modelReleaseId": {
+            "type": "string",
+            "title": "可选 BIM 模型发布号",
+            "description": "写入 ar-manifest.json 的可选模型关联号。"
+          }
+        }
+      },
+      "ArPackBakeOptions": {
+        "type": "object",
+        "title": "ar-pack.bake options",
+        "additionalProperties": false,
+        "properties": {
+          "packId": {
+            "type": "string",
+            "title": "AR 定位包 ID",
+            "description": "安全标识符；留空时自动派生。",
+            "examples": [
+              "custom-scene-ar"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "title": "显示标题",
+            "description": "写入 ar-manifest.json 的人类可读标题。",
+            "examples": [
+              "现场 AR 离线定位包"
+            ]
+          },
+          "revision": {
+            "type": "string",
+            "title": "修订版本号",
+            "description": "安全修订号。",
+            "examples": [
+              "20261208-v1"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "building-indoor",
+              "tunnel",
+              "industrial-outdoor"
+            ],
+            "title": "场景类别",
+            "description": "AR 定位场景分类。",
+            "default": "building-indoor"
+          },
+          "zoneId": {
+            "type": "string",
+            "title": "分区 ID",
+            "description": "ESDF 定位分区标识符。",
+            "default": "zone-main"
+          },
+          "zoneLabel": {
+            "type": "string",
+            "title": "分区标题",
+            "description": "ESDF 定位分区显示名称。",
+            "default": "主定位区"
+          },
+          "zoneKind": {
+            "type": "string",
+            "enum": [
+              "floor",
+              "tunnel-segment",
+              "site-outdoor"
+            ],
+            "title": "分区类型",
+            "description": "分区几何类型。",
+            "default": "floor"
+          },
+          "gridResM": {
+            "type": "number",
+            "title": "ESDF 栅格分辨率 (m)",
+            "description": "ESDF 网格步长（0.05..1.0 米）。",
+            "default": 0.15
+          },
+          "synthesizeTunnelCenterline": {
+            "type": "boolean",
+            "title": "合成隧道中心线与桩号",
+            "description": "沿轨迹弧长生成 K0+000 桩号中心线（需要 >= 2 轨迹点）。",
+            "default": false
+          },
+          "maxAutoAnchors": {
+            "type": "integer",
+            "title": "最大自动控制标牌数",
+            "description": "沿走廊自动放置的 AprilTag 36h11 标牌数量上限（1..32）。",
+            "default": 8
+          }
+        }
+      },
+      "ArPackBakeJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (ar-pack.bake)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "ar-pack.bake"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/ArPackBakeInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ArPackBakeOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "ArPackVerifyInputs": {
+        "type": "object",
+        "title": "ar-pack.verify inputs",
+        "additionalProperties": false,
+        "properties": {
+          "packDir": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "AR 定位包目录路径",
+            "description": "必须位于 data_root/validation 或 data_root/releases 内。",
+            "examples": [
+              "D:/testmodel/fyraslam/validation/<job-id>/ar-pack"
+            ]
+          }
+        },
+        "required": [
+          "packDir"
+        ]
+      },
+      "ArPackVerifyOptions": {
+        "type": "object",
+        "title": "ar-pack.verify options",
+        "additionalProperties": false,
+        "properties": {
+          "checkSigns": {
+            "type": "boolean",
+            "title": "核验 AprilTag A4 SVG/PDF 标牌",
+            "description": "检查每张标牌的 SVG 标记与 PDF 1.4 结构。",
+            "default": true
+          },
+          "checkManifestSha256": {
+            "type": "boolean",
+            "title": "核验 MANIFEST.sha256 闭环与杂项文件",
+            "description": "校验清单闭环并拒绝未登记的杂项文件。",
+            "default": true
+          }
+        }
+      },
+      "ArPackVerifyJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (ar-pack.verify)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "ar-pack.verify"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/ArPackVerifyInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ArPackVerifyOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "ReconstructVerifyInputs": {
+        "type": "object",
+        "title": "reconstruct.verify inputs",
+        "additionalProperties": false,
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "title": "注册案例 ID（可选）",
+            "description": "可选注册案例（如 office-dense-auto / factory-g3-1click / metro-line15-zengjia）。",
+            "examples": [
+              "factory-g3-1click"
+            ]
+          },
+          "versionId": {
+            "type": "string",
+            "title": "注册版本 ID（可选）",
+            "description": "配合 caseId 使用的历史或默认版本号。",
+            "examples": [
+              "v3"
+            ]
+          },
+          "phase1Dir": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "显式 Phase 1 目录（可选）",
+            "description": "显式 Phase 1 产物目录（需同时提供 phase1Prefix）。"
+          },
+          "phase1Prefix": {
+            "type": "string",
+            "title": "显式 Phase 1 文件前缀（可选）",
+            "description": "显式 Phase 1 文件前缀。",
+            "examples": [
+              "factory-g3-pi3"
+            ]
+          },
+          "phase2Dir": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "显式 Phase 2 目录（可选）",
+            "description": "显式 Phase 2 产物目录（需同时提供 phase2Prefix）。"
+          },
+          "phase2Prefix": {
+            "type": "string",
+            "title": "显式 Phase 2 文件前缀（可选）",
+            "description": "显式 Phase 2 文件前缀。",
+            "examples": [
+              "factory-g3-2dgs-v3"
+            ]
+          }
+        }
+      },
+      "ReconstructVerifyOptions": {
+        "type": "object",
+        "title": "reconstruct.verify options",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "ReconstructVerifyJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (reconstruct.verify)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "reconstruct.verify"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/ReconstructVerifyInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ReconstructVerifyOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "SplatAblationCompareInputs": {
+        "type": "object",
+        "title": "splat.ablation-compare inputs",
+        "additionalProperties": false,
+        "properties": {
+          "baselineReportPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "基线 gs2d_report.json 路径",
+            "description": "作为对照基准的 fyraslam.gs2d-train-report/1 文件路径。",
+            "examples": [
+              "D:/testmodel/fyraslam/validation/.../gs2d_report.json"
+            ]
+          },
+          "candidateReportPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "候选 gs2d_report.json 路径",
+            "description": "待评估候选版本的 fyraslam.gs2d-train-report/1 文件路径。",
+            "examples": [
+              "D:/testmodel/fyraslam/validation/.../gs2d_report.json"
+            ]
+          }
+        },
+        "required": [
+          "baselineReportPath",
+          "candidateReportPath"
+        ]
+      },
+      "SplatAblationCompareOptions": {
+        "type": "object",
+        "title": "splat.ablation-compare options",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "SplatAblationCompareJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (splat.ablation-compare)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "splat.ablation-compare"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/SplatAblationCompareInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/SplatAblationCompareOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "PipelinePlanInputs": {
+        "type": "object",
+        "title": "pipeline.plan inputs",
+        "additionalProperties": false,
+        "properties": {
+          "mediaPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "ERP 媒体路径（可选）",
+            "description": "用于规划参考的显式 ERP 源路径。"
+          },
+          "trajectoryPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "对齐轨迹路径（可选）",
+            "description": "用于规划参考的对齐轨迹路径。"
+          },
+          "preset": {
+            "type": "string",
+            "title": "预设场景 ID（可选）",
+            "description": "可选预设名称。"
+          },
+          "modelReleaseId": {
+            "type": "string",
+            "title": "BIM 模型发布号（可选）",
+            "description": "可选 BIM 关联版本。"
+          }
+        }
+      },
+      "PipelinePlanOptions": {
+        "type": "object",
+        "title": "pipeline.plan options",
+        "additionalProperties": false,
+        "properties": {
+          "qualityTier": {
+            "type": "string",
+            "enum": [
+              "L1-fast-loc",
+              "L2-balanced-2dgs",
+              "L3-hq-3dgs"
+            ],
+            "title": "目标质量档位",
+            "description": "选择 L1（快速定位）、L2（商用均衡 2DGS）或 L3（高画质 3DGS）。",
+            "default": "L2-balanced-2dgs"
+          },
+          "cleanOccluders": {
+            "type": "boolean",
+            "title": "附加 2DGS 遮挡清洗阶段",
+            "description": "在 L1/L2 档位中额外纳入 2DGS 真背景遮挡清洗。",
+            "default": false
+          },
+          "preferredWorkerId": {
+            "type": "string",
+            "title": "优先 GPU 节点 ID",
+            "description": "优先评估的算力池节点。",
+            "examples": [
+              "gsplat-248"
+            ]
+          }
+        }
+      },
+      "PipelinePlanJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (pipeline.plan)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "pipeline.plan"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/PipelinePlanInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/PipelinePlanOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "LlmVisionInspectInputs": {
+        "type": "object",
+        "title": "llm.vision-inspect inputs",
+        "additionalProperties": false,
+        "properties": {
+          "imagePath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "待检查图像路径",
+            "description": "本地 JPG/JPEG/PNG/WebP/GIF 图像路径。",
+            "examples": [
+              "D:/testmodel/fyraslam/validation/.../preview.jpg"
+            ]
+          },
+          "prompt": {
+            "type": "string",
+            "title": "视觉巡检提示词",
+            "description": "发送给多模态大模型的显式检查指令。",
+            "examples": [
+              "请检查该全景/渲染图中是否存在人物遮挡、畸变、漂浮伪影或明显拼接断层，并给出简洁结论。"
+            ]
+          }
+        },
+        "required": [
+          "imagePath",
+          "prompt"
+        ]
+      },
+      "LlmVisionInspectOptions": {
+        "type": "object",
+        "title": "llm.vision-inspect options",
+        "additionalProperties": false,
+        "properties": {
+          "providerId": {
+            "type": "string",
+            "title": "模型提供器 ID（可选）",
+            "description": "留空时自动使用 multimodal_llm 槽位当前激活提供器。",
+            "examples": [
+              "openai-gpt4o"
+            ]
+          },
+          "systemPrompt": {
+            "type": "string",
+            "title": "可选 System Prompt",
+            "description": "可选系统角色提示词。"
+          },
+          "maxTokens": {
+            "type": "integer",
+            "title": "最大输出 Tokens",
+            "description": "回复最大 token 数（16..8192）。",
+            "default": 512
+          },
+          "temperature": {
+            "type": "number",
+            "title": "采样温度",
+            "description": "采样温度（0.0..2.0）。",
+            "default": 0.0
+          },
+          "timeoutSeconds": {
+            "type": "number",
+            "title": "请求超时 (s)",
+            "description": "HTTP 请求超时秒数（5..300）。",
+            "default": 60.0
+          }
+        }
+      },
+      "LlmVisionInspectJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (llm.vision-inspect)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "llm.vision-inspect"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/LlmVisionInspectInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/LlmVisionInspectOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "TrajectorySfmInputs": {
+        "type": "object",
+        "title": "trajectory.sfm inputs",
+        "additionalProperties": false,
+        "properties": {
+          "mediaPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "ERP 视频路径或 URL",
+            "description": "显式本地 ERP .mp4 视频路径或 HTTP(S) 预签名 URL。",
+            "examples": [
+              "D:/testmodel/panocase/cdlz/1116-2号楼 1F.mp4"
+            ]
+          }
+        },
+        "required": [
+          "mediaPath"
+        ]
+      },
+      "TrajectorySfmOptions": {
+        "type": "object",
+        "title": "trajectory.sfm options",
+        "additionalProperties": false,
+        "properties": {
+          "startSeconds": {
+            "type": "integer",
+            "title": "起始时间 (s)",
+            "description": "片段起始秒数（>= 0 整数）。",
+            "default": 0
+          },
+          "durationSeconds": {
+            "type": "integer",
+            "title": "片段时长 (s)",
+            "description": "有界试算窗口时长（4..30 秒整数）。",
+            "default": 12
+          }
+        }
+      },
+      "TrajectorySfmJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (trajectory.sfm)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "trajectory.sfm"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/TrajectorySfmInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/TrajectorySfmOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "ReconstructRunInputs": {
+        "type": "object",
+        "title": "reconstruct.run inputs",
+        "additionalProperties": false,
+        "properties": {
+          "preset": {
+            "type": "string",
+            "enum": [
+              "office-dense-auto",
+              "factory-g3-1click",
+              "cdlz-b2-1f"
+            ],
+            "title": "预设基准案例（可选）",
+            "description": "选择内置商用基准预设，或留空改为提供显式 mediaPath + trajectoryPath。"
+          },
+          "mediaPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "ERP 媒体路径或 URL",
+            "description": "显式 ERP 视频文件、帧序列目录路径或预签名 URL（未选 preset 时必填）。"
+          },
+          "trajectoryPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "对齐轨迹路径或 URL (.json.gz)",
+            "description": "对齐轨迹 JSON/JSON.GZ 路径或预签名 URL（未选 preset 时必填）。"
+          },
+          "placementPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "可选 Placement Sidecar (.json)",
+            "description": "可选 guava-placement-1 配准文件。"
+          },
+          "modelReleaseId": {
+            "type": "string",
+            "title": "可选 BIM 模型发布号",
+            "description": "写入重建回执的可选 BIM 模型关联发布号。",
+            "examples": [
+              "custom/unspecified"
+            ]
+          }
+        }
+      },
+      "ReconstructRunOptions": {
+        "type": "object",
+        "title": "reconstruct.run options",
+        "additionalProperties": false,
+        "properties": {
+          "assetPrefix": {
+            "type": "string",
+            "title": "产物文件前缀",
+            "description": "安全标识符（<= 64 字符）；留空时自动派生。",
+            "examples": [
+              "custom-scene"
+            ]
+          },
+          "stages": {
+            "type": "string",
+            "title": "执行阶段（逗号分隔）",
+            "description": "可选阶段：prepare, phase1, mask, phase2, verify。仅填 prepare 或 prepare,verify 时无需 GPU。",
+            "default": "prepare,phase1,mask,phase2,verify"
+          },
+          "qualityProfile": {
+            "type": "string",
+            "enum": [
+              "balanced-2dgs",
+              "hq-3dgs-aa"
+            ],
+            "title": "渲染质量档位",
+            "description": "balanced-2dgs（15k 步均衡 2DGS，>=10 GiB VRAM）；hq-3dgs-aa（25k 步高清 3DGS-AA，>=18 GiB VRAM）。",
+            "default": "balanced-2dgs"
+          },
+          "phase1Backend": {
+            "type": "string",
+            "enum": [
+              "pi3",
+              "pi3x"
+            ],
+            "title": "Phase 1 点云后端",
+            "description": "pi3 为 BSD-2 商用默认后端；pi3x 仅用于研究对照。",
+            "default": "pi3"
+          },
+          "enablePersonMask": {
+            "type": "boolean",
+            "title": "启用动态人物前置掩码 (DeepLabV3)",
+            "description": "启用后在 Phase 2 训练前自动剔除动态人物/拍摄者遮挡。",
+            "default": true
+          },
+          "steps": {
+            "type": "integer",
+            "title": "训练步数覆盖（可选）",
+            "description": "可选训练迭代步数（100..40000），留空按档位默认。"
+          }
+        }
+      },
+      "ReconstructRunJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (reconstruct.run)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "reconstruct.run"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/ReconstructRunInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/ReconstructRunOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "AlignmentDenseBimInputs": {
+        "type": "object",
+        "title": "alignment.dense-bim inputs",
+        "additionalProperties": false,
+        "properties": {
+          "preset": {
+            "type": "string",
+            "enum": [
+              "office-dense-auto",
+              "factory-g3-1click",
+              "cdlz-b2-1f"
+            ],
+            "title": "预设对齐案例（可选）",
+            "description": "选择内置对齐预设，或留空改为提供显式 floorModelPath + denseCloudPath/trajectoryPath。"
+          },
+          "floorModelPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "BIM 楼层模型路径或 URL (.npz / .json)",
+            "description": "2D/3D BIM 楼层结构模型（.npz 或 floorplan/sync-session .json），支持本地路径或 HTTP(S) URL。",
+            "examples": [
+              "D:/testmodel/fyraslam/validation/.../floor-model.npz"
+            ]
+          },
+          "denseCloudPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "稠密表面点云路径或 URL (.npz / .json / .json.gz)",
+            "description": "重力拉平稠密表面点云（.npz）或同步包/轨迹 JSON，支持本地路径或 HTTP(S) URL。",
+            "examples": [
+              "D:/testmodel/fyraslam/validation/.../dense_cloud.npz"
+            ]
+          },
+          "trajectoryPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "轨迹文件路径或 URL (.json / .json.gz)",
+            "description": "可选轨迹文件（allPoses / centersM / frames），支持本地路径或 HTTP(S) URL。",
+            "examples": [
+              "D:/testmodel/fyraslam/validation/.../dense_source.json"
+            ]
+          },
+          "modelReleaseId": {
+            "type": "string",
+            "title": "可选 BIM 模型发布号",
+            "description": "写入对齐报告、轨迹与 sync-session 的可选 BIM 模型发布号。",
+            "examples": [
+              "officepanocase/20261027-properties-v2"
+            ]
+          }
+        }
+      },
+      "AlignmentDenseBimOptions": {
+        "type": "object",
+        "title": "alignment.dense-bim options",
+        "additionalProperties": false,
+        "properties": {
+          "gridResM": {
+            "type": "number",
+            "title": "ESDF 栅格分辨率 (m)",
+            "description": "2D 结构 ESDF 网格步长（0.05..2.0 米）。",
+            "default": 0.25
+          },
+          "clickX": {
+            "type": "number",
+            "title": "1-Click 先验 X 坐标 (m)",
+            "description": "可选 1-Click 粗位置 X（需与 clickZ 成对提供）。"
+          },
+          "clickZ": {
+            "type": "number",
+            "title": "1-Click 先验 Z 坐标 (m)",
+            "description": "可选 1-Click 粗位置 Z（需与 clickX 成对提供）。"
+          },
+          "clickRadiusM": {
+            "type": "number",
+            "title": "1-Click 搜索半径 (m)",
+            "description": "1-Click 消歧半径上限（0.5..50.0 米）。",
+            "default": 8.0
+          },
+          "walkDirX": {
+            "type": "number",
+            "title": "行走方向先验 X",
+            "description": "可选粗略行走方向向量 X 分量（需与 walkDirZ 成对提供）。"
+          },
+          "walkDirZ": {
+            "type": "number",
+            "title": "行走方向先验 Z",
+            "description": "可选粗略行走方向向量 Z 分量（需与 walkDirX 成对提供）。"
+          },
+          "scaleMin": {
+            "type": "number",
+            "title": "尺度搜索下界",
+            "description": "可选尺度搜索最小值（0.05..20.0，需与 scaleMax 成对提供）。"
+          },
+          "scaleMax": {
+            "type": "number",
+            "title": "尺度搜索上界",
+            "description": "可选尺度搜索最大值（0.05..20.0，需与 scaleMin 成对提供）。"
+          },
+          "yawStepDeg": {
+            "type": "number",
+            "title": "偏航角搜索步长 (deg)",
+            "description": "可选 360° 粗搜偏航步长（2..90°）；留空时按 4 重曼哈顿集中度自动在 4 象限与 360° 间切换。"
+          },
+          "runPoseGraph": {
+            "type": "boolean",
+            "title": "启用子图 Pose-Graph 漂移平滑",
+            "description": "当具备 3D BIM 结构表面与 3D 稠密点云时执行 Welsch Pose-Graph 精配准。",
+            "default": true
+          },
+          "nKnots": {
+            "type": "integer",
+            "title": "Pose-Graph 节点数",
+            "description": "子图平滑节点上限（2..32 整数）。",
+            "default": 9
+          },
+          "closedLoop": {
+            "type": "boolean",
+            "title": "闭环轨迹约束",
+            "description": "首尾回到同一区域时启用首尾闭环约束。",
+            "default": false
+          },
+          "unimodalMarginThreshold": {
+            "type": "number",
+            "title": "单峰判定分差阈值",
+            "description": "Top-1 与 Top-2 分数差阈值（0.0..1.0），低于此值诚实标记多峰需先验。",
+            "default": 0.05
+          },
+          "emitSyncPackage": {
+            "type": "boolean",
+            "title": "导出 sync-session.json",
+            "description": "启用时导出 fyraslam.panorama-sync-session/1 联动包。",
+            "default": true
+          },
+          "emitOverlayPng": {
+            "type": "boolean",
+            "title": "导出 2D 平面叠加诊断图",
+            "description": "启用时渲染 1200x900 暗色平面叠加 PNG（floorplan-overlay.png）。",
+            "default": true
+          }
+        }
+      },
+      "AlignmentDenseBimJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (alignment.dense-bim)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "alignment.dense-bim"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/AlignmentDenseBimInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/AlignmentDenseBimOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "BimFloorExtractInputs": {
+        "type": "object",
+        "title": "bim.floor-extract inputs",
+        "additionalProperties": false,
+        "properties": {
+          "preset": {
+            "type": "string",
+            "enum": [
+              "cdlz-b2-1f"
+            ],
+            "title": "预设 BIM 场景（可选）",
+            "description": "选择内置 BIM 预设（如 cdlz-b2-1f），或留空提供显式 svfDir / meshPath。"
+          },
+          "svfDir": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "SVF 目录路径（可选）",
+            "description": "包含 FragmentList.pack、GeometryMetadata.pf 与 *.pf 的本地 SVF 目录。",
+            "examples": [
+              "D:/testmodel/cdlz/svf-cdlz-bimmodel"
+            ]
+          },
+          "placementPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "Guava Placement 文件（可选）",
+            "description": "可选 placement.guava.json，用于将 SVF 转换到 Guava pack-local-metres (+Y up)。",
+            "examples": [
+              "D:/testmodel/guava/releases/cdlz/20261129-v10-uvfix/placement.guava.json"
+            ]
+          },
+          "meshPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "网格或楼层模型路径或 URL (.obj / .ply / .npz)",
+            "description": "通用三角网格 (.obj/.ply)、点云 (.ply) 或既有 floor-model.npz（支持本地路径或 HTTP(S) URL）。",
+            "examples": [
+              "D:/data/room.obj"
+            ]
+          },
+          "modelReleaseId": {
+            "type": "string",
+            "title": "可选 BIM 模型发布号",
+            "description": "写入 floor-model.npz 与审计报告的可选 BIM 模型版本号。",
+            "examples": [
+              "cdlz/20261129-v10-uvfix"
+            ]
+          }
+        }
+      },
+      "BimFloorExtractOptions": {
+        "type": "object",
+        "title": "bim.floor-extract options",
+        "additionalProperties": false,
+        "properties": {
+          "floorElevationM": {
+            "type": "number",
+            "title": "主楼层标高 Y (m，可选)",
+            "description": "显式指定楼层底面标高 Y（米）；留空时通过水平楼板面积直方图自动检测。"
+          },
+          "clearHeightM": {
+            "type": "number",
+            "title": "层高提取带宽 (m)",
+            "description": "楼层向上有效净高窗口（1.5..30.0 米）。",
+            "default": 4.5
+          },
+          "sectionHeightsM": {
+            "type": "string",
+            "title": "水平切片离地高度列表 (m)",
+            "description": "逗号分隔的 1..8 个离地高度偏移（米），用于生成多高度墙柱切片。",
+            "default": "1.2,2.0,3.0",
+            "examples": [
+              "1.2,2.0,3.0"
+            ]
+          },
+          "gridResolutionM": {
+            "type": "number",
+            "title": "楼板支撑网格步长 (m)",
+            "description": "floor_points_xz / gridXZ 栅格化步长（0.1..5.0 米）。",
+            "default": 1.0
+          }
+        }
+      },
+      "BimFloorExtractJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (bim.floor-extract)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "bim.floor-extract"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/BimFloorExtractInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/BimFloorExtractOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "MediaExtractViewsInputs": {
+        "type": "object",
+        "title": "media.extract-views inputs",
+        "additionalProperties": false,
+        "properties": {
+          "mediaPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "ERP 媒体路径或 URL",
+            "description": "单张 ERP 图片 (.jpg/.png/.webp)、帧目录、.mp4/.mov 视频或 HTTP(S) 预签名 URL。",
+            "examples": [
+              "D:/testmodel/panocase/officepanocase/bimcoffice.mp4"
+            ]
+          }
+        },
+        "required": [
+          "mediaPath"
+        ]
+      },
+      "MediaExtractViewsOptions": {
+        "type": "object",
+        "title": "media.extract-views options",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "pinhole-ring",
+              "erp",
+              "single-pinhole"
+            ],
+            "title": "提取模式",
+            "description": "pinhole-ring（多向针孔环）、erp（360° 全景关键帧）或 single-pinhole（单向透视）。",
+            "default": "pinhole-ring"
+          },
+          "timestampsSec": {
+            "type": "string",
+            "title": "指定时间戳列表 (s，可选)",
+            "description": "逗号分隔的非负秒数（最多 24 个）；留空时按 intervalSeconds 与 maxFrames 均匀抽帧。",
+            "examples": [
+              "0,5,10"
+            ]
+          },
+          "intervalSeconds": {
+            "type": "number",
+            "title": "抽帧时间间隔 (s)",
+            "description": "未提供 timestampsSec 时的抽帧步长（0.1..3600 秒）。",
+            "default": 5.0
+          },
+          "maxFrames": {
+            "type": "integer",
+            "title": "最大抽帧数",
+            "description": "最多提取的源帧数量（1..24）。",
+            "default": 4
+          },
+          "yawStepDeg": {
+            "type": "number",
+            "title": "针孔环偏航步长 (deg)",
+            "description": "pinhole-ring 模式下水平视图间隔角度（15..180°；如 90° -> 4 视图，60° -> 6 视图）。",
+            "default": 90.0
+          },
+          "yawDeg": {
+            "type": "number",
+            "title": "起始或目标偏航角 (deg)",
+            "description": "pinhole-ring 起始偏航角或 single-pinhole 目标偏航角（-360..360°）。",
+            "default": 0.0
+          },
+          "pitchDeg": {
+            "type": "number",
+            "title": "俯仰角 (deg)",
+            "description": "相机仰角（-80..80°，正向抬头）。",
+            "default": 0.0
+          },
+          "fovDeg": {
+            "type": "number",
+            "title": "水平视场角 HFOV (deg)",
+            "description": "无畸变针孔相机水平视场角（30..130°）。",
+            "default": 90.0
+          },
+          "outWidth": {
+            "type": "integer",
+            "title": "输出宽度 (px)",
+            "description": "输出视角宽度像素（128..4096）。",
+            "default": 960
+          },
+          "outHeight": {
+            "type": "integer",
+            "title": "输出高度 (px)",
+            "description": "输出视角高度像素（128..4096）。",
+            "default": 720
+          },
+          "jpegQuality": {
+            "type": "integer",
+            "title": "JPEG 质量",
+            "description": "清洁 JPEG 压缩质量（50..98）。",
+            "default": 92
+          }
+        }
+      },
+      "MediaExtractViewsJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (media.extract-views)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "media.extract-views"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/MediaExtractViewsInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/MediaExtractViewsOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "SpatialInspectInputs": {
+        "type": "object",
+        "title": "spatial.inspect inputs",
+        "additionalProperties": false,
+        "properties": {
+          "assetPath": {
+            "type": "string",
+            "format": "path-or-uri",
+            "title": "空间资产路径或 URL",
+            "description": "支持 .spz、.ply、.las、.json、.json.gz、.npz 本地文件或 HTTP(S) 预签名 URL。",
+            "examples": [
+              "D:/testmodel/fyraslam/validation/.../scene.spz"
+            ]
+          }
+        },
+        "required": [
+          "assetPath"
+        ]
+      },
+      "SpatialInspectOptions": {
+        "type": "object",
+        "title": "spatial.inspect options",
+        "additionalProperties": false,
+        "properties": {
+          "maxSamplePoints": {
+            "type": "integer",
+            "title": "最大采样点数",
+            "description": "大文件几何统计与密度图渲染的最大均匀采样点数（1000..2000000）。",
+            "default": 200000
+          },
+          "renderOverview": {
+            "type": "boolean",
+            "title": "渲染双面板概览图 (spatial-overview.png)",
+            "description": "启用时渲染正射密度图 + 高程直方图双面板 PNG。",
+            "default": true
+          }
+        }
+      },
+      "SpatialInspectJobRequest": {
+        "type": "object",
+        "title": "ComputeJobRequest (spatial.inspect)",
+        "additionalProperties": false,
+        "required": [
+          "capability"
+        ],
+        "properties": {
+          "capability": {
+            "type": "string",
+            "const": "spatial.inspect"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/SpatialInspectInputs"
+          },
+          "options": {
+            "$ref": "#/components/schemas/SpatialInspectOptions"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        }
+      },
+      "ComputeJobSubmitRequest": {
+        "type": "object",
+        "required": [
+          "capability"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "capability": {
+            "type": "string",
+            "enum": [
+              "media.probe",
+              "tour.build",
+              "tour.verify",
+              "ar-pack.bake",
+              "ar-pack.verify",
+              "reconstruct.verify",
+              "splat.ablation-compare",
+              "pipeline.plan",
+              "llm.vision-inspect",
+              "trajectory.sfm",
+              "reconstruct.run",
+              "alignment.dense-bim",
+              "bim.floor-extract",
+              "media.extract-views",
+              "spatial.inspect"
+            ]
+          },
+          "inputs": {
+            "type": "object"
+          },
+          "options": {
+            "type": "object"
+          },
+          "labels": {
+            "type": "object",
+            "maxProperties": 16
+          },
+          "preferredWorkerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "inputChecksums": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "webhook": {
+            "$ref": "#/components/schemas/WebhookConfig"
+          }
+        },
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/MediaProbeJobRequest"
+          },
+          {
+            "$ref": "#/components/schemas/TourBuildJobRequest"
+          },
+          {
+            "$ref": "#/components/schemas/TourVerifyJobRequest"
+          },
+          {
+            "$ref": "#/components/schemas/ArPackBakeJobRequest"
+          },
+          {
+            "$ref": "#/components/schemas/ArPackVerifyJobRequest"
+          },
+          {
+            "$ref": "#/components/schemas/ReconstructVerifyJobRequest"
+          },
+          {
+            "$ref": "#/components/schemas/SplatAblationCompareJobRequest"
+          },
+          {
+            "$ref": "#/components/schemas/PipelinePlanJobRequest"
+          },
+          {
+            "$ref": "#/components/schemas/LlmVisionInspectJobRequest"
+          },
+          {
+            "$ref": "#/components/schemas/TrajectorySfmJobRequest"
+          },
+          {
+            "$ref": "#/components/schemas/ReconstructRunJobRequest"
+          },
+          {
+            "$ref": "#/components/schemas/AlignmentDenseBimJobRequest"
+          },
+          {
+            "$ref": "#/components/schemas/BimFloorExtractJobRequest"
+          },
+          {
+            "$ref": "#/components/schemas/MediaExtractViewsJobRequest"
+          },
+          {
+            "$ref": "#/components/schemas/SpatialInspectJobRequest"
+          }
+        ]
+      }
+    }
+  },
+  "x-fyraslam-capabilities": [
+    {
+      "id": "media.probe",
+      "title": "ERP 媒体只读探针",
+      "tier": "L1",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "description": "只读检查显式 ERP 全景视频或帧目录的分辨率、帧数、帧率、字节大小及首/中/末样本解码，绝不修改源文件。",
+      "inputFields": [
+        {
+          "name": "mediaPath",
+          "label": "ERP 媒体路径",
+          "type": "path",
+          "required": true,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/panocase/officepanocase/bimcoffice.mp4",
+          "description": "显式本地 ERP 视频文件路径或帧图像目录路径。"
+        },
+        {
+          "name": "mediaKind",
+          "label": "媒体类型",
+          "type": "select",
+          "required": false,
+          "default": "auto",
+          "options": [
+            "auto",
+            "erp-video",
+            "erp-frames",
+            "insv-raw"
+          ],
+          "placeholder": "",
+          "description": "留空或 auto 时按文件/目录自动识别。"
+        }
+      ],
+      "optionFields": [
+        {
+          "name": "inspect",
+          "label": "执行首/中/末样本解码抽检",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "options": [],
+          "placeholder": "",
+          "description": "启用时真实解码首/中/末三个样本并校验像素尺寸。"
+        }
+      ],
+      "outputs": [
+        "exists",
+        "mediaPath",
+        "mediaKind",
+        "width",
+        "height",
+        "frameCount",
+        "fps",
+        "durationSeconds",
+        "sizeBytes",
+        "inspection"
+      ]
+    },
+    {
+      "id": "tour.build",
+      "title": "全景漫游包构建 (panorama-tour/1)",
+      "tier": "L2",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "description": "无需预注册项目：直接从显式 ERP 媒体 + 对齐轨迹（或预设场景）构建并通过 SHA-256 核验的 panorama-tour/1 离线漫游包。",
+      "inputFields": [
+        {
+          "name": "preset",
+          "label": "预设场景（可选）",
+          "type": "select",
+          "required": false,
+          "default": "",
+          "options": [
+            "",
+            "office-lobby-tour",
+            "factory-g3-tour",
+            "metro-line15-tour",
+            "cdlz-b2-1f-tour"
+          ],
+          "placeholder": "",
+          "description": "选择内置校准预设，或留空改为提供显式 mediaPath + trajectoryPath。"
+        },
+        {
+          "name": "mediaPath",
+          "label": "ERP 媒体路径",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/panocase/officepanocase/bimcoffice.mp4",
+          "description": "显式 ERP 视频文件或帧序列目录（未选 preset 时必填）。"
+        },
+        {
+          "name": "trajectoryPath",
+          "label": "对齐轨迹路径 (.json.gz)",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/fyraslam/validation/.../aligned.json.gz",
+          "description": "对齐轨迹 JSON/JSON.GZ（未选 preset 时必填）。"
+        },
+        {
+          "name": "proxySpzPath",
+          "label": "可选 2DGS 代理 SPZ (.spz)",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选 SPZ v3 文件，用于地面高度估计、墙体清障与 Guava 过渡代理。"
+        },
+        {
+          "name": "placementPath",
+          "label": "可选 Placement Sidecar (.json)",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选 guava-placement-1 配准文件。"
+        },
+        {
+          "name": "modelReleaseId",
+          "label": "可选 BIM 模型发布号",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "officepanocase/20261027-properties-v2",
+          "description": "记录于 coordinateFrame.modelReleaseId 的可选关联号。"
+        }
+      ],
+      "optionFields": [
+        {
+          "name": "tourId",
+          "label": "漫游包 ID",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "custom-scene-tour",
+          "description": "安全标识符；留空时自动派生。"
+        },
+        {
+          "name": "label",
+          "label": "显示标题",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "实景全景漫游",
+          "description": "写入 tour.json 的人类可读标题。"
+        },
+        {
+          "name": "revision",
+          "label": "修订版本号",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "20261208-v1",
+          "description": "写入 tour.json 的安全修订号。"
+        },
+        {
+          "name": "cleanOccluders",
+          "label": "启用 2DGS 人物/手持遮挡清洗",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "options": [],
+          "placeholder": "",
+          "description": "启用时自动申请 GPU 算力租约并使用 proxySpz 重投影修补遮挡。"
+        },
+        {
+          "name": "emitLevels",
+          "label": "自动输出楼层分层",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "options": [],
+          "placeholder": "",
+          "description": "按站位高度与代理点云自动聚类楼层。"
+        },
+        {
+          "name": "maskerProvider",
+          "label": "遮挡分割提供器 ID",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "deeplabv3-local",
+          "description": "可选覆盖当前激活的 occluder_segmentation 提供器。"
+        },
+        {
+          "name": "nadirMaskDeg",
+          "label": "脚底 Nadir 掩码角度 (deg)",
+          "type": "number",
+          "required": false,
+          "default": 16.0,
+          "options": [],
+          "placeholder": "",
+          "description": "南极脚底杆掩码张角（0..45 度）。"
+        },
+        {
+          "name": "maxBaseWidth",
+          "label": "全景底图最大宽度 (px)",
+          "type": "integer",
+          "required": false,
+          "default": 4096,
+          "options": [],
+          "placeholder": "",
+          "description": "导出基础 ERP JPEG 的最大宽度上限（偶数，256..4096）。"
+        }
+      ],
+      "outputs": [
+        "status",
+        "tourDir",
+        "tourId",
+        "revision",
+        "stationCount",
+        "edgeCount",
+        "tourSha256",
+        "verifiedFiles",
+        "totalBytes"
+      ]
+    },
+    {
+      "id": "tour.verify",
+      "title": "全景漫游包严格核验",
+      "tier": "tools",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "description": "对 <data_root>/validation 或 <data_root>/releases 下的 panorama-tour/1 目录执行 fail-closed 完整性、清洁 JPEG 头与 MANIFEST.sha256 核验。",
+      "inputFields": [
+        {
+          "name": "tourDir",
+          "label": "漫游包目录路径",
+          "type": "path",
+          "required": true,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/fyraslam/validation/<job-id>/<tour-id>",
+          "description": "必须位于 data_root/validation 或 data_root/releases 内。"
+        }
+      ],
+      "optionFields": [
+        {
+          "name": "checkJpegHeaders",
+          "label": "校验清洁 JPEG 头（禁 EXIF/ICC）",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "options": [],
+          "placeholder": "",
+          "description": "逐张检查站位图与缩略图头部与分辨率一致性。"
+        },
+        {
+          "name": "checkManifestSha256",
+          "label": "校验 MANIFEST.sha256 精确闭环",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "options": [],
+          "placeholder": "",
+          "description": "核验清单与引用文件集合完全一致且无篡改。"
+        }
+      ],
+      "outputs": [
+        "status",
+        "tourDir",
+        "tourId",
+        "revision",
+        "stationCount",
+        "edgeCount",
+        "tourSha256",
+        "verifiedFiles",
+        "totalBytes"
+      ]
+    },
+    {
+      "id": "ar-pack.bake",
+      "title": "离线现场 AR 定位包烘焙 (ar-pack/1)",
+      "tier": "L1",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "description": "基于 SPZ v3 / 漫游目录 / 轨迹（或预设场景）离线烘焙 2.5D 结构 ESDF 二进制栅格与 A4 AprilTag 36h11 SVG/PDF 标牌。",
+      "inputFields": [
+        {
+          "name": "preset",
+          "label": "预设 AR 场景（可选）",
+          "type": "select",
+          "required": false,
+          "default": "",
+          "options": [
+            "",
+            "office-lobby-ar",
+            "factory-g3-ar",
+            "metro-line15-ar",
+            "cdlz-b2-1f-ar"
+          ],
+          "placeholder": "",
+          "description": "选择内置 AR 预设，或留空并提供 spzPath / tourDir。"
+        },
+        {
+          "name": "spzPath",
+          "label": "2DGS SPZ v3 路径 (.spz)",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "用于烘焙 2.5D 结构 ESDF 墙体与地面掩码的 SPZ v3 文件。"
+        },
+        {
+          "name": "tourDir",
+          "label": "全景漫游包目录（可选）",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可从中自动提取站位轨迹与内嵌 proxy SPZ。"
+        },
+        {
+          "name": "trajectoryPath",
+          "label": "对齐轨迹路径 (.json.gz)",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选轨迹文件，用于步行走廊清障、自动布点与隧道中心线合成。"
+        },
+        {
+          "name": "modelReleaseId",
+          "label": "可选 BIM 模型发布号",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "写入 ar-manifest.json 的可选模型关联号。"
+        }
+      ],
+      "optionFields": [
+        {
+          "name": "packId",
+          "label": "AR 定位包 ID",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "custom-scene-ar",
+          "description": "安全标识符；留空时自动派生。"
+        },
+        {
+          "name": "label",
+          "label": "显示标题",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "现场 AR 离线定位包",
+          "description": "写入 ar-manifest.json 的人类可读标题。"
+        },
+        {
+          "name": "revision",
+          "label": "修订版本号",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "20261208-v1",
+          "description": "安全修订号。"
+        },
+        {
+          "name": "category",
+          "label": "场景类别",
+          "type": "select",
+          "required": false,
+          "default": "building-indoor",
+          "options": [
+            "building-indoor",
+            "tunnel",
+            "industrial-outdoor"
+          ],
+          "placeholder": "",
+          "description": "AR 定位场景分类。"
+        },
+        {
+          "name": "zoneId",
+          "label": "分区 ID",
+          "type": "string",
+          "required": false,
+          "default": "zone-main",
+          "options": [],
+          "placeholder": "",
+          "description": "ESDF 定位分区标识符。"
+        },
+        {
+          "name": "zoneLabel",
+          "label": "分区标题",
+          "type": "string",
+          "required": false,
+          "default": "主定位区",
+          "options": [],
+          "placeholder": "",
+          "description": "ESDF 定位分区显示名称。"
+        },
+        {
+          "name": "zoneKind",
+          "label": "分区类型",
+          "type": "select",
+          "required": false,
+          "default": "floor",
+          "options": [
+            "floor",
+            "tunnel-segment",
+            "site-outdoor"
+          ],
+          "placeholder": "",
+          "description": "分区几何类型。"
+        },
+        {
+          "name": "gridResM",
+          "label": "ESDF 栅格分辨率 (m)",
+          "type": "number",
+          "required": false,
+          "default": 0.15,
+          "options": [],
+          "placeholder": "",
+          "description": "ESDF 网格步长（0.05..1.0 米）。"
+        },
+        {
+          "name": "synthesizeTunnelCenterline",
+          "label": "合成隧道中心线与桩号",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "options": [],
+          "placeholder": "",
+          "description": "沿轨迹弧长生成 K0+000 桩号中心线（需要 >= 2 轨迹点）。"
+        },
+        {
+          "name": "maxAutoAnchors",
+          "label": "最大自动控制标牌数",
+          "type": "integer",
+          "required": false,
+          "default": 8,
+          "options": [],
+          "placeholder": "",
+          "description": "沿走廊自动放置的 AprilTag 36h11 标牌数量上限（1..32）。"
+        }
+      ],
+      "outputs": [
+        "status",
+        "packDir",
+        "packId",
+        "revision",
+        "zoneCount",
+        "anchorCount",
+        "manifestSha256",
+        "pdfPacketSha256",
+        "verifiedFiles",
+        "totalBytes"
+      ]
+    },
+    {
+      "id": "ar-pack.verify",
+      "title": "离线 AR 定位包严格核验",
+      "tier": "tools",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "description": "对 <data_root>/validation 或 <data_root>/releases 下的 ar-pack/1 执行 GVARESDF 二进制、AprilTag PDF 1.4 与 MANIFEST.sha256 核验。",
+      "inputFields": [
+        {
+          "name": "packDir",
+          "label": "AR 定位包目录路径",
+          "type": "path",
+          "required": true,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/fyraslam/validation/<job-id>/ar-pack",
+          "description": "必须位于 data_root/validation 或 data_root/releases 内。"
+        }
+      ],
+      "optionFields": [
+        {
+          "name": "checkSigns",
+          "label": "核验 AprilTag A4 SVG/PDF 标牌",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "options": [],
+          "placeholder": "",
+          "description": "检查每张标牌的 SVG 标记与 PDF 1.4 结构。"
+        },
+        {
+          "name": "checkManifestSha256",
+          "label": "核验 MANIFEST.sha256 闭环与杂项文件",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "options": [],
+          "placeholder": "",
+          "description": "校验清单闭环并拒绝未登记的杂项文件。"
+        }
+      ],
+      "outputs": [
+        "status",
+        "packDir",
+        "packId",
+        "zoneCount",
+        "anchorCount",
+        "manifestSha256",
+        "verifiedFiles",
+        "totalBytes"
+      ]
+    },
+    {
+      "id": "reconstruct.verify",
+      "title": "3D 重建产物二进制核验",
+      "tier": "tools",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "description": "验证注册案例或显式目录的 Phase 1（LAS 1.4 / PLY / Splat）与 Phase 2（SPZ v3 / 3DGS PLY / gs2d_report）二进制与几何完整性。",
+      "inputFields": [
+        {
+          "name": "caseId",
+          "label": "注册案例 ID（可选）",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "factory-g3-1click",
+          "description": "可选注册案例（如 office-dense-auto / factory-g3-1click / metro-line15-zengjia）。"
+        },
+        {
+          "name": "versionId",
+          "label": "注册版本 ID（可选）",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "v3",
+          "description": "配合 caseId 使用的历史或默认版本号。"
+        },
+        {
+          "name": "phase1Dir",
+          "label": "显式 Phase 1 目录（可选）",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "显式 Phase 1 产物目录（需同时提供 phase1Prefix）。"
+        },
+        {
+          "name": "phase1Prefix",
+          "label": "显式 Phase 1 文件前缀（可选）",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "factory-g3-pi3",
+          "description": "显式 Phase 1 文件前缀。"
+        },
+        {
+          "name": "phase2Dir",
+          "label": "显式 Phase 2 目录（可选）",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "显式 Phase 2 产物目录（需同时提供 phase2Prefix）。"
+        },
+        {
+          "name": "phase2Prefix",
+          "label": "显式 Phase 2 文件前缀（可选）",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "factory-g3-2dgs-v3",
+          "description": "显式 Phase 2 文件前缀。"
+        }
+      ],
+      "optionFields": [],
+      "outputs": [
+        "schema",
+        "passed",
+        "checks",
+        "failures"
+      ]
+    },
+    {
+      "id": "splat.ablation-compare",
+      "title": "2DGS/3DGS 消融定量对比",
+      "tier": "L3",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "description": "严格校验两份 fyraslam.gs2d-train-report/1 报告，计算留出 PSNR/曝光对齐 PSNR/SSIM/SPZ 体积/训练时长/峰值显存差值与同源一致性。",
+      "inputFields": [
+        {
+          "name": "baselineReportPath",
+          "label": "基线 gs2d_report.json 路径",
+          "type": "path",
+          "required": true,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/fyraslam/validation/.../gs2d_report.json",
+          "description": "作为对照基准的 fyraslam.gs2d-train-report/1 文件路径。"
+        },
+        {
+          "name": "candidateReportPath",
+          "label": "候选 gs2d_report.json 路径",
+          "type": "path",
+          "required": true,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/fyraslam/validation/.../gs2d_report.json",
+          "description": "待评估候选版本的 fyraslam.gs2d-train-report/1 文件路径。"
+        }
+      ],
+      "optionFields": [],
+      "outputs": [
+        "deltaPsnrDb",
+        "deltaExpPsnrDb",
+        "deltaSsim",
+        "deltaSpzMiB",
+        "deltaTrainSeconds",
+        "deltaPeakVramGb",
+        "sameSourceVideoSha256",
+        "sameHeldOutCount",
+        "comparable"
+      ]
+    },
+    {
+      "id": "pipeline.plan",
+      "title": "质量档位执行图规划 (Dry-Run)",
+      "tier": "tools",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "description": "零副作用生成 L1/L2/L3 质量档位的可审计执行 DAG：展示阶段拆分、显存/时长预估、算力池选中的 GPU 节点与当前激活模型槽位。",
+      "inputFields": [
+        {
+          "name": "mediaPath",
+          "label": "ERP 媒体路径（可选）",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "用于规划参考的显式 ERP 源路径。"
+        },
+        {
+          "name": "trajectoryPath",
+          "label": "对齐轨迹路径（可选）",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "用于规划参考的对齐轨迹路径。"
+        },
+        {
+          "name": "preset",
+          "label": "预设场景 ID（可选）",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选预设名称。"
+        },
+        {
+          "name": "modelReleaseId",
+          "label": "BIM 模型发布号（可选）",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选 BIM 关联版本。"
+        }
+      ],
+      "optionFields": [
+        {
+          "name": "qualityTier",
+          "label": "目标质量档位",
+          "type": "select",
+          "required": false,
+          "default": "L2-balanced-2dgs",
+          "options": [
+            "L1-fast-loc",
+            "L2-balanced-2dgs",
+            "L3-hq-3dgs"
+          ],
+          "placeholder": "",
+          "description": "选择 L1（快速定位）、L2（商用均衡 2DGS）或 L3（高画质 3DGS）。"
+        },
+        {
+          "name": "cleanOccluders",
+          "label": "附加 2DGS 遮挡清洗阶段",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "options": [],
+          "placeholder": "",
+          "description": "在 L1/L2 档位中额外纳入 2DGS 真背景遮挡清洗。"
+        },
+        {
+          "name": "preferredWorkerId",
+          "label": "优先 GPU 节点 ID",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "gsplat-248",
+          "description": "优先评估的算力池节点。"
+        }
+      ],
+      "outputs": [
+        "schema",
+        "qualityTier",
+        "requiresGpu",
+        "minVramMiB",
+        "selectedWorker",
+        "activeProviders",
+        "estimatedTotalSeconds",
+        "stages"
+      ]
+    },
+    {
+      "id": "llm.vision-inspect",
+      "title": "多模态大模型视觉巡检",
+      "tier": "L3",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "description": "按需调用已配置的 OpenAI / Claude 兼容多模态大模型，对指定渲染图、全景图或对比看板执行显式视觉质检与分析。",
+      "inputFields": [
+        {
+          "name": "imagePath",
+          "label": "待检查图像路径",
+          "type": "path",
+          "required": true,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/fyraslam/validation/.../preview.jpg",
+          "description": "本地 JPG/JPEG/PNG/WebP/GIF 图像路径。"
+        },
+        {
+          "name": "prompt",
+          "label": "视觉巡检提示词",
+          "type": "textarea",
+          "required": true,
+          "default": null,
+          "options": [],
+          "placeholder": "请检查该全景/渲染图中是否存在人物遮挡、畸变、漂浮伪影或明显拼接断层，并给出简洁结论。",
+          "description": "发送给多模态大模型的显式检查指令。"
+        }
+      ],
+      "optionFields": [
+        {
+          "name": "providerId",
+          "label": "模型提供器 ID（可选）",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "openai-gpt4o",
+          "description": "留空时自动使用 multimodal_llm 槽位当前激活提供器。"
+        },
+        {
+          "name": "systemPrompt",
+          "label": "可选 System Prompt",
+          "type": "textarea",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选系统角色提示词。"
+        },
+        {
+          "name": "maxTokens",
+          "label": "最大输出 Tokens",
+          "type": "integer",
+          "required": false,
+          "default": 512,
+          "options": [],
+          "placeholder": "",
+          "description": "回复最大 token 数（16..8192）。"
+        },
+        {
+          "name": "temperature",
+          "label": "采样温度",
+          "type": "number",
+          "required": false,
+          "default": 0.0,
+          "options": [],
+          "placeholder": "",
+          "description": "采样温度（0.0..2.0）。"
+        },
+        {
+          "name": "timeoutSeconds",
+          "label": "请求超时 (s)",
+          "type": "number",
+          "required": false,
+          "default": 60.0,
+          "options": [],
+          "placeholder": "",
+          "description": "HTTP 请求超时秒数（5..300）。"
+        }
+      ],
+      "outputs": [
+        "providerId",
+        "kind",
+        "model",
+        "text",
+        "usage",
+        "latencyMs",
+        "finishReason"
+      ]
+    },
+    {
+      "id": "trajectory.sfm",
+      "title": "原片相对轨迹恢复 (Rig SfM)",
+      "tier": "L1",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "description": "无需预注册项目：直接对显式 ERP 视频（支持本地路径或 HTTP(S) 预签名 URL）的 4–30 秒有界片段在受管节点执行 Rig SfM 相对轨迹恢复，并归档首/中/末原片帧与质量回执。",
+      "inputFields": [
+        {
+          "name": "mediaPath",
+          "label": "ERP 视频路径或 URL",
+          "type": "path",
+          "required": true,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/panocase/cdlz/1116-2号楼 1F.mp4",
+          "description": "显式本地 ERP .mp4 视频路径或 HTTP(S) 预签名 URL。"
+        }
+      ],
+      "optionFields": [
+        {
+          "name": "startSeconds",
+          "label": "起始时间 (s)",
+          "type": "integer",
+          "required": false,
+          "default": 0,
+          "options": [],
+          "placeholder": "",
+          "description": "片段起始秒数（>= 0 整数）。"
+        },
+        {
+          "name": "durationSeconds",
+          "label": "片段时长 (s)",
+          "type": "integer",
+          "required": false,
+          "default": 12,
+          "options": [],
+          "placeholder": "",
+          "description": "有界试算窗口时长（4..30 秒整数）。"
+        }
+      ],
+      "outputs": [
+        "runId",
+        "status",
+        "workerHost",
+        "reportSha256",
+        "producerSha256",
+        "elapsedSeconds",
+        "sourceSha256",
+        "validationDir"
+      ]
+    },
+    {
+      "id": "reconstruct.run",
+      "title": "全商用 3D 重建 (Pi3 + 2DGS / HQ-3DGS)",
+      "tier": "L2",
+      "requiresGpu": true,
+      "minVramMiB": 10000,
+      "description": "按需在 GPU 算力池执行商用 3D 重建（标定准备 → Pi3 BSD-2 点云 → DeepLabV3 动态人像掩码 → 2DGS / HQ-3DGS-AA MCMC 训练导出 SPZ v3 → 二进制核验），支持纯 CPU 预备或完整 GPU 闭环。",
+      "inputFields": [
+        {
+          "name": "preset",
+          "label": "预设基准案例（可选）",
+          "type": "select",
+          "required": false,
+          "default": "",
+          "options": [
+            "",
+            "office-dense-auto",
+            "factory-g3-1click",
+            "cdlz-b2-1f"
+          ],
+          "placeholder": "",
+          "description": "选择内置商用基准预设，或留空改为提供显式 mediaPath + trajectoryPath。"
+        },
+        {
+          "name": "mediaPath",
+          "label": "ERP 媒体路径或 URL",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "显式 ERP 视频文件、帧序列目录路径或预签名 URL（未选 preset 时必填）。"
+        },
+        {
+          "name": "trajectoryPath",
+          "label": "对齐轨迹路径或 URL (.json.gz)",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "对齐轨迹 JSON/JSON.GZ 路径或预签名 URL（未选 preset 时必填）。"
+        },
+        {
+          "name": "placementPath",
+          "label": "可选 Placement Sidecar (.json)",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选 guava-placement-1 配准文件。"
+        },
+        {
+          "name": "modelReleaseId",
+          "label": "可选 BIM 模型发布号",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "custom/unspecified",
+          "description": "写入重建回执的可选 BIM 模型关联发布号。"
+        }
+      ],
+      "optionFields": [
+        {
+          "name": "assetPrefix",
+          "label": "产物文件前缀",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "custom-scene",
+          "description": "安全标识符（<= 64 字符）；留空时自动派生。"
+        },
+        {
+          "name": "stages",
+          "label": "执行阶段（逗号分隔）",
+          "type": "string",
+          "required": false,
+          "default": "prepare,phase1,mask,phase2,verify",
+          "options": [],
+          "placeholder": "",
+          "description": "可选阶段：prepare, phase1, mask, phase2, verify。仅填 prepare 或 prepare,verify 时无需 GPU。"
+        },
+        {
+          "name": "qualityProfile",
+          "label": "渲染质量档位",
+          "type": "select",
+          "required": false,
+          "default": "balanced-2dgs",
+          "options": [
+            "balanced-2dgs",
+            "hq-3dgs-aa"
+          ],
+          "placeholder": "",
+          "description": "balanced-2dgs（15k 步均衡 2DGS，>=10 GiB VRAM）；hq-3dgs-aa（25k 步高清 3DGS-AA，>=18 GiB VRAM）。"
+        },
+        {
+          "name": "phase1Backend",
+          "label": "Phase 1 点云后端",
+          "type": "select",
+          "required": false,
+          "default": "pi3",
+          "options": [
+            "pi3",
+            "pi3x"
+          ],
+          "placeholder": "",
+          "description": "pi3 为 BSD-2 商用默认后端；pi3x 仅用于研究对照。"
+        },
+        {
+          "name": "enablePersonMask",
+          "label": "启用动态人物前置掩码 (DeepLabV3)",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "options": [],
+          "placeholder": "",
+          "description": "启用后在 Phase 2 训练前自动剔除动态人物/拍摄者遮挡。"
+        },
+        {
+          "name": "steps",
+          "label": "训练步数覆盖（可选）",
+          "type": "integer",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选训练迭代步数（100..40000），留空按档位默认。"
+        }
+      ],
+      "outputs": [
+        "runId",
+        "status",
+        "caseId",
+        "assetPrefix",
+        "qualityProfile",
+        "remoteHost",
+        "stagesPlanned",
+        "stagesCompleted",
+        "elapsedS",
+        "validationDir",
+        "stageResults"
+      ]
+    },
+    {
+      "id": "alignment.dense-bim",
+      "title": "稠密 3D + BIM ESDF 自动对齐 (alignment.dense-bim)",
+      "tier": "L1",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "description": "纯 CPU 无状态全楼层 2D BIM 结构 ESDF 相关性粗定位、多峰对称性检测、可选 1-Click/行走方向消歧，以及 3D Welsch 法向刚体 Sim(3) 与子图 Pose-Graph 精配准；输出对齐报告、轨迹、同步包与平面叠加图。",
+      "inputFields": [
+        {
+          "name": "preset",
+          "label": "预设对齐案例（可选）",
+          "type": "select",
+          "required": false,
+          "default": "",
+          "options": [
+            "",
+            "office-dense-auto",
+            "factory-g3-1click",
+            "cdlz-b2-1f"
+          ],
+          "placeholder": "",
+          "description": "选择内置对齐预设，或留空改为提供显式 floorModelPath + denseCloudPath/trajectoryPath。"
+        },
+        {
+          "name": "floorModelPath",
+          "label": "BIM 楼层模型路径或 URL (.npz / .json)",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/fyraslam/validation/.../floor-model.npz",
+          "description": "2D/3D BIM 楼层结构模型（.npz 或 floorplan/sync-session .json），支持本地路径或 HTTP(S) URL。"
+        },
+        {
+          "name": "denseCloudPath",
+          "label": "稠密表面点云路径或 URL (.npz / .json / .json.gz)",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/fyraslam/validation/.../dense_cloud.npz",
+          "description": "重力拉平稠密表面点云（.npz）或同步包/轨迹 JSON，支持本地路径或 HTTP(S) URL。"
+        },
+        {
+          "name": "trajectoryPath",
+          "label": "轨迹文件路径或 URL (.json / .json.gz)",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/fyraslam/validation/.../dense_source.json",
+          "description": "可选轨迹文件（allPoses / centersM / frames），支持本地路径或 HTTP(S) URL。"
+        },
+        {
+          "name": "modelReleaseId",
+          "label": "可选 BIM 模型发布号",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "officepanocase/20261027-properties-v2",
+          "description": "写入对齐报告、轨迹与 sync-session 的可选 BIM 模型发布号。"
+        }
+      ],
+      "optionFields": [
+        {
+          "name": "gridResM",
+          "label": "ESDF 栅格分辨率 (m)",
+          "type": "number",
+          "required": false,
+          "default": 0.25,
+          "options": [],
+          "placeholder": "",
+          "description": "2D 结构 ESDF 网格步长（0.05..2.0 米）。"
+        },
+        {
+          "name": "clickX",
+          "label": "1-Click 先验 X 坐标 (m)",
+          "type": "number",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选 1-Click 粗位置 X（需与 clickZ 成对提供）。"
+        },
+        {
+          "name": "clickZ",
+          "label": "1-Click 先验 Z 坐标 (m)",
+          "type": "number",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选 1-Click 粗位置 Z（需与 clickX 成对提供）。"
+        },
+        {
+          "name": "clickRadiusM",
+          "label": "1-Click 搜索半径 (m)",
+          "type": "number",
+          "required": false,
+          "default": 8.0,
+          "options": [],
+          "placeholder": "",
+          "description": "1-Click 消歧半径上限（0.5..50.0 米）。"
+        },
+        {
+          "name": "walkDirX",
+          "label": "行走方向先验 X",
+          "type": "number",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选粗略行走方向向量 X 分量（需与 walkDirZ 成对提供）。"
+        },
+        {
+          "name": "walkDirZ",
+          "label": "行走方向先验 Z",
+          "type": "number",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选粗略行走方向向量 Z 分量（需与 walkDirX 成对提供）。"
+        },
+        {
+          "name": "scaleMin",
+          "label": "尺度搜索下界",
+          "type": "number",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选尺度搜索最小值（0.05..20.0，需与 scaleMax 成对提供）。"
+        },
+        {
+          "name": "scaleMax",
+          "label": "尺度搜索上界",
+          "type": "number",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选尺度搜索最大值（0.05..20.0，需与 scaleMin 成对提供）。"
+        },
+        {
+          "name": "yawStepDeg",
+          "label": "偏航角搜索步长 (deg)",
+          "type": "number",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "可选 360° 粗搜偏航步长（2..90°）；留空时按 4 重曼哈顿集中度自动在 4 象限与 360° 间切换。"
+        },
+        {
+          "name": "runPoseGraph",
+          "label": "启用子图 Pose-Graph 漂移平滑",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "options": [],
+          "placeholder": "",
+          "description": "当具备 3D BIM 结构表面与 3D 稠密点云时执行 Welsch Pose-Graph 精配准。"
+        },
+        {
+          "name": "nKnots",
+          "label": "Pose-Graph 节点数",
+          "type": "integer",
+          "required": false,
+          "default": 9,
+          "options": [],
+          "placeholder": "",
+          "description": "子图平滑节点上限（2..32 整数）。"
+        },
+        {
+          "name": "closedLoop",
+          "label": "闭环轨迹约束",
+          "type": "boolean",
+          "required": false,
+          "default": false,
+          "options": [],
+          "placeholder": "",
+          "description": "首尾回到同一区域时启用首尾闭环约束。"
+        },
+        {
+          "name": "unimodalMarginThreshold",
+          "label": "单峰判定分差阈值",
+          "type": "number",
+          "required": false,
+          "default": 0.05,
+          "options": [],
+          "placeholder": "",
+          "description": "Top-1 与 Top-2 分数差阈值（0.0..1.0），低于此值诚实标记多峰需先验。"
+        },
+        {
+          "name": "emitSyncPackage",
+          "label": "导出 sync-session.json",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "options": [],
+          "placeholder": "",
+          "description": "启用时导出 fyraslam.panorama-sync-session/1 联动包。"
+        },
+        {
+          "name": "emitOverlayPng",
+          "label": "导出 2D 平面叠加诊断图",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "options": [],
+          "placeholder": "",
+          "description": "启用时渲染 1200x900 暗色平面叠加 PNG（floorplan-overlay.png）。"
+        }
+      ],
+      "outputs": [
+        "schema",
+        "decisionMode",
+        "top1MinusTop2Margin",
+        "selectedPeak",
+        "peakCount",
+        "disambiguatedPeakCount",
+        "axisObservability",
+        "rigidAlignment",
+        "poseGraph",
+        "residualsM",
+        "geometryAudit",
+        "qualification",
+        "provenance",
+        "timing",
+        "artifacts",
+        "validationDir"
+      ]
+    },
+    {
+      "id": "bim.floor-extract",
+      "title": "BIM 结构楼层与墙体切片提取 (bim.floor-extract)",
+      "tier": "L1",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "description": "零外部依赖从 Autodesk SVF (PackFile v2 + OpenCTM RAW + model.sdb + placement.guava.json) 或通用 .obj/.ply/.npz 网格/点云提取与 alignment.dense-bim 直接兼容的 floor-model.npz、结构审计报告 floor-extract-report.json 及高对比工程平面图 floorplan.png。",
+      "inputFields": [
+        {
+          "name": "preset",
+          "label": "预设 BIM 场景（可选）",
+          "type": "select",
+          "required": false,
+          "default": "",
+          "options": [
+            "",
+            "cdlz-b2-1f"
+          ],
+          "placeholder": "",
+          "description": "选择内置 BIM 预设（如 cdlz-b2-1f），或留空提供显式 svfDir / meshPath。"
+        },
+        {
+          "name": "svfDir",
+          "label": "SVF 目录路径（可选）",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/cdlz/svf-cdlz-bimmodel",
+          "description": "包含 FragmentList.pack、GeometryMetadata.pf 与 *.pf 的本地 SVF 目录。"
+        },
+        {
+          "name": "placementPath",
+          "label": "Guava Placement 文件（可选）",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/guava/releases/cdlz/20261129-v10-uvfix/placement.guava.json",
+          "description": "可选 placement.guava.json，用于将 SVF 转换到 Guava pack-local-metres (+Y up)。"
+        },
+        {
+          "name": "meshPath",
+          "label": "网格或楼层模型路径或 URL (.obj / .ply / .npz)",
+          "type": "path",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/data/room.obj",
+          "description": "通用三角网格 (.obj/.ply)、点云 (.ply) 或既有 floor-model.npz（支持本地路径或 HTTP(S) URL）。"
+        },
+        {
+          "name": "modelReleaseId",
+          "label": "可选 BIM 模型发布号",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "cdlz/20261129-v10-uvfix",
+          "description": "写入 floor-model.npz 与审计报告的可选 BIM 模型版本号。"
+        }
+      ],
+      "optionFields": [
+        {
+          "name": "floorElevationM",
+          "label": "主楼层标高 Y (m，可选)",
+          "type": "number",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "",
+          "description": "显式指定楼层底面标高 Y（米）；留空时通过水平楼板面积直方图自动检测。"
+        },
+        {
+          "name": "clearHeightM",
+          "label": "层高提取带宽 (m)",
+          "type": "number",
+          "required": false,
+          "default": 4.5,
+          "options": [],
+          "placeholder": "",
+          "description": "楼层向上有效净高窗口（1.5..30.0 米）。"
+        },
+        {
+          "name": "sectionHeightsM",
+          "label": "水平切片离地高度列表 (m)",
+          "type": "string",
+          "required": false,
+          "default": "1.2,2.0,3.0",
+          "options": [],
+          "placeholder": "1.2,2.0,3.0",
+          "description": "逗号分隔的 1..8 个离地高度偏移（米），用于生成多高度墙柱切片。"
+        },
+        {
+          "name": "gridResolutionM",
+          "label": "楼板支撑网格步长 (m)",
+          "type": "number",
+          "required": false,
+          "default": 1.0,
+          "options": [],
+          "placeholder": "",
+          "description": "floor_points_xz / gridXZ 栅格化步长（0.1..5.0 米）。"
+        }
+      ],
+      "outputs": [
+        "schema",
+        "inputSourceType",
+        "floorElevationM",
+        "floorElevationAutoDetected",
+        "counts",
+        "slices",
+        "boundsXZ",
+        "extentM",
+        "outputNpzSha256",
+        "artifacts",
+        "elapsedSeconds",
+        "validationDir"
+      ]
+    },
+    {
+      "id": "media.extract-views",
+      "title": "360° 全景关键帧与无畸变针孔视角提取 (media.extract-views)",
+      "tier": "L1",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "description": "纯 NumPy + Pillow 球面双线性重投影（无需 OpenCV/GPU）：从单张 ERP、帧目录或视频 (.mp4/.mov) 提取清洁无 EXIF 的 360° 关键帧或标定针孔透视环视图，输出 views/、views-manifest.json 与 contact-sheet.png。",
+      "inputFields": [
+        {
+          "name": "mediaPath",
+          "label": "ERP 媒体路径或 URL",
+          "type": "path",
+          "required": true,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/panocase/officepanocase/bimcoffice.mp4",
+          "description": "单张 ERP 图片 (.jpg/.png/.webp)、帧目录、.mp4/.mov 视频或 HTTP(S) 预签名 URL。"
+        }
+      ],
+      "optionFields": [
+        {
+          "name": "mode",
+          "label": "提取模式",
+          "type": "select",
+          "required": false,
+          "default": "pinhole-ring",
+          "options": [
+            "pinhole-ring",
+            "erp",
+            "single-pinhole"
+          ],
+          "placeholder": "",
+          "description": "pinhole-ring（多向针孔环）、erp（360° 全景关键帧）或 single-pinhole（单向透视）。"
+        },
+        {
+          "name": "timestampsSec",
+          "label": "指定时间戳列表 (s，可选)",
+          "type": "string",
+          "required": false,
+          "default": null,
+          "options": [],
+          "placeholder": "0,5,10",
+          "description": "逗号分隔的非负秒数（最多 24 个）；留空时按 intervalSeconds 与 maxFrames 均匀抽帧。"
+        },
+        {
+          "name": "intervalSeconds",
+          "label": "抽帧时间间隔 (s)",
+          "type": "number",
+          "required": false,
+          "default": 5.0,
+          "options": [],
+          "placeholder": "",
+          "description": "未提供 timestampsSec 时的抽帧步长（0.1..3600 秒）。"
+        },
+        {
+          "name": "maxFrames",
+          "label": "最大抽帧数",
+          "type": "integer",
+          "required": false,
+          "default": 4,
+          "options": [],
+          "placeholder": "",
+          "description": "最多提取的源帧数量（1..24）。"
+        },
+        {
+          "name": "yawStepDeg",
+          "label": "针孔环偏航步长 (deg)",
+          "type": "number",
+          "required": false,
+          "default": 90.0,
+          "options": [],
+          "placeholder": "",
+          "description": "pinhole-ring 模式下水平视图间隔角度（15..180°；如 90° -> 4 视图，60° -> 6 视图）。"
+        },
+        {
+          "name": "yawDeg",
+          "label": "起始或目标偏航角 (deg)",
+          "type": "number",
+          "required": false,
+          "default": 0.0,
+          "options": [],
+          "placeholder": "",
+          "description": "pinhole-ring 起始偏航角或 single-pinhole 目标偏航角（-360..360°）。"
+        },
+        {
+          "name": "pitchDeg",
+          "label": "俯仰角 (deg)",
+          "type": "number",
+          "required": false,
+          "default": 0.0,
+          "options": [],
+          "placeholder": "",
+          "description": "相机仰角（-80..80°，正向抬头）。"
+        },
+        {
+          "name": "fovDeg",
+          "label": "水平视场角 HFOV (deg)",
+          "type": "number",
+          "required": false,
+          "default": 90.0,
+          "options": [],
+          "placeholder": "",
+          "description": "无畸变针孔相机水平视场角（30..130°）。"
+        },
+        {
+          "name": "outWidth",
+          "label": "输出宽度 (px)",
+          "type": "integer",
+          "required": false,
+          "default": 960,
+          "options": [],
+          "placeholder": "",
+          "description": "输出视角宽度像素（128..4096）。"
+        },
+        {
+          "name": "outHeight",
+          "label": "输出高度 (px)",
+          "type": "integer",
+          "required": false,
+          "default": 720,
+          "options": [],
+          "placeholder": "",
+          "description": "输出视角高度像素（128..4096）。"
+        },
+        {
+          "name": "jpegQuality",
+          "label": "JPEG 质量",
+          "type": "integer",
+          "required": false,
+          "default": 92,
+          "options": [],
+          "placeholder": "",
+          "description": "清洁 JPEG 压缩质量（50..98）。"
+        }
+      ],
+      "outputs": [
+        "schema",
+        "sourceKind",
+        "sourceSha256",
+        "mode",
+        "cameraIntrinsics",
+        "frameCount",
+        "viewCount",
+        "totalBytes",
+        "artifacts",
+        "elapsedSeconds",
+        "validationDir"
+      ]
+    },
+    {
+      "id": "spatial.inspect",
+      "title": "通用 3D 空间资产体检与高程概览 (spatial.inspect)",
+      "tier": "tools",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "description": "纯 CPU 体检任意 3D 空间资产（.spz v2/v3、.ply 3DGS/网格/点云、.las 1.2–1.4、.json/.json.gz 轨迹/漫游/AR 清单、.npz 楼层或稠密点云），检查 NaN/Inf/截断、高程分布与诚实资格标记，并导出 spatial-inspect-report.json 与双面板 spatial-overview.png。",
+      "inputFields": [
+        {
+          "name": "assetPath",
+          "label": "空间资产路径或 URL",
+          "type": "path",
+          "required": true,
+          "default": null,
+          "options": [],
+          "placeholder": "D:/testmodel/fyraslam/validation/.../scene.spz",
+          "description": "支持 .spz、.ply、.las、.json、.json.gz、.npz 本地文件或 HTTP(S) 预签名 URL。"
+        }
+      ],
+      "optionFields": [
+        {
+          "name": "maxSamplePoints",
+          "label": "最大采样点数",
+          "type": "integer",
+          "required": false,
+          "default": 200000,
+          "options": [],
+          "placeholder": "",
+          "description": "大文件几何统计与密度图渲染的最大均匀采样点数（1000..2000000）。"
+        },
+        {
+          "name": "renderOverview",
+          "label": "渲染双面板概览图 (spatial-overview.png)",
+          "type": "boolean",
+          "required": false,
+          "default": true,
+          "options": [],
+          "placeholder": "",
+          "description": "启用时渲染正射密度图 + 高程直方图双面板 PNG。"
+        }
+      ],
+      "outputs": [
+        "schema",
+        "assetFormat",
+        "fileSizeBytes",
+        "fileSha256",
+        "elementCount",
+        "sampledPointCount",
+        "boundsMin",
+        "boundsMax",
+        "extentM",
+        "centroid",
+        "elevationSummary",
+        "integrityChecks",
+        "qualification",
+        "formatDetails",
+        "artifacts",
+        "elapsedSeconds",
+        "validationDir"
+      ]
+    }
+  ],
+  "x-fyraslam-quality-tiers": {
+    "L1-fast-loc": {
+      "id": "L1-fast-loc",
+      "title": "L1 · 快速定位与全景漫游",
+      "description": "面向快速现场核验：只读探针 + 轨迹对齐 + panorama-tour/1 离线漫游包 + ar-pack/1 定位包，纯 CPU 可完成。",
+      "requiresGpu": false,
+      "minVramMiB": 0,
+      "estimatedPeakVramMiB": 0,
+      "stages": [
+        {
+          "id": "stage-1-probe",
+          "capability": "media.probe",
+          "title": "ERP 源媒体只读探针与首/中/末帧抽检",
+          "dependsOn": [],
+          "requiresGpu": false,
+          "estimatedVramMiB": 0,
+          "estimatedSeconds": 4
+        },
+        {
+          "id": "stage-2-tour-build",
+          "capability": "tour.build",
+          "title": "构建 panorama-tour/1 分层全景漫游包",
+          "dependsOn": [
+            "stage-1-probe"
+          ],
+          "requiresGpu": false,
+          "estimatedVramMiB": 0,
+          "estimatedSeconds": 25
+        },
+        {
+          "id": "stage-3-tour-verify",
+          "capability": "tour.verify",
+          "title": "严格核验 JPEG 清洁头与 MANIFEST.sha256",
+          "dependsOn": [
+            "stage-2-tour-build"
+          ],
+          "requiresGpu": false,
+          "estimatedVramMiB": 0,
+          "estimatedSeconds": 3
+        },
+        {
+          "id": "stage-4-ar-bake",
+          "capability": "ar-pack.bake",
+          "title": "烘焙 2.5D 结构 ESDF 与 AprilTag A4 标牌 (ar-pack/1)",
+          "dependsOn": [
+            "stage-3-tour-verify"
+          ],
+          "requiresGpu": false,
+          "estimatedVramMiB": 0,
+          "estimatedSeconds": 12
+        }
+      ]
+    },
+    "L2-balanced-2dgs": {
+      "id": "L2-balanced-2dgs",
+      "title": "L2 · 商用均衡 Pi3 + Robust 2DGS",
+      "description": "默认商用交付档位：BSD-2 Pi3 几何初始化 + BSD-3 DeepLabV3 动态人像掩码 + Apache-2.0 gsplat 2DGS 训练与 SPZ v3 导出 + 漫游/AR 包。",
+      "requiresGpu": true,
+      "minVramMiB": 10000,
+      "estimatedPeakVramMiB": 12500,
+      "stages": [
+        {
+          "id": "stage-1-probe",
+          "capability": "media.probe",
+          "title": "ERP 源媒体探针与完整性抽检",
+          "dependsOn": [],
+          "requiresGpu": false,
+          "estimatedVramMiB": 0,
+          "estimatedSeconds": 5
+        },
+        {
+          "id": "stage-2-phase1-pi3",
+          "capability": "reconstruct.phase1-pi3",
+          "title": "Phase 1 Pi3 (BSD-2) 标定针孔环多视几何融合与 LAS 1.4/PLY 导出",
+          "dependsOn": [
+            "stage-1-probe"
+          ],
+          "requiresGpu": true,
+          "estimatedVramMiB": 9500,
+          "estimatedSeconds": 95
+        },
+        {
+          "id": "stage-3-mask-occluders",
+          "capability": "reconstruct.mask-occluders",
+          "title": "动态人物/手持遮挡掩码生成（DeepLabV3 或已激活分割槽位）",
+          "dependsOn": [
+            "stage-2-phase1-pi3"
+          ],
+          "requiresGpu": true,
+          "estimatedVramMiB": 4500,
+          "estimatedSeconds": 40
+        },
+        {
+          "id": "stage-4-phase2-2dgs",
+          "capability": "reconstruct.phase2-2dgs",
+          "title": "Phase 2 Robust 2DGS (15k steps) 训练、留出评测与 SPZ v3 导出",
+          "dependsOn": [
+            "stage-3-mask-occluders"
+          ],
+          "requiresGpu": true,
+          "estimatedVramMiB": 12500,
+          "estimatedSeconds": 260
+        },
+        {
+          "id": "stage-5-recon-verify",
+          "capability": "reconstruct.verify",
+          "title": "Phase 1/2 二进制产物（LAS 1.4 / PLY / SPZ v3）完整性核验",
+          "dependsOn": [
+            "stage-4-phase2-2dgs"
+          ],
+          "requiresGpu": false,
+          "estimatedVramMiB": 0,
+          "estimatedSeconds": 6
+        },
+        {
+          "id": "stage-6-tour-build",
+          "capability": "tour.build",
+          "title": "构建带 2DGS 代理的全景漫游包 (panorama-tour/1)",
+          "dependsOn": [
+            "stage-5-recon-verify"
+          ],
+          "requiresGpu": false,
+          "estimatedVramMiB": 0,
+          "estimatedSeconds": 30
+        },
+        {
+          "id": "stage-7-ar-bake",
+          "capability": "ar-pack.bake",
+          "title": "烘焙现场 AR 离线定位包 (ar-pack/1)",
+          "dependsOn": [
+            "stage-5-recon-verify"
+          ],
+          "requiresGpu": false,
+          "estimatedVramMiB": 0,
+          "estimatedSeconds": 14
+        }
+      ]
+    },
+    "L3-hq-3dgs": {
+      "id": "L3-hq-3dgs",
+      "title": "L3 · 高画质 3DGS-Antialiased + 遮挡清洗与消融审计",
+      "description": "面向高视觉保真展示：Pi3 稠密几何 + 开放词汇分割掩码 + 30k 步抗锯齿 3DGS/MCMC + 2DGS 实景全景遮挡清洗 + 定量消融对比。",
+      "requiresGpu": true,
+      "minVramMiB": 18000,
+      "estimatedPeakVramMiB": 20500,
+      "stages": [
+        {
+          "id": "stage-1-probe",
+          "capability": "media.probe",
+          "title": "ERP 高分辨率源媒体探针与抽检",
+          "dependsOn": [],
+          "requiresGpu": false,
+          "estimatedVramMiB": 0,
+          "estimatedSeconds": 6
+        },
+        {
+          "id": "stage-2-phase1-pi3",
+          "capability": "reconstruct.phase1-pi3",
+          "title": "Phase 1 Pi3 高密度窗口几何融合",
+          "dependsOn": [
+            "stage-1-probe"
+          ],
+          "requiresGpu": true,
+          "estimatedVramMiB": 12000,
+          "estimatedSeconds": 140
+        },
+        {
+          "id": "stage-3-mask-openvocab",
+          "capability": "reconstruct.mask-occluders",
+          "title": "开放词汇像素级遮挡分割（人/安全帽/手持杆）",
+          "dependsOn": [
+            "stage-2-phase1-pi3"
+          ],
+          "requiresGpu": true,
+          "estimatedVramMiB": 8000,
+          "estimatedSeconds": 90
+        },
+        {
+          "id": "stage-4-phase2-3dgs-hq",
+          "capability": "reconstruct.phase2-3dgs-hq",
+          "title": "Phase 2 抗锯齿 3DGS / MCMC (30k steps) 高画质训练与 SPZ v3 导出",
+          "dependsOn": [
+            "stage-3-mask-openvocab"
+          ],
+          "requiresGpu": true,
+          "estimatedVramMiB": 20500,
+          "estimatedSeconds": 620
+        },
+        {
+          "id": "stage-5-recon-verify",
+          "capability": "reconstruct.verify",
+          "title": "高画质产物与留出评测报告严格核验",
+          "dependsOn": [
+            "stage-4-phase2-3dgs-hq"
+          ],
+          "requiresGpu": false,
+          "estimatedVramMiB": 0,
+          "estimatedSeconds": 8
+        },
+        {
+          "id": "stage-6-tour-clean-build",
+          "capability": "tour.build",
+          "title": "构建带真背景重投影遮挡清洗的 panorama-tour/1 漫游包",
+          "dependsOn": [
+            "stage-5-recon-verify"
+          ],
+          "requiresGpu": true,
+          "estimatedVramMiB": 8000,
+          "estimatedSeconds": 85
+        },
+        {
+          "id": "stage-7-ar-bake",
+          "capability": "ar-pack.bake",
+          "title": "烘焙高精度现场 AR 离线定位包 (ar-pack/1)",
+          "dependsOn": [
+            "stage-5-recon-verify"
+          ],
+          "requiresGpu": false,
+          "estimatedVramMiB": 0,
+          "estimatedSeconds": 16
+        },
+        {
+          "id": "stage-8-ablation-compare",
+          "capability": "splat.ablation-compare",
+          "title": "与基线报告执行定量留出 PSNR/SSIM/SPZ 消融对比",
+          "dependsOn": [
+            "stage-5-recon-verify"
+          ],
+          "requiresGpu": false,
+          "estimatedVramMiB": 0,
+          "estimatedSeconds": 2
+        }
+      ]
+    }
+  }
+}

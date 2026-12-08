@@ -23,6 +23,7 @@ whenToUse: "Use whenever integrating an application or service into FyraBase, Fy
    - **OpenAPI 3.1.0 唯一契约**：`contracts/openapi-v2-core.yaml`
    - **FyraX-Web iframe 协议契约**：`contracts/fyra-mfe-v1.schema.json`
    - **FyraHarness SSE 协议契约**：`contracts/harness-sse-v1.schema.json`
+   - **FyraSLAM 空间计算与三维重建（零依赖 SDK + OpenAPI 3.1.0）**：`sdks/fyraslam-py`（`fyraslam-sdk`）、`sdks/fyraslam-ts`（`@fyraopen/fyraslam-sdk`）、`contracts/openapi-fyraslam-v1.json`、`docs/fyraslam-integration-guide.md`、`examples/fyraslam-client/`
 3. **跨仓需求统一在 `fyrax-sdk` 提交 Issue 工单**：
    - 使用 `.gitlab/issue_templates/agent_integration_request.md`（或 `.github/ISSUE_TEMPLATE/agent_integration_request.md`）按 `fyra.agent-handoff.request.v1` 模板发单（标签 `agent-handoff, integration`）。
    - 严禁在 Issue、代码或前端构建产物中粘贴任何 `client_secret`、私钥或 API Key。
@@ -58,3 +59,8 @@ whenToUse: "Use whenever integrating an application or service into FyraBase, Fy
 - **优先档**：暴露 Streamable HTTP MCP Server，权限复用用户 Token + 业务领域鉴权，强制 `toolLoading: "on-demand"`。
 - **深度桌面工作台（FyraX-Desktop）**：按 `examples/harness-plugin-minimal` 编写自包含 Cordis Bundle，并用 `sdks/harness-plugin-kit` 校验零 `workspace:*` 依赖、清单完整且无明文密钥。
 - 提交前跑通业务仓库全部测试及安全核对清单（无前端密钥、防重放、防跨租户越权、幂等通知）。
+
+### Step 5：按需接入 FyraSLAM（空间计算 / 3D 重建 / BIM 对齐 / 全景漫游）
+- **权威文档与契约**：优先阅读 `docs/fyraslam-integration-guide.md` 与 `contracts/openapi-fyraslam-v1.json`（公网实例 `https://fyraslam.bimcc.com`，实时契约 `GET /api/v1/openapi.json`）。
+- **鉴权与 SDK 选型**：底层只需**最小权限服务级 Bearer Token 密钥 + HTTPS JSON API**（Java / Go / C# 等可直接按 OpenAPI 3.1.0 调 REST 接口）；Python 后端使用零依赖 `sdks/fyraslam-py`（`fyraslam-sdk`，推荐 `FyraSlamClient.from_token_file`），TypeScript / Node 20+ 后端使用零依赖 `sdks/fyraslam-ts`（`@fyraopen/fyraslam-sdk`），参考最小示例 `examples/fyraslam-client/`。
+- **跨机数据面与安全护栏**：15 项无项目强绑定能力（含 `alignment.dense-bim`、`bim.floor-extract`、`media.extract-views`、`spatial.inspect`、`tour.build`、`reconstruct.run` 等）均通过 `POST /api/v1/compute/jobs`（附 `Idempotency-Key` 与 `Content-Type: application/json`）提交；大文件输入优先使用预签名 OSS/S3 URL + `inputChecksums`（SHA-256），产物与不可变发布文件通过数据面流式下载，Webhook 回调必须使用 `verify_webhook_signature` / `verifyWebhookSignature` 做恒定时间 HMAC-SHA256 验签与时间窗校验。严禁将 Bearer 写令牌暴露到浏览器前端。

@@ -12,3 +12,6 @@ Thumbs.db
 sdks/flutter/*/build/
 sdks/flutter/*/.dart_tool/
 sdks/flutter/*/pubspec.lock
+__pycache__/
+*.py[cod]
+*.egg-info/
