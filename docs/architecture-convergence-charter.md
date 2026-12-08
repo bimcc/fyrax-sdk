@@ -76,7 +76,7 @@
 | :--- | :--- | :--- | :--- |
 | **自研核心应用（独立域名 + 门户双态）** | OIDC PKCE + `embed-ticket` | L2 自动脱壳标准壳 | 全托管（IAM/RBAC/工作区/存储/AI/通知/MCP） |
 | **单品私有化 / 客户白标交付** | 唯一登录页按配置换肤 | L3 `singleAppMode` / `Desktop-Lite` | 按采购模块裁剪 |
-| **深度合作外部系统（双向联邦）** | OIDC PKCE + `embed-ticket` | L1 或 L1.5 样式令牌 | 上浮模块/通知/MCP/(规划)权限字典与账号映射；下沉消费 AI/存储 |
+| **深度合作外部系统（双向联邦）** | OIDC PKCE + `embed-ticket` | L1 或 L1.5 样式令牌 | 上浮模块/通知/MCP/权限字典（[permission-manifest-v1.schema.json](../contracts/permission-manifest-v1.schema.json)）与 SCIM 2.0（`/api/v1/scim/v2/*`）；下沉消费 AI/存储 |
 | **浅层外部系统 / 第三方 SaaS** | 标准 OIDC（免 SDK）或外链 | `redirect` 或受控 iframe | 门户卡片可见性 + 单点免登跳转 |
 | **移动端原生 + Web 混合应用** | 原生登录 + WebView 会话同步 | Flutter 原生 Tab + `UniversalWebView` | FyraBase + FyraHarness + AR/相机/离线库 |
 | **无 FyraBase 客户（纯 AI / 算力）** | `trusted-bff` HMAC / 服务 Token | `@fyraopen/ai-chat-{vue,widget}` | 独立 `FyraHarness Server Mode` 或 `FyraSLAM`（见 [standalone-ai-integration-guide.md](standalone-ai-integration-guide.md)） |

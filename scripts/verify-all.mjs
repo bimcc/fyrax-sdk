@@ -194,6 +194,13 @@ for (const typeName of [
   }
 }
 
+const permManifestSchema = JSON.parse(
+  fs.readFileSync(path.join(ROOT, "contracts", "permission-manifest-v1.schema.json"), "utf8")
+);
+if (permManifestSchema?.properties?.schemaVersion?.const !== "fyra.permission-manifest.v1") {
+  throw new Error("contracts/permission-manifest-v1.schema.json must lock schemaVersion to fyra.permission-manifest.v1");
+}
+
 const qrTotpSchema = JSON.parse(
   fs.readFileSync(path.join(ROOT, "contracts", "auth-qr-totp-v1.schema.json"), "utf8")
 );
