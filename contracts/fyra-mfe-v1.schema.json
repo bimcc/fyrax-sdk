@@ -1,11 +1,124 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/bimcc/fyrax-sdk/contracts/fyra-mfe-v1.schema.json",
-  "title": "FyraX-Web / FyraXCode Studio iframe Embed Bridge Protocol (fyra.mfe.v1)",
-  "description": "Strict origin-checked postMessage protocol between FyraX-Web host shell and embedded third-party web applications.",
+  "title": "Fyra Unified Host Container Protocol (fyra.mfe.v1 · ADR-011 Superset)",
+  "description": "Strict origin-checked bidirectional container protocol shared across FyraX-Web, FyraXCode Studio, FyraX-Desktop, and FyraX-Mobile. Supports the 5-pillar on-demand capability model (lifecycle/resize, context/ticket/theme, host RPC actions, pub-sub event bus, and optional mobile hardware actions) while preserving full backward compatibility with MFE_READY / MFE_INIT_CONTEXT / MFE_THEME_CHANGE.",
   "oneOf": [
     {
-      "title": "Guest -> Host: MFE_READY",
+      "title": "Guest -> Host: fyra:mfe:ready (Canonical Lifecycle Handshake)",
+      "type": "object",
+      "required": ["protocol", "type"],
+      "properties": {
+        "protocol": { "const": "fyra.mfe.v1" },
+        "type": { "const": "fyra:mfe:ready" },
+        "instanceId": { "type": "string", "maxLength": 96 },
+        "title": { "type": "string", "maxLength": 120 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 4000 },
+        "capabilities": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "type": "string", "maxLength": 64 }
+        }
+      }
+    },
+    {
+      "title": "Guest -> Host: fyra:mfe:resize (Auto-Height Report)",
+      "type": "object",
+      "required": ["protocol", "type", "height"],
+      "properties": {
+        "protocol": { "const": "fyra.mfe.v1" },
+        "type": { "const": "fyra:mfe:resize" },
+        "instanceId": { "type": "string", "maxLength": 96 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 4000 }
+      }
+    },
+    {
+      "title": "Host -> Guest: fyra:mfe:context (Canonical Context, Ticket, Theme & Capabilities)",
+      "type": "object",
+      "required": ["protocol", "type", "theme"],
+      "properties": {
+        "protocol": { "const": "fyra.mfe.v1" },
+        "type": { "const": "fyra:mfe:context" },
+        "ticket": { "type": "string" },
+        "clientId": { "type": "string" },
+        "moduleKey": { "type": "string" },
+        "appKey": { "type": "string" },
+        "tenantId": { "type": "string" },
+        "tenantCode": { "type": "string" },
+        "workspaceId": { "type": "string" },
+        "projectKey": { "type": "string" },
+        "userName": { "type": "string" },
+        "theme": { "enum": ["light", "dark"] },
+        "accentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "themeTokens": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "maxLength": 128 }
+        },
+        "locale": { "type": "string" },
+        "verifyEndpoint": { "type": "string" },
+        "platform": { "enum": ["fyrax-web", "fyraxcode-studio", "fyrax-desktop", "fyrax-mobile"] },
+        "hostCapabilities": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 64 }
+        }
+      }
+    },
+    {
+      "title": "Guest -> Host: fyra:mfe:action (Standard RPC Action)",
+      "type": "object",
+      "required": ["protocol", "type", "requestId", "action"],
+      "properties": {
+        "protocol": { "const": "fyra.mfe.v1" },
+        "type": { "const": "fyra:mfe:action" },
+        "instanceId": { "type": "string", "maxLength": 96 },
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "action": {
+          "type": "string",
+          "enum": [
+            "refresh-ticket",
+            "notify",
+            "navigate",
+            "set-title",
+            "set-breadcrumb",
+            "set-dirty",
+            "nav.close",
+            "device.info",
+            "ar.open",
+            "filebox.pick",
+            "chat.shareCard"
+          ]
+        },
+        "payload": { "type": "object" }
+      }
+    },
+    {
+      "title": "Host -> Guest: fyra:mfe:ack (RPC Action Response)",
+      "type": "object",
+      "required": ["protocol", "type", "requestId", "ok"],
+      "properties": {
+        "protocol": { "const": "fyra.mfe.v1" },
+        "type": { "const": "fyra:mfe:ack" },
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ok": { "type": "boolean" },
+        "result": { "type": "object" },
+        "code": { "type": "string" },
+        "error": { "type": "string" }
+      }
+    },
+    {
+      "title": "Bidirectional: fyra:mfe:event (Cross-App Pub/Sub Event Bus)",
+      "type": "object",
+      "required": ["protocol", "type", "topic"],
+      "properties": {
+        "protocol": { "const": "fyra.mfe.v1" },
+        "type": { "const": "fyra:mfe:event" },
+        "topic": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$" },
+        "payload": {},
+        "timestamp": { "type": "string" }
+      }
+    },
+    {
+      "title": "Guest -> Host (Legacy Alias): MFE_READY",
       "type": "object",
       "required": ["protocol", "type"],
       "additionalProperties": false,
@@ -15,7 +128,7 @@
       }
     },
     {
-      "title": "Host -> Guest: MFE_INIT_CONTEXT",
+      "title": "Host -> Guest (Legacy Alias): MFE_INIT_CONTEXT",
       "type": "object",
       "required": ["protocol", "type", "payload"],
       "additionalProperties": false,
@@ -37,21 +150,28 @@
             "tenantCode": { "type": "string" },
             "workspaceId": { "type": "string" },
             "theme": { "enum": ["light", "dark"] },
+            "accentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
             "locale": { "type": "string" },
-            "verifyEndpoint": { "type": "string", "format": "uri" }
+            "verifyEndpoint": { "type": "string" },
+            "platform": { "type": "string" },
+            "hostCapabilities": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
           }
         }
       }
     },
     {
-      "title": "Host -> Guest: MFE_THEME_CHANGE",
+      "title": "Host -> Guest (Legacy Alias): MFE_THEME_CHANGE",
       "type": "object",
       "required": ["protocol", "type", "theme"],
       "additionalProperties": false,
       "properties": {
         "protocol": { "const": "fyra.mfe.v1" },
         "type": { "const": "MFE_THEME_CHANGE" },
-        "theme": { "enum": ["light", "dark"] }
+        "theme": { "enum": ["light", "dark"] },
+        "accentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" }
       }
     }
   ]

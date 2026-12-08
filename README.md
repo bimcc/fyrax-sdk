@@ -28,7 +28,7 @@
 | 生态底座 | 本仓库提供的公开能力 | 适用场景 |
 | :--- | :--- | :--- |
 | **FyraBase**（控制面 / IAM / RBAC / AI 网关） | `sdks/go`（Go 零依赖 SDK）、`sdks/ts`（TS/Node 同构 SDK）、`contracts/openapi-v2-core.yaml`（OpenAPI 3.1.0，146 paths / 100 schemas） | RS256/EdDSA 本地 JWKS 验签、HTTP/WS 鉴权与租户隔离中间件、OIDC PKCE、30s iframe 验票、二级模块同步、铃铛提醒推送、F2 AI 流式网关 |
-| **FyraX-Web & FyraX-Desktop-Lite**（统一浏览器工作台与轻量白标 PC 桌面壳） | `sdks/ts` 子入口 `@fyraopen/fyrax-sdk/embed` + **`sdks/desktop-shell`（`@fyraopen/desktop-shell@2.0.0`）** + `contracts/fyra-mfe-v1.schema.json` + `examples/web-fyrabox-embed` | 跨源 iframe `fyra.mfe.v1` 严格 Origin 握手、30s 票据透传后端验票、主题实时同步；以及**零本地重型运行时（无 Node24/Python/DSH 打包体积）的轻量 PC 白标桌面壳**（OS 加密会话、strict Origin 隔离、`fyra.desktop-lite.config.v1`、`window.fyraDesktop` `fyra.desktop-lite.v1`） |
+| **FyraX-Web & FyraX-Desktop-Lite**（统一浏览器工作台、轻量视觉套件与白标 PC 桌面壳） | `sdks/ts` 子入口 `@fyraopen/fyrax-sdk/embed` + **`sdks/theme-tokens`（`@fyraopen/theme-tokens@1.0.0`，ADR-011 L1.5 轻量视觉统一包）** + **`sdks/desktop-shell`（`@fyraopen/desktop-shell@2.0.0`）** + `contracts/fyra-mfe-v1.schema.json` + `examples/web-fyrabox-embed` | 统一五支柱 `fyra.mfe.v1` 严格 Origin 容器桥（生命周期/30s 票据/宿主 RPC/跨应用事件总线/移动端硬件能力）；不换壳的第三方系统一键引入 L1.5 CSS 变量与主题同步；以及轻量 PC 白标桌面壳 |
 | **FyraHarness**（AI 智能体运行时，含 `FyraX-Desktop` 与独立 Server Mode） | `sdks/harness-plugin-kit`、**`sdks/harness-web-sdk`（`@fyraopen/harness-web-sdk@2.0.0`）**、**`sdks/ai-chat-vue`（`@fyraopen/ai-chat-vue@2.0.0`）**、**`sdks/ai-chat-widget`（`@fyraopen/ai-chat-widget@2.0.0`）** + `contracts/harness-sse-v1.schema.json` + `contracts/golden-vectors.v1.json` + `examples/standalone-ai-chat-bff` | Streamable HTTP MCP 工具治理、DSH Cordis Bundle 合规校验、零依赖 `rafter.dsh.sse.v1` SSE 客户端（`listModels` / `patchSession` / `archiveSession` / `model` & `deploymentRef` 路由 / WebCrypto `signTrustedBffHeaders`）、Vue 3 企业级 AI 对话组件库、跨框架 `<fyra-ai-chat>` Web Component 与跨语言黄金契约向量校验 |
 | **FyraSLAM**（空间计算、BIM 稠密对齐、3DGS 重建与全景漫游/AR 算力服务） | **`sdks/fyraslam-ts`（`@fyraopen/fyraslam-sdk@1.0.0`）**、**`sdks/fyraslam-py`（`fyraslam-sdk@1.0.0`）**、`contracts/openapi-fyraslam-v1.json`（OpenAPI 3.1.0，15 项无项目强绑定算力能力）+ `examples/fyraslam-client` + `docs/fyraslam-integration-guide.md` | 360° 全景透视抽帧、SVF/网格 BIM 楼层提取、零先验/1-Click BIM 稠密对齐、2DGS/3DGS 实景三维重建、`panorama-tour/1` 全景漫游与 `ar-pack/1` AR 定位包烘焙、通用 3D 资产体检（预签名 OSS URL + SHA-256 核验 + 不可变产物/发布下载 + HMAC-SHA256 Webhook） |
 
@@ -144,7 +144,8 @@ fyrax-sdk/
 ├── contracts/                   # OpenAPI 3.1.0（FyraBase & FyraSLAM）、fyra.mfe.v1、harness-sse-v1、golden-vectors.v1、Harness Manifest Schema、溯源清单
 ├── sdks/
 │   ├── go/                      # Go 零依赖后端集成 SDK (github.com/bimcc/fyrax-sdk/sdks/go)
-│   ├── ts/                      # TS/JS 同构 SDK + ./embed FyraX-Web iframe 桥 (@fyraopen/fyrax-sdk)
+│   ├── ts/                      # TS/JS 同构 SDK + ./embed 统一五支柱 fyra.mfe.v1 容器桥 (@fyraopen/fyrax-sdk)
+│   ├── theme-tokens/            # ADR-011 L1.5 轻量 UI 视觉规范套件：CSS Variables + 暗黑/品牌色同步 (@fyraopen/theme-tokens)
 │   ├── fyraslam-ts/             # FyraSLAM 零依赖 TS/ESM 空间计算 SDK (@fyraopen/fyraslam-sdk@1.0.0)
 │   ├── fyraslam-py/             # FyraSLAM 零依赖 Python 空间计算 SDK (fyraslam-sdk@1.0.0)
 │   ├── harness-plugin-kit/      # FyraHarness 插件合规校验 CLI & MCP 配置助手 (@fyraopen/harness-plugin-kit)

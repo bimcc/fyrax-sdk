@@ -2313,10 +2313,13 @@ test("FyraBox embed bridge rejects wildcard origins and handles fyra.mfe.v1 hand
       onThemeChange: (t) => { receivedTheme = t; },
     });
     assert.equal(handle.isEmbedded, true);
-    assert.equal(posted.length, 1);
+    assert.equal(posted.length, 2);
     assert.equal(posted[0].origin, "https://fyra.bimcc.com:8444");
     assert.equal(posted[0].msg.protocol, FYRA_MFE_PROTOCOL);
-    assert.equal(posted[0].msg.type, "MFE_READY");
+    assert.equal(posted[0].msg.type, "fyra:mfe:ready");
+    assert.equal(posted[1].origin, "https://fyra.bimcc.com:8444");
+    assert.equal(posted[1].msg.protocol, FYRA_MFE_PROTOCOL);
+    assert.equal(posted[1].msg.type, "MFE_READY");
 
     listeners[0]({
       origin: "https://evil.example.com",

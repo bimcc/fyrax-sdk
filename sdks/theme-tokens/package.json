@@ -1,0 +1,38 @@
+{
+  "name": "@fyraopen/theme-tokens",
+  "version": "1.0.0",
+  "description": "ADR-011 L1.5 zero-framework-dependency CSS Design Tokens (--fyra-*) and host theme sync helper so third-party systems match FyraX UI styling without adopting the Fyra workbench shell.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bimcc/fyrax-sdk.git",
+    "directory": "sdks/theme-tokens"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "main": "./src/index.mjs",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs"
+    },
+    "./tokens.css": "./tokens.css"
+  },
+  "files": [
+    "src",
+    "tokens.css",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/theme-tokens.test.mjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

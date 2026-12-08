@@ -1,0 +1,58 @@
+/**
+ * @fyraopen/theme-tokens (ADR-011 L1.5)
+ * Zero-framework-dependency Design Tokens (--fyra-*) shared across FyraX-Web,
+ * FyraXCode Studio, FyraX-Desktop, and third-party embedded systems.
+ */
+
+:root,
+:root[data-theme="light"],
+[data-fyra-theme="light"] {
+  --fyra-color-scheme: light;
+  --fyra-accent: #1d6f5f;
+  --fyra-accent-hover: #175c4f;
+  --fyra-accent-soft: rgba(29, 111, 95, 0.12);
+  --fyra-bg-canvas: #f5f7f6;
+  --fyra-bg-surface: #ffffff;
+  --fyra-bg-elevated: #f9fbfa;
+  --fyra-bg-muted: #edf2f0;
+  --fyra-border-subtle: rgba(15, 23, 42, 0.1);
+  --fyra-border-strong: rgba(15, 23, 42, 0.18);
+  --fyra-text-primary: #0f172a;
+  --fyra-text-secondary: #475569;
+  --fyra-text-muted: #64748b;
+  --fyra-status-success: #059669;
+  --fyra-status-warning: #d97706;
+  --fyra-status-danger: #dc2626;
+  --fyra-status-info: #0284c7;
+  --fyra-radius-sm: 6px;
+  --fyra-radius-md: 10px;
+  --fyra-radius-lg: 14px;
+  --fyra-radius-pill: 999px;
+  --fyra-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --fyra-shadow-md: 0 6px 20px rgba(15, 23, 42, 0.08);
+  --fyra-font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  --fyra-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root[data-theme="dark"],
+[data-fyra-theme="dark"] {
+  --fyra-color-scheme: dark;
+  --fyra-accent: #2dd4bf;
+  --fyra-accent-hover: #5eead4;
+  --fyra-accent-soft: rgba(45, 212, 191, 0.16);
+  --fyra-bg-canvas: #0b1116;
+  --fyra-bg-surface: #111921;
+  --fyra-bg-elevated: #17222c;
+  --fyra-bg-muted: #1e2b37;
+  --fyra-border-subtle: rgba(226, 232, 240, 0.12);
+  --fyra-border-strong: rgba(226, 232, 240, 0.22);
+  --fyra-text-primary: #f1f5f9;
+  --fyra-text-secondary: #cbd5e1;
+  --fyra-text-muted: #94a3b8;
+  --fyra-status-success: #34d399;
+  --fyra-status-warning: #fbbf24;
+  --fyra-status-danger: #f87171;
+  --fyra-status-info: #38bdf8;
+  --fyra-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --fyra-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
+}

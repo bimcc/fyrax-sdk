@@ -39,6 +39,10 @@ if (!fs.existsSync(path.join(tsDir, "node_modules"))) {
 }
 run("npm test", tsDir);
 
+// 2b. L1.5 Theme Tokens SDK (@fyraopen/theme-tokens)
+const themeTokensDir = path.join(ROOT, "sdks", "theme-tokens");
+run("npm test", themeTokensDir);
+
 // 3. Harness Plugin Kit + minimal example verification
 const kitDir = path.join(ROOT, "sdks", "harness-plugin-kit");
 run("npm test", kitDir);
@@ -166,6 +170,28 @@ if ((harnessSchema.$defs.ClientToolErrorCode.enum || []).length !== 17) {
   throw new Error(
     `contracts/harness-sse-v1.schema.json ClientToolErrorCode expected 17 codes, got ${harnessSchema.$defs.ClientToolErrorCode.enum?.length}`
   );
+}
+
+const mfeSchema = JSON.parse(
+  fs.readFileSync(path.join(ROOT, "contracts", "fyra-mfe-v1.schema.json"), "utf8")
+);
+const mfeTypes = new Set(
+  (mfeSchema?.oneOf || []).map((entry) => entry?.properties?.type?.const).filter(Boolean)
+);
+for (const typeName of [
+  "fyra:mfe:ready",
+  "fyra:mfe:resize",
+  "fyra:mfe:context",
+  "fyra:mfe:action",
+  "fyra:mfe:ack",
+  "fyra:mfe:event",
+  "MFE_READY",
+  "MFE_INIT_CONTEXT",
+  "MFE_THEME_CHANGE",
+]) {
+  if (!mfeTypes.has(typeName)) {
+    throw new Error(`contracts/fyra-mfe-v1.schema.json oneOf missing message type ${typeName}`);
+  }
 }
 
 const qrTotpSchema = JSON.parse(
