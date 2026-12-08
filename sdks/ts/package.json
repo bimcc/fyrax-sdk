@@ -1,7 +1,7 @@
 {
   "name": "@fyraopen/fyrax-sdk",
-  "version": "2.2.0",
-  "description": "Zero-runtime-dependency TypeScript/JavaScript SDK for FyraBase (OIDC/RBAC/AI Gateway) & FyraX-Web (fyra.mfe.v1 iframe SSO bridge).",
+  "version": "2.3.0",
+  "description": "Zero-runtime-dependency TypeScript/JavaScript SDK for Fyraxbase (OIDC/RBAC/AI Gateway) & FyraBox (fyra.mfe.v1 iframe SSO bridge).",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -13,6 +13,9 @@
   "homepage": "https://github.com/bimcc/fyrax-sdk#readme",
   "bugs": {
     "url": "https://git.bimcc.com/fyraopen/fyrax-sdk/-/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "engines": {
     "node": ">=20.0.0"

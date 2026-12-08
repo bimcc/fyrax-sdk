@@ -1,3 +1,41 @@
+import type { OpenAPISchemas } from "./generated-schema.js";
+
+export type FileBoxCapacityDeliveryInput = OpenAPISchemas.FileBoxCapacityDeliveryInput;
+export type FileBoxCapacityGrant = OpenAPISchemas.FileBoxCapacityGrant;
+export type FileBoxCapacityGrantLookup = OpenAPISchemas.FileBoxCapacityGrantLookup;
+export type FileBoxCapacityDecision = OpenAPISchemas.FileBoxCapacityDecision;
+export type FileBoxCapacityOverview = OpenAPISchemas.FileBoxCapacityOverview;
+
+export type EditorSeatDeliveryInput = OpenAPISchemas.EditorSeatDeliveryInput;
+export type EditorSeatGrant = OpenAPISchemas.EditorSeatGrant;
+export type EditorSeatInstallationReceipt = OpenAPISchemas.EditorSeatInstallationReceipt;
+export type EditorSeatAssignment = OpenAPISchemas.EditorSeatAssignment;
+export type EditorSeatCandidate = OpenAPISchemas.EditorSeatCandidate;
+export type SeatCandidatePage = OpenAPISchemas.SeatCandidatePage;
+export interface SeatCandidateQuery {
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+export interface SeatPoolOptions {
+  includeCandidates?: boolean;
+}
+export type EditorSeatPool = OpenAPISchemas.EditorSeatPool;
+export type PlatformEditorSeatPool = OpenAPISchemas.PlatformEditorSeatPool;
+export type EditorSeatDecision = OpenAPISchemas.EditorSeatDecision;
+export type XCodeLicenseKey = OpenAPISchemas.XCodeLicenseKey;
+export type XCodeSeatEdition = OpenAPISchemas.XCodeSeatEdition;
+export type XCodeSeatModule = OpenAPISchemas.XCodeSeatModule;
+export type XCodeSeatDeliveryInput = OpenAPISchemas.XCodeSeatDeliveryInput;
+export type XCodeSeatGrant = OpenAPISchemas.XCodeSeatGrant;
+export type XCodeSeatInstallationReceipt = OpenAPISchemas.XCodeSeatInstallationReceipt;
+export type XCodeSeatAssignmentInput = OpenAPISchemas.XCodeSeatAssignmentInput;
+export type XCodeSeatAssignment = OpenAPISchemas.XCodeSeatAssignment;
+export type XCodeSeatStock = OpenAPISchemas.XCodeSeatStock;
+export type XCodeSeatPool = OpenAPISchemas.XCodeSeatPool;
+export type PlatformXCodeSeatPool = OpenAPISchemas.PlatformXCodeSeatPool;
+export type XCodeSeatDecision = OpenAPISchemas.XCodeSeatDecision;
+
 export type FetchLike = (
   input: string | URL | Request,
   init?: RequestInit
@@ -93,6 +131,7 @@ export interface Tenant {
   ownerUserId?: number;
   planCode?: string;
   description?: string;
+  settings?: Record<string, unknown>;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -129,6 +168,7 @@ export interface CreateTenantInput {
   status?: string;
   planCode?: string;
   description?: string;
+  settings?: Record<string, unknown>;
   idempotencyKey?: string;
 }
 
@@ -157,12 +197,20 @@ export interface UserSessionRevocationResult {
 }
 
 export interface TenantCapabilityGrant {
+  tenantId?: string;
+  tenantCode?: string;
   capabilityKey: string;
   enabled: boolean;
   version: number;
   limits?: Record<string, unknown>;
+  providerBindings?: OpenAPISchemas.TenantCapabilityProviderBindingReference[];
+  /** IDs of the returned provider bindings, suitable for replaceTenantGrant. */
   providerBindingIds?: string[];
   updatedAt?: string;
+}
+
+export interface TenantCapabilityGrantList extends ListResponse<TenantCapabilityGrant> {
+  pagination?: OpenAPISchemas.TenantCapabilityGrantList["pagination"];
 }
 
 export interface ReplaceTenantGrantInput {
@@ -216,6 +264,15 @@ export interface Workspace {
   apps?: string[];
   roles?: string[];
   permissions?: string[];
+}
+
+export interface WorkspaceListQuery {
+  limit?: number;
+  offset?: number;
+}
+
+export interface WorkspaceListResponse extends ListResponse<Workspace> {
+  pagination?: OpenAPISchemas.WorkspaceListResponse["pagination"];
 }
 
 export interface CreateWorkspaceInput {
@@ -289,6 +346,10 @@ export interface WorkspacePermissionDefinition {
   appKey?: string;
   description?: string;
 }
+
+export type WorkspaceResourceCandidate = OpenAPISchemas.WorkspaceResourceCandidate;
+export type WorkspaceResourceDeclaration = OpenAPISchemas.WorkspaceResourceDeclaration;
+export type WorkspaceResourceDeclarationList = OpenAPISchemas.WorkspaceResourceDeclarationList;
 
 export interface WorkspaceResourceBinding {
   workspaceId?: string;
@@ -448,7 +509,23 @@ export interface ApplicationSummary {
 
 export interface ModuleConfiguration {
   appKey: string;
-  modules: Record<string, { enabled: boolean }>;
+  contractVersion: string;
+  tenantId: string;
+  scope: "tenant" | "workspace";
+  workspaceId?: string;
+  revision: number;
+  policyRevision: number;
+  policyFingerprint: string;
+  reconfirmationRequired: boolean;
+  reductionOnly?: boolean;
+  modules: Array<{
+    moduleKey: string;
+    displayName: string;
+    availability: string;
+    dependsOn: string[];
+    capability?: string;
+  }>;
+  enabledModules: string[];
 }
 
 export interface AuthorizationDiagnosticRequest {
@@ -509,11 +586,6 @@ export interface LoginResponse {
   authenticated?: boolean;
   token?: string;
   expiresAt?: string;
-  mfa_required?: boolean;
-  mfaRequired?: boolean;
-  mfa_challenge_token?: string;
-  mfaChallengeToken?: string;
-  methods?: string[];
   user?: AuthUser;
   session?: AuthSessionSummary;
   actor?: {
@@ -634,10 +706,11 @@ export interface ProviderHealthDiagnostic {
   details?: Record<string, unknown>;
 }
 
-export interface ProviderHealthReport {
+export interface ProviderHealthReport extends Pick<
+  OpenAPISchemas.ProviderHealthReport,
+  "status" | "checkedAt" | "expiresAt" | "latencyMs"
+> {
   providerInstanceId?: string;
-  status: string;
-  checkedAt?: string;
   diagnostics?: ProviderHealthDiagnostic[];
 }
 
@@ -907,12 +980,13 @@ export interface AIModelRoutePortV1 {
   allowPersonalByok?: boolean;
 }
 
-export interface UsageReport {
-  tenantCode?: string;
-  period?: string;
-  items?: Array<Record<string, unknown>>;
-  [key: string]: unknown;
-}
+export type UsageReport = OpenAPISchemas.PlatformUsageReport;
+export type AIModelCreditRate = OpenAPISchemas.AIModelCreditRate;
+export type AICreditBalance = OpenAPISchemas.AICreditBalance;
+export type AIMonthlyStatement = OpenAPISchemas.AIMonthlyStatement;
+export type AICreditCharge = OpenAPISchemas.AICreditCharge;
+export type AICreditChargeList = OpenAPISchemas.AICreditChargeList;
+export type UsageWindow = UsageReport["window"];
 
 export interface FunctionToolDefinition {
   type: "function";
@@ -1596,6 +1670,11 @@ export interface InvitationRecord {
   updatedAt: string;
 }
 
+export type InvitationWorkspacesResponse = OpenAPISchemas.InvitationWorkspacesResponse;
+export type InvitationWorkspace = InvitationWorkspacesResponse["items"][number];
+export type InvitationRoleOptionsResponse = OpenAPISchemas.InvitationRoleOptionsResponse;
+export type InvitationRoleOption = InvitationRoleOptionsResponse["items"][number];
+
 export interface InvitationCreateInput {
   tenantId?: string;
   workspaceId?: string;
@@ -1675,15 +1754,33 @@ export interface UserTenantMembershipsResponse {
   items: UserTenantMembership[];
 }
 
+export type SwitchTenantInput = OpenAPISchemas.SwitchTenantRequest;
+
+export interface SwitchTenantSessionSummary extends AuthSessionSummary {
+  sessionId?: string;
+  clientId?: string;
+  deviceName?: string;
+  generation?: number;
+}
+
 export interface SwitchTenantResponse {
   authenticated: boolean;
+  accessToken?: string;
+  tokenType?: "Bearer" | string;
+  tenantId?: string;
+  tenantCode?: string;
   activeTenantId: string;
   homeTenantId: string;
   tenantKind?: TenantKind;
   membershipType: "home" | "guest" | string;
   user: AuthUser;
-  session?: AuthSessionSummary;
+  session?: SwitchTenantSessionSummary;
 }
+
+export type DesktopAppTokenInput = OpenAPISchemas.DesktopAppTokenRequest;
+export type DesktopAppTokenResponse = OpenAPISchemas.DesktopAppTokenResponse;
+export type EntitlementLeaseJWK = OpenAPISchemas.EntitlementLeaseJWK;
+export type EntitlementLeaseJWKS = OpenAPISchemas.EntitlementLeaseJWKS;
 
 export interface TenantGuestMember {
   userId: number;
@@ -1738,6 +1835,9 @@ export interface EnterpriseOrgRule {
   orgDisplayName: string;
   agentId?: string;
   hasCorpSecret: boolean;
+  hasDirectorySyncSecret?: boolean;
+  hasCallbackToken?: boolean;
+  hasCallbackAesKey?: boolean;
   allowLogin: boolean;
   allowAutoRegister: boolean;
   targetTenantId: string;
@@ -1760,6 +1860,9 @@ export interface EnterpriseOrgRuleInput {
   orgDisplayName?: string;
   agentId?: string;
   corpSecret?: string;
+  directorySyncSecret?: string;
+  callbackToken?: string;
+  callbackAesKey?: string;
   allowLogin: boolean;
   allowAutoRegister: boolean;
   targetTenantId: string;
@@ -1773,6 +1876,82 @@ export interface EnterpriseOrgRuleInput {
 
 export interface EnterpriseOrgRulesResponse {
   items: EnterpriseOrgRule[];
+}
+
+export interface WeComDirectorySyncRequest {
+  externalOrgId: string;
+  targetTenantId?: string;
+  directorySyncSecretOverride?: string;
+  deactivateMissing?: boolean;
+}
+
+export interface WeComSyncDeptAction {
+  wecomDeptId: number;
+  wecomParentId: number;
+  name: string;
+  code: string;
+  externalRef: string;
+  order: number;
+  existingUnitId?: string;
+  matchedBy?: string;
+  changedFields?: string[];
+}
+
+export interface WeComSyncUserAction {
+  wecomUserId: string;
+  displayName: string;
+  phone?: string;
+  email?: string;
+  avatarUrl?: string;
+  position?: string;
+  departmentIds?: number[];
+  mainDepartment?: number;
+  existingUserId?: number;
+  username?: string;
+  matchedBy?: string;
+  changedFields?: string[];
+}
+
+export interface WeComSyncMatchedSample {
+  wecomUserId: string;
+  wecomName: string;
+  existingUserId: number;
+  username: string;
+  displayName: string;
+  matchedBy: string;
+  action: string;
+}
+
+export interface WeComDirectorySyncPlan {
+  corpId: string;
+  targetTenantId: string;
+  degradedMode: boolean;
+  warnings: string[];
+  totalDepartments: number;
+  totalMembers: number;
+  departmentsToCreate: WeComSyncDeptAction[];
+  departmentsToUpdate: WeComSyncDeptAction[];
+  usersToCreate: WeComSyncUserAction[];
+  usersToLinkExisting: WeComSyncUserAction[];
+  usersToUpdate: WeComSyncUserAction[];
+  usersToDeactivate: WeComSyncUserAction[];
+  matchedSamples: WeComSyncMatchedSample[];
+}
+
+export interface WeComDirectorySyncResult {
+  corpId: string;
+  targetTenantId: string;
+  structureId: string;
+  structureKey: string;
+  degradedMode: boolean;
+  warnings: string[];
+  departmentsCreated: number;
+  departmentsUpdated: number;
+  usersCreated: number;
+  usersLinkedExisting: number;
+  usersUpdated: number;
+  usersDeactivated: number;
+  membershipsAssigned: number;
 }
 
 export interface PublicEnterpriseWeComOrgOption {
@@ -2250,6 +2429,13 @@ export interface AccessibleWorkspacesOverview {
   isTenantAdmin?: boolean;
 }
 
+export type WorkspaceTokenPackOffer = OpenAPISchemas.WorkspaceTokenPackOffer;
+
+export type PersonalTokenPackOffer = OpenAPISchemas.PersonalTokenPackOffer;
+export type PersonalChronOffer = OpenAPISchemas.PersonalChronOffer;
+export type PersonalXCodeOffer = OpenAPISchemas.PersonalXCodeOffer;
+export type PersonalFileBoxOffer = OpenAPISchemas.PersonalFileBoxOffer;
+
 export interface WorkspaceScopedInvitation {
   id: string;
   tenantId: string;
@@ -2278,3 +2464,86 @@ export interface CreateWorkspaceScopedInvitationResult {
   inviteToken: string;
   invitePath: string;
 }
+
+export type QRChallengeCreateInput = OpenAPISchemas.QRChallengeCreateRequest;
+export type QRChallengeCreateResult = OpenAPISchemas.QRChallengeCreateResponse;
+export type QRChallengeStatusResult = OpenAPISchemas.QRChallengeStatusResponse;
+export type QRChallengeScanResult = OpenAPISchemas.QRChallengeScanResponse;
+export type QRChallengeApproveInput = OpenAPISchemas.QRChallengeApproveRequest;
+export type QRChallengeRejectInput = OpenAPISchemas.QRChallengeRejectRequest;
+export type QRChallengeDecisionResult = OpenAPISchemas.QRChallengeDecisionResponse;
+export type QRChallengeExchangeInput = OpenAPISchemas.QRChallengeExchangeRequest;
+export type QRChallengeExchangeResult = OpenAPISchemas.QRChallengeExchangeResponse;
+
+export type TOTPStatusResult = OpenAPISchemas.TOTPStatusResponse;
+export type TOTPEnrollResult = OpenAPISchemas.TOTPEnrollResponse;
+export type TOTPVerifyEnrollmentResult = OpenAPISchemas.TOTPVerifyEnrollmentResponse;
+export type TOTPVerifyInput = OpenAPISchemas.TOTPVerifyRequest;
+export type TOTPVerifyResult = OpenAPISchemas.TOTPVerifyResponse;
+export type TOTPDisableInput = OpenAPISchemas.TOTPDisableRequest;
+export type TOTPDisableResult = OpenAPISchemas.TOTPDisableResponse;
+
+export type ColleagueDirectoryStructure = OpenAPISchemas.ColleagueDirectoryStructure;
+export type ColleagueDirectoryUnit = OpenAPISchemas.ColleagueDirectoryUnit;
+export type ColleagueDirectoryMember = OpenAPISchemas.ColleagueDirectoryMember;
+export type ColleagueDirectoryMembership = OpenAPISchemas.ColleagueDirectoryMembership;
+export type ColleagueDirectoryResponse = OpenAPISchemas.ColleagueDirectoryResponse;
+
+// --- FyraConvert Commercial Licensing, Offline Lease, Metering & Personal Offers ---
+
+export type ConvertEdition = OpenAPISchemas.ConvertEdition;
+export type ConvertSeatEdition = OpenAPISchemas.ConvertSeatEdition;
+export type ConvertEntitlementSource = OpenAPISchemas.ConvertEntitlementSource;
+export type ConvertExecutionMode = OpenAPISchemas.ConvertExecutionMode;
+export type ConvertFundingSource = OpenAPISchemas.ConvertFundingSource;
+export type ConvertMeteringHoldStatus = OpenAPISchemas.ConvertMeteringHoldStatus;
+export type ConvertLicenseGrantStatus = OpenAPISchemas.ConvertLicenseGrantStatus;
+export type ConvertQuotaPackStatus = OpenAPISchemas.ConvertQuotaPackStatus;
+export type ConvertPersonalOfferKind = OpenAPISchemas.ConvertPersonalOfferKind;
+export type ConvertPersonalOfferStatus = OpenAPISchemas.ConvertPersonalOfferStatus;
+
+export interface ConvertEntitlementQuery {
+  tenantId?: string;
+  workspaceId?: string;
+}
+
+export type ConvertQuotaBalanceSummary = OpenAPISchemas.ConvertQuotaBalanceSummary;
+export type ConvertEntitlement = OpenAPISchemas.ConvertEntitlement;
+export type ConvertEntitlementLeaseInput = OpenAPISchemas.ConvertEntitlementLeaseRequest;
+export type ConvertEntitlementLeasePayload = OpenAPISchemas.ConvertEntitlementLeasePayload;
+export type ConvertEntitlementLeaseEnvelope = OpenAPISchemas.ConvertEntitlementLeaseEnvelope;
+
+export type ConvertMeteringQuoteInput = OpenAPISchemas.ConvertMeteringQuoteRequest;
+export type ConvertMeteringQuote = OpenAPISchemas.ConvertMeteringQuote;
+export type ConvertMeteringHoldInput = OpenAPISchemas.ConvertMeteringHoldRequest;
+export type ConvertMeteringHold = OpenAPISchemas.ConvertMeteringHold;
+export type ConvertMeteringCaptureInput = OpenAPISchemas.ConvertMeteringCaptureRequest;
+export type ConvertMeteringRefundInput = OpenAPISchemas.ConvertMeteringRefundRequest;
+
+export interface ConvertMeteringLedgerQuery {
+  limit?: number;
+  offset?: number;
+  status?: ConvertMeteringHoldStatus;
+  workspaceId?: string;
+  tenantId?: string;
+}
+
+export type ConvertMeteringLedgerPage = OpenAPISchemas.ConvertMeteringLedgerPage;
+
+export type ConvertLicenseInventory = OpenAPISchemas.ConvertLicenseInventory;
+export type ConvertLicenseGrantInput = OpenAPISchemas.ConvertLicenseGrantInput;
+export type ConvertLicenseGrant = OpenAPISchemas.ConvertLicenseGrant;
+export type ConvertPlatformLicensePool = OpenAPISchemas.ConvertPlatformLicensePool;
+
+export type ConvertQuotaPackGrantInput = OpenAPISchemas.ConvertQuotaPackGrantInput;
+export type ConvertQuotaPack = OpenAPISchemas.ConvertQuotaPack;
+export type ConvertQuotaPackList = OpenAPISchemas.ConvertQuotaPackList;
+
+export type ConvertSeatAssignment = OpenAPISchemas.ConvertSeatAssignment;
+export type ConvertSeatAssignmentDetail = OpenAPISchemas.ConvertSeatAssignmentDetail;
+export type ConvertSeatAssignmentInput = OpenAPISchemas.ConvertSeatAssignmentInput;
+export type ConvertSeatPool = OpenAPISchemas.ConvertSeatPool;
+
+export type PersonalConvertOfferRegistration = OpenAPISchemas.PersonalConvertOfferRegistration;
+export type PersonalConvertOffer = OpenAPISchemas.PersonalConvertOffer;
+export type PersonalConvertOfferList = OpenAPISchemas.PersonalConvertOfferList;

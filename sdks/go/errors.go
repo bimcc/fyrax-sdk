@@ -28,7 +28,7 @@ var (
 	ErrInsufficientScope = errors.New("fyraxbase: insufficient scope")
 )
 
-// APIError represents a structured HTTP error response from the FyraBase control plane,
+// APIError represents a structured HTTP error response from the Fyraxbase control plane,
 // covering both standard JSON API errors ({code, message, correlationId}) and RFC 6749
 // OAuth2 errors ({error, error_description}).
 type APIError struct {

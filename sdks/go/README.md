@@ -24,7 +24,7 @@ This module is intentionally slim and covers the 4 backend-only / security-sensi
    - ETag (`If-None-Match` / `304 Not Modified`) JWKS cache + rate-limited key-rotation refresh
    - Rejects `alg: none` / algorithm confusion and blocks `id_token` from API Bearer routes by default
    - Works with `net/http`, `chi`, `gorilla/mux`, Gin/Echo wrappers, and **WebSocket handshakes** (`VerifyOIDCToken` / `QueryTokenExtractor`)
-2. **External App SSO & FyraX-Web Portal Extensions** (`NewClient`)
+2. **External App SSO & FyraX-Web (formerly FyraBox) Portal Extensions** (`NewClient`)
    - Standard OIDC PKCE S256 (`GeneratePKCE`, `BuildAuthorizeURL`, `ExchangeAuthorizationCode`, `RefreshToken`, `RevokeToken`, `IntrospectToken`, `GetUserInfo`)
    - 30-second single-use iframe ticket atomic verification (`VerifyEmbedTicket` → `POST /api/v1/oauth2/embed-tickets:verify`)
    - Concurrency-safe cached `client_credentials` token + `SyncModules` (`PUT /api/v1/integrations/modules`) + `PushNotification` (`POST /api/v1/integrations/notifications`)

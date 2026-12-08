@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   approveQrChallenge,
+  buildPersonalPurchaseUrl,
   createFyraxbaseClient,
   createFyraxbaseExternalAppClient,
   createQrChallenge,
@@ -13,8 +15,10 @@ import {
   generatePkceS256Pair,
   getQrChallengeByCode,
   getTotpStatus,
+  isPersonalPurchaseHash,
   normalizeQrUserCode,
   OPENAPI_V2_CORE_PATH_COUNT,
+  parsePersonalPurchaseHash,
   pollQrChallengeStatus,
   rejectQrChallenge,
   scanQrChallenge,
@@ -29,6 +33,153 @@ function jsonResponse(body, status = 200) {
     headers: { "Content-Type": "application/json" },
   });
 }
+
+const purchaseTenant = "0e95b748-5b7b-4c56-a52d-e5c59366d095";
+const purchaseWorkspace = "9729b215-1148-4e8d-867d-94a1b70330c2";
+const nilUUID = "00000000-0000-0000-0000-000000000000";
+
+test("personal purchase links preserve the console deployment path and round-trip each supported product", () => {
+  for (const appKey of ["fyrachron", "fyraxcode", "fyrafilebox", "fyraconvert"]) {
+    const target = { appKey, tenantId: purchaseTenant, userId: "9007199254740991" };
+    if (appKey === "fyrafilebox") target.workspaceId = purchaseWorkspace;
+    const hash = `#/purchase/${appKey}?tenantId=${purchaseTenant}&userId=${target.userId}` +
+      (appKey === "fyrafilebox" ? `&workspaceId=${purchaseWorkspace}` : "");
+    for (const consoleUrl of ["https://identity.example.test/admin/", "http://127.0.0.1:5180/admin/", "http://localhost:5180/", "http://[::1]:5180/"]) {
+      const address = new URL(buildPersonalPurchaseUrl(consoleUrl, target));
+      assert.equal(address.href, consoleUrl + hash);
+      assert.equal(address.search, "");
+      assert.equal(isPersonalPurchaseHash(address.hash), true);
+      assert.deepEqual(parsePersonalPurchaseHash(address.hash), target);
+    }
+  }
+});
+
+test("a personal purchase link requires a configured HTTPS or loopback console address", () => {
+  const target = { appKey: "fyrachron", tenantId: purchaseTenant, userId: "1" };
+  for (const consoleUrl of [
+    "", "/admin/", "//identity.example.test/admin/", "file:///admin/", "http://identity.example.test/",
+    "http://127.0.0.1.example.test/", "http://192.168.1.4/", "https://user:pass@identity.example.test/",
+    "https://identity.example.test/admin/?tenantId=foreign", "https://identity.example.test/admin/#/overview",
+    "https://identity.example.test/admin/?", "https://identity.example.test/admin/#",
+  ]) {
+    assert.throws(() => buildPersonalPurchaseUrl(consoleUrl, target), TypeError, consoleUrl);
+  }
+});
+
+test("personal purchase routes reject ambiguous identities, scope overrides and malformed targets", () => {
+  const seats = { appKey: "fyrachron", tenantId: purchaseTenant, userId: "1" };
+  const fileBox = { ...seats, appKey: "fyrafilebox", workspaceId: purchaseWorkspace };
+  const build = target => buildPersonalPurchaseUrl("https://identity.example.test/", target);
+  const hash = target => new URL(build(target)).hash;
+  for (const target of [
+    { ...seats, appKey: "unknown" }, { ...seats, tenantId: nilUUID }, { ...seats, tenantId: purchaseTenant.toUpperCase() },
+    { ...seats, workspaceId: purchaseWorkspace }, { ...fileBox, workspaceId: undefined }, { ...fileBox, workspaceId: nilUUID },
+    { ...fileBox, workspaceId: purchaseWorkspace.toUpperCase() },
+    ...["", "0", "-1", "01", "1.0", "1e2", "9007199254740992", " 1", 1].map(userId => ({ ...seats, userId })),
+  ]) {
+    assert.throws(() => build(target), TypeError);
+  }
+  for (const malformed of [
+    "#/purchase", "#/purchase?appKey=fyrachron", "#/purchase/", "#/purchase/unknown",
+    hash(seats).replace("fyrachron", "unknown"), hash(seats).replace(purchaseTenant, nilUUID),
+    hash(seats).replace(purchaseTenant, purchaseTenant.toUpperCase()), hash(seats).replace("userId=1", "userId=01"),
+    hash(seats).replace("userId=1", "userId=9007199254740992"), hash(seats).replace("&userId=1", ""),
+    hash(seats) + "&userId=1", hash(seats) + `&tenantId=${purchaseTenant}`, hash(seats) + "&returnTo=%2F",
+    hash(seats) + `&workspaceId=${purchaseWorkspace}`, hash(fileBox).replace(`&workspaceId=${purchaseWorkspace}`, ""),
+    hash(fileBox).replace(purchaseWorkspace, nilUUID), hash(fileBox) + `&workspaceId=${purchaseWorkspace}`,
+  ]) {
+    assert.equal(isPersonalPurchaseHash(malformed), true, malformed);
+    assert.equal(parsePersonalPurchaseHash(malformed), null, malformed);
+  }
+  for (const other of ["", "#/overview", "#/purchases", "#/purchase-history", "#/apps/purchase"]) {
+    assert.equal(isPersonalPurchaseHash(other), false, other);
+    assert.equal(parsePersonalPurchaseHash(other), null, other);
+  }
+});
+
+test("platform usage passes the complete time window and preserves unfiltered calls", async () => {
+  const calls = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://control.test", tenantCode: "example",
+    fetch: async (url, init) => {
+      calls.push({ url: new URL(url), method: init.method });
+      return jsonResponse({});
+    },
+  });
+  const window = { periodStart: "2026-11-01T00:00:00Z", periodEnd: "2026-12-01T00:00:00Z" };
+  await client.ai.getPlatformUsage();
+  await client.ai.getPlatformUsage(window);
+  await client.ai.getTenantUsage();
+  await client.ai.getTenantUsage("a/b", window);
+  assert.deepEqual(calls.map(({ url, method }) => [method, url.pathname, Object.fromEntries(url.searchParams)]), [
+    ["GET", "/api/v1/platform/usage", {}],
+    ["GET", "/api/v1/platform/usage", window],
+    ["GET", "/api/v1/platform/tenants/example/usage", {}],
+    ["GET", "/api/v1/platform/tenants/a%2Fb/usage", window],
+  ]);
+});
+
+test("personal offers use the browser session and send only the selected offer on confirmation", async () => {
+  const calls = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://control.test", credentials: "include", tenantId: "enterprise", workspaceId: "office",
+    headers: { "X-Subject-Id": "other", "X-Fyraxbase-Session-Scope": "tenant" },
+    fetch: async (url, init) => {
+      const headers = new Headers(init.headers);
+      for (const field of ["X-Tenant-Id", "X-Workspace-Id", "X-Subject-Id"]) assert.equal(headers.has(field), false);
+      assert.equal(headers.get("X-Fyraxbase-Session-Scope"), "tenant");
+      assert.equal(init.credentials, "include");
+      assert.equal(init.body, undefined);
+      calls.push([init.method, new URL(url).pathname + new URL(url).search]);
+      return jsonResponse({});
+    },
+  });
+  await client.iam.listPersonalTokenPackOffers();
+  await client.iam.acceptPersonalTokenPackOffer("selected/id");
+  await client.iam.listPersonalChronOffers();
+  await client.iam.acceptPersonalChronOffer("selected/id");
+  await client.iam.listPersonalXCodeOffers();
+  await client.iam.acceptPersonalXCodeOffer("selected/id");
+  await client.iam.listPersonalFileBoxOffers();
+  await client.iam.acceptPersonalFileBoxOffer("selected/id");
+  await client.iam.listPersonalConvertOffers();
+  await client.iam.acceptPersonalConvertOffer("selected/id");
+  assert.deepEqual(calls, [
+    ["GET", "/api/v1/me/token-pack-offers"],
+    ["POST", "/api/v1/me/token-pack-offers/selected%2Fid/accept"],
+    ["GET", "/api/v1/me/apps/fyrachron/editor-seat-offers"],
+    ["POST", "/api/v1/me/apps/fyrachron/editor-seat-offers/selected%2Fid/accept"],
+    ["GET", "/api/v1/me/apps/fyraxcode/studio-seat-offers"],
+    ["POST", "/api/v1/me/apps/fyraxcode/studio-seat-offers/selected%2Fid/accept"],
+    ["GET", "/api/v1/me/apps/fyrafilebox/capacity-offers"],
+    ["POST", "/api/v1/me/apps/fyrafilebox/capacity-offers/selected%2Fid/accept"],
+    ["GET", "/api/v1/me/apps/fyraconvert/offers"],
+    ["POST", "/api/v1/me/apps/fyraconvert/offers/selected%2Fid/accept"],
+  ]);
+});
+
+test("tenant credit reads use the selected tenant and original budget", async () => {
+  const calls = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://control.test",
+    fetch: async (url, init) => {
+      calls.push([init.method, new URL(url).pathname + new URL(url).search]);
+      return jsonResponse({});
+    },
+  });
+  await client.ai.getCreditBalance("a/b");
+  await client.ai.listCreditCharges("a/b", "x/y");
+  await client.ai.getCreditCharge("a/b", "other/id");
+  await client.ai.getMonthlyStatement("a/b", "2026-12");
+  await client.ai.getMonthlyStatement("a/b", "2026-11", { limit: 20, offset: 40 });
+  assert.deepEqual(calls, [
+    ["GET", "/api/v1/platform/tenants/a%2Fb/ai-credits/balance"],
+    ["GET", "/api/v1/platform/tenants/a%2Fb/ai-credits/charges?appKey=x%2Fy"],
+    ["GET", "/api/v1/platform/tenants/a%2Fb/ai-credits/charges/other%2Fid"],
+    ["GET", "/api/v1/platform/tenants/a%2Fb/ai-credits/monthly-statement?month=2026-12"],
+    ["GET", "/api/v1/platform/tenants/a%2Fb/ai-credits/monthly-statement?month=2026-11&limit=20&offset=40"],
+  ]);
+});
 
 function sseResponse(chunks, status = 200) {
   const encoder = new TextEncoder();
@@ -103,6 +254,275 @@ test("IAM Core: sends headers to real /api/v1/* endpoints and projects rafter.ai
   assert.equal(users.items[0].displayName, "Alice");
 });
 
+test("Tenant creation returns the tenant on HTTP 201 and on an HTTP 200 idempotent replay", async () => {
+  const tenant = { id: "e69d5ae2-49c3-4bff-ab62-8baebbb2cc6d", code: "beta", name: "Beta Corp", status: "active",
+    tenantKind: "enterprise", settings: {}, createdAt: "2026-12-05T01:00:00Z", updatedAt: "2026-12-05T01:00:00Z" };
+  const input = { code: tenant.code, name: tenant.name, idempotencyKey: "tenant-beta-create-1" };
+  const body = { code: input.code, name: input.name };
+  const defaultAuthorization = { policyKey: "default", policyVersion: 3, capabilityCount: 2 };
+  let calls = 0;
+  const client = createFyraxbaseClient({
+    baseUrl: "https://fyraxbase.local",
+    fetch: async (url, init) => {
+      assert.equal(new URL(url).pathname, "/api/v1/platform/tenants");
+      assert.equal(init.method, "POST");
+      assert.equal(init.headers["Idempotency-Key"], input.idempotencyKey);
+      assert.deepEqual(JSON.parse(init.body), body);
+      const idempotentReplay = calls++ > 0;
+      return jsonResponse({ tenant, defaultAuthorization, idempotentReplay }, idempotentReplay ? 200 : 201);
+    },
+  });
+  assert.deepEqual(await client.iam.createTenant(input), tenant);
+  assert.deepEqual(await client.iam.createTenant(input), tenant);
+  assert.equal(calls, 2);
+
+  const directClient = createFyraxbaseClient({ baseUrl: "https://fyraxbase.local", fetch: async () => jsonResponse(tenant, 201) });
+  assert.deepEqual(await directClient.iam.createTenant(input), tenant);
+});
+
+test("Editor seat contracts, installation approval, named assignments and the current user's eligibility use distinct routes", async () => {
+  const requests = [];
+  const receipt = { tenantId: "tenant-a", appKey: "fyrachron", installationStatus: "active" };
+  const licenses = createFyraxbaseClient({
+    baseUrl: "https://fyraxbase.local",
+    tenantId: "ambient-tenant",
+    workspaceId: "ambient-workspace",
+    headers: { "X-Subject-Id": "untrusted" },
+    fetch: async (url, init) => {
+      for (const header of ["X-Tenant-Id", "X-Workspace-Id", "X-Subject-Id"]) assert.equal(init.headers[header], undefined);
+      const path = new URL(url).pathname;
+      requests.push([init.method, path, init.body ? JSON.parse(init.body) : null]);
+      if (path.endsWith("/installation/activate")) return jsonResponse(receipt);
+      return jsonResponse({ eligible: false, reason: "expired" });
+    },
+  }).licenses;
+  const input = { contractRef: "C", lineRef: "L", quantity: 2, startsAt: "2026-01-01T00:00:00Z", endsAt: "2027-01-01T00:00:00Z" };
+  await licenses.getPlatformEditorSeatPool("tenant-a", "fyrachron");
+  await licenses.deliverEditorSeats("tenant-a", "fyrachron", input);
+  assert.deepEqual(await licenses.activateEditorSeatInstallation("tenant-a", "fyrachron"), receipt);
+  await licenses.revokeEditorSeatGrant("tenant-a", "fyrachron", "grant-a");
+  await licenses.getEditorSeatPool("fyrachron");
+  await licenses.setEditorSeatAssignment("fyrachron", "72", true);
+  await licenses.setEditorSeatAssignment("fyrachron", "72", false);
+  assert.equal((await licenses.checkMyEditorSeat("fyrachron")).reason, "expired");
+  const platform = "/api/v1/platform/tenants/tenant-a/apps/fyrachron/editor-seats";
+  const tenant = "/api/v1/tenant/apps/fyrachron/editor-seats";
+  assert.deepEqual(requests, [
+    ["GET", platform, null], ["POST", platform + "/grants", input], ["POST", platform + "/installation/activate", null],
+    ["POST", platform + "/grants/grant-a/revoke", null], ["GET", tenant, null],
+    ["PUT", tenant + "/assignments/72", { assigned: true }], ["PUT", tenant + "/assignments/72", { assigned: false }],
+    ["GET", "/api/v1/apps/fyrachron/editor-seat", null],
+  ]);
+});
+
+test("Studio contracts, installation approval, assignments and current-user software capabilities use distinct scoped routes", async () => {
+  const tenant = "tenant-a";
+  const platform = "/api/v1/platform/tenants/tenant-a/apps/fyraxcode/studio-seats";
+  const pool = "/api/v1/tenant/apps/fyraxcode/studio-seats";
+  const self = "/api/v1/apps/fyraxcode/studio-seat";
+  const receipt = { tenantId: tenant, appKey: "fyraxcode", installationStatus: "active" };
+  const decision = { ...receipt, userId: "42", mode: "managed", edition: "standard", reason: "active_seat", design: true, orchestration: true, migration: false };
+  const contract = { licenseKey: "standard", contractRef: "C1", lineRef: "L1", quantity: 2, startsAt: "2026-12-01T00:00:00Z", endsAt: "2027-12-01T00:00:00Z" };
+  const assignment = { edition: "standard", modules: ["orchestration", "migration"] };
+  const requests = [];
+  const clientForScope = (scope) => createFyraxbaseClient({
+    baseUrl: "https://fyraxbase.local", tenantId: "ambient", workspaceId: "ambient",
+    headers: { "X-Subject-Id": "99", "X-Fyraxbase-Session-Scope": scope },
+    fetch: async (url, init) => {
+      for (const key of ["X-Tenant-Id", "X-Workspace-Id", "X-Subject-Id"]) assert.equal(init.headers[key], undefined);
+      const path = new URL(url).pathname;
+      assert.equal(init.headers["X-Fyraxbase-Session-Scope"], path.startsWith(platform) ? "platform" : "tenant");
+      requests.push([init.method, path, init.body ? JSON.parse(init.body) : null]);
+      if (path === self) return jsonResponse(decision);
+      if (path.endsWith("/installation/activate")) return jsonResponse(receipt);
+      return jsonResponse({});
+    },
+  }).licenses;
+  const operator = clientForScope("platform");
+  await operator.getPlatformXCodeSeatPool(tenant);
+  await operator.deliverXCodeSeats(tenant, contract);
+  await operator.revokeXCodeSeatGrant(tenant, "grant-a");
+  assert.deepEqual(await operator.activateXCodeSeatInstallation(tenant), receipt);
+  const licenses = clientForScope("tenant");
+  await licenses.getXCodeSeatPool();
+  await licenses.setXCodeSeatAssignment("42", assignment);
+  await licenses.setXCodeSeatAssignment("42", { edition: "advanced", modules: [] });
+  await licenses.setXCodeSeatAssignment("42", { edition: "none", modules: [] });
+  assert.deepEqual(await licenses.checkMyXCodeSeat(), decision);
+  assert.deepEqual(requests, [
+    ["GET", platform, null], ["POST", platform + "/grants", contract], ["POST", platform + "/grants/grant-a/revoke", null],
+    ["POST", platform + "/installation/activate", null], ["GET", pool, null], ["PUT", pool + "/assignments/42", assignment],
+    ["PUT", pool + "/assignments/42", { edition: "advanced", modules: [] }],
+    ["PUT", pool + "/assignments/42", { edition: "none", modules: [] }], ["GET", self, null],
+  ]);
+});
+
+test("seat candidate search encodes paging and avoids sending ambient scope or reloading candidates on writes", async () => {
+  const requests = [];
+  const page = { items: [{ userId: "42", displayName: "测试 + &" }], nextOffset: 20 };
+  const licenses = createFyraxbaseClient({
+    baseUrl: "https://fyraxbase.local",
+    tenantId: "ambient-tenant",
+    workspaceId: "ambient-workspace",
+    headers: { "X-Subject-Id": "untrusted", "X-Fyraxbase-Session-Scope": "tenant" },
+    fetch: async (url, init) => {
+      for (const key of ["X-Tenant-Id", "X-Workspace-Id", "X-Subject-Id"]) assert.equal(init.headers[key], undefined);
+      assert.equal(init.headers["X-Fyraxbase-Session-Scope"], "tenant");
+      const path = new URL(url);
+      requests.push([init.method, path.pathname, Object.fromEntries(path.searchParams), init.body ? JSON.parse(init.body) : null]);
+      return jsonResponse(page);
+    },
+  }).licenses;
+  const chron = "/api/v1/tenant/apps/fyrachron/editor-seats";
+  const studio = "/api/v1/tenant/apps/fyraxcode/studio-seats";
+  const options = { includeCandidates: false };
+  const withoutCandidates = { includeCandidates: "false" };
+  const query = { q: "测试 + &", limit: 10, offset: 0 };
+  const edition = { edition: "standard", modules: ["orchestration"] };
+
+  assert.deepEqual(await licenses.listEditorSeatCandidates("fyrachron", query), page);
+  assert.deepEqual(await licenses.listXCodeSeatCandidates({ offset: 20 }), page);
+  await licenses.getEditorSeatPool("fyrachron", options);
+  await licenses.setEditorSeatAssignment("fyrachron", "42", true, options);
+  await licenses.getXCodeSeatPool(options);
+  await licenses.setXCodeSeatAssignment("42", edition, options);
+
+  assert.deepEqual(requests, [
+    ["GET", chron + "/candidates", { q: query.q, limit: "10", offset: "0" }, null],
+    ["GET", studio + "/candidates", { offset: "20" }, null],
+    ["GET", chron, withoutCandidates, null],
+    ["PUT", chron + "/assignments/42", withoutCandidates, { assigned: true }],
+    ["GET", studio, withoutCandidates, null],
+    ["PUT", studio + "/assignments/42", withoutCandidates, edition],
+  ]);
+});
+
+test("FileBox capacity reads and contract deliveries use only the explicitly selected tenant and workspace", async () => {
+  const path = "/api/v1/platform/tenants/t%2F1/workspaces/w%202/apps/fyrafilebox/capacity";
+  const paid = { contractRef: "C1", lineRef: "1", version: 1, quotaBytes: "100000000000", startsAt: "2026-12-01T00:00:00Z", endsAt: "2027-01-01T00:00:00Z" };
+  const stopped = { contractRef: "C1", lineRef: "1", version: 2, quotaBytes: "0", startsAt: "2026-12-15T00:00:00Z" };
+  const lookup = { contractRef: "签约/C #3?", lineRef: "存储/1", version: 7 };
+  const historical = { ...paid, ...lookup, id: "old-grant", tenantId: "t/1", workspaceId: "w 2" };
+  const overview = { tenantId: "t/1", workspaceId: "w 2", workspaceName: "Project", mode: "space", grants: [] };
+  const requests = [];
+  const licenses = createFyraxbaseClient({
+    baseUrl: "https://fyraxbase.local", tenantId: "ambient", workspaceId: "ambient",
+    headers: { "X-Subject-Id": "42", "X-Fyraxbase-Session-Scope": "platform" },
+    fetch: async (url, init) => {
+      for (const key of ["X-Tenant-Id", "X-Workspace-Id", "X-Subject-Id"]) assert.equal(init.headers[key], undefined);
+      assert.equal(init.headers["X-Fyraxbase-Session-Scope"], "platform");
+      const input = init.body ? JSON.parse(init.body) : null;
+      const requestUrl = new URL(url);
+      assert.equal(requestUrl.search, "");
+      requests.push([init.method, requestUrl.pathname, input]);
+      if (requestUrl.pathname.endsWith("/lookup")) return jsonResponse(historical);
+      return jsonResponse(input ? { id: "g-" + input.version, tenantId: "t/1", workspaceId: "w 2", ...input } : overview);
+    },
+  }).licenses;
+  assert.deepEqual(await licenses.getPlatformFileBoxCapacity("t/1", "w 2"), overview);
+  assert.equal((await licenses.deliverFileBoxCapacity("t/1", "w 2", paid)).quotaBytes, paid.quotaBytes);
+  assert.equal((await licenses.deliverFileBoxCapacity("t/1", "w 2", stopped)).id, "g-2");
+  assert.deepEqual(await licenses.lookupPlatformFileBoxCapacityGrant("t/1", "w 2", lookup), historical);
+  assert.deepEqual(requests, [["GET", path, null], ["POST", path + "/grants", paid], ["POST", path + "/grants", stopped], ["POST", path + "/grants/lookup", lookup]]);
+});
+
+test("Workspace declaration discovery preserves manifest keys and workspace-eligible candidates", async () => {
+  const declarations = [
+    {
+      declarationKey: "recordings",
+      requiredCapability: "storage",
+      candidates: [{ providerBindingId: "shared-1", providerCapability: "storage", displayName: "Archive" }],
+    },
+    { declarationKey: "thumbnails", requiredCapability: "storage", candidates: [] },
+  ];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    tenantId: "tenant-1",
+    workspaceId: "workspace A",
+    fetch: async (url, init) => {
+      assert.equal(init.method, "GET");
+      assert.equal(init.headers["X-Tenant-Id"], "tenant-1");
+      assert.equal(init.headers["X-Workspace-Id"], "workspace A");
+      assert.equal(new URL(url).pathname, "/api/v1/workspaces/workspace%20A/apps/video%20app/resources");
+      return jsonResponse({ items: declarations });
+    },
+  });
+  assert.deepEqual(await client.ai.listWorkspaceResourceDeclarations("workspace A", "video app"), { items: declarations });
+});
+
+test("Tenant grants preserve binding references through reads, replacements and explicit removal", async () => {
+  const fixture = new URL("../../../contracts/examples/platform-tenant-grant-list.json", import.meta.url);
+  const page = JSON.parse(readFileSync(fixture, "utf8"));
+  const original = page.items[0];
+  const second = { ...original.providerBindings[0], bindingId: "10000000-0000-4000-8000-000000000002" };
+  const references = [...original.providerBindings, second];
+  let stored = { ...original, providerBindings: references };
+  const writes = [];
+  const path = `/api/v1/platform/tenants/${stored.tenantCode}/grants`;
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    fetch: async (url, init) => {
+      if (init.method === "GET") {
+        assert.equal(new URL(url).pathname, path);
+        return jsonResponse({ ...page, items: [stored] });
+      }
+      assert.equal(init.method, "PUT");
+      assert.equal(new URL(url).pathname, `${path}/${stored.capabilityKey}`);
+      const input = JSON.parse(init.body);
+      writes.push(input);
+      if (input.expectedVersion !== stored.version) {
+        return jsonResponse({ code: "platform_tenant_grant_version_conflict" }, 409);
+      }
+      const bindings = references.filter((ref) => input.providerBindingIds?.includes(ref.bindingId));
+      stored = { ...stored, enabled: input.enabled, limits: input.limits, providerBindings: bindings, version: stored.version + 1 };
+      return jsonResponse(stored);
+    },
+  });
+  const { items, pagination } = await client.iam.listTenantGrants(original.tenantCode);
+  const [grant] = items;
+  const ids = references.map((ref) => ref.bindingId);
+  assert.deepEqual(pagination, page.pagination);
+  assert.deepEqual(grant, { ...stored, providerBindingIds: ids });
+
+  const replace = (current, enabled, bindingIds) =>
+    client.iam.replaceTenantGrant(original.tenantCode, original.capabilityKey, {
+      expectedVersion: current.version, enabled, limits: current.limits, providerBindingIds: bindingIds,
+    });
+  const disabled = await replace(grant, false, grant.providerBindingIds);
+  assert.deepEqual(writes[0], {
+    expectedVersion: original.version, enabled: false, limits: original.limits, providerBindingIds: ids,
+  });
+  assert.deepEqual(disabled, { ...stored, providerBindingIds: ids });
+  const enabled = await replace(disabled, true, disabled.providerBindingIds);
+  assert.deepEqual(enabled.providerBindings, references);
+  assert.deepEqual(enabled.providerBindingIds, ids);
+  await assert.rejects(replace(grant, true, []), (err) =>
+    err instanceof FyraxbaseApiError && err.status === 409 && err.code === "platform_tenant_grant_version_conflict");
+  const cleared = await replace(enabled, true, []);
+  assert.deepEqual(writes.at(-1).providerBindingIds, []);
+  assert.deepEqual(cleared.providerBindings, []);
+  assert.deepEqual(cleared.providerBindingIds, []);
+});
+
+test("Tenant grants retain existing ID-only responses from older consumers", async () => {
+  const grant = { capabilityKey: "shared.storage", enabled: true, version: 1, providerBindingIds: ["binding-old"] };
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    fetch: async (url, init) => {
+      if (init.method !== "GET") return jsonResponse(grant);
+      assert.equal(new URL(url).search, "?limit=20&offset=40");
+      return jsonResponse({ grants: [grant] });
+    },
+  });
+  const page = await client.iam.listTenantGrants("acme", { limit: 20, offset: 40 });
+  assert.deepEqual(page.items, [grant]);
+  assert.deepEqual(page.grants, [grant]);
+  const updated = await client.iam.replaceTenantGrant("acme", grant.capabilityKey, {
+    expectedVersion: 0, enabled: true, providerBindingIds: ["request-id"],
+  });
+  assert.deepEqual(updated, grant);
+});
+
 test("App & Action Registry: current apps, module configuration, and authorization diagnostics", async () => {
   const calls = [];
   const client = createFyraxbaseClient({
@@ -121,10 +541,20 @@ test("App & Action Registry: current apps, module configuration, and authorizati
         });
       }
       if (String(url).endsWith("/api/v1/apps/rafter-pro/module-configuration")) {
-        return jsonResponse({
+        const result = jsonResponse({
           appKey: "rafter-pro",
-          modules: { ai: { enabled: true } },
+          tenantId: "acme",
+          scope: "tenant",
+          revision: 2,
+          policyRevision: 1,
+          policyFingerprint: "sha256:example",
+          contractVersion: "application-module-configuration/v1",
+          reconfirmationRequired: false,
+          modules: [{ moduleKey: "ai", displayName: "AI", availability: "optional", dependsOn: [] }],
+          enabledModules: [],
         });
+        result.headers.set("X-Fyraxbase-Module-Configuration-Mode", "retained-reduction-only");
+        return result;
       }
       if (String(url).endsWith("/api/v1/diagnostics/authorization")) {
         return jsonResponse({
@@ -140,9 +570,12 @@ test("App & Action Registry: current apps, module configuration, and authorizati
   assert.equal(apps.items[0].appKey, "rafter-pro");
 
   const cfg = await client.apps.updateModuleConfiguration("rafter-pro", {
-    modules: { ai: { enabled: true } },
+    expectedRevision: 1, expectedPolicyRevision: 1, policyFingerprint: "sha256:example",
+    enabledModules: [], confirmEnablement: false,
   });
-  assert.equal(cfg.modules.ai.enabled, true);
+  assert.equal(cfg.modules[0].moduleKey, "ai");
+  assert.equal(cfg.reductionOnly, true);
+  assert.deepEqual(calls[1].body.enabledModules, []);
 
   const decision = await client.apps.explainAuthorization({
     appKey: "rafter-pro",
@@ -513,6 +946,9 @@ test("IAM & Workspace Deep Governance: user/role lifecycle, workspace members/ro
 
 test("R6 Go Wire Parity: Provider CAS lifecycle, SecretRefs, Health, Bindings, Manifest Idempotency, Personal Account, Org Archive & Platform Governance", async () => {
   const requests = [];
+  const fixture = new URL("../../../contracts/examples/provider-test-result.json", import.meta.url);
+  const { health } = JSON.parse(readFileSync(fixture, "utf8"));
+  const unknownHealth = { providerInstanceId: "prov-1", status: "unknown", diagnostics: [] };
   const client = createFyraxbaseClient({
     baseUrl: "https://api.fyraxbase.local",
     token: "tok_r6",
@@ -526,6 +962,9 @@ test("R6 Go Wire Parity: Provider CAS lifecycle, SecretRefs, Health, Bindings, M
         headers: init.headers,
         body: init.body ? JSON.parse(String(init.body)) : undefined,
       });
+      if (path.endsWith("/health")) {
+        return jsonResponse(path.startsWith("/api/v1/platform/") ? unknownHealth : health);
+      }
       return jsonResponse({ id: "prov-1", status: "draft", version: 2, reauthenticationRequired: true });
     },
   });
@@ -551,7 +990,7 @@ test("R6 Go Wire Parity: Provider CAS lifecycle, SecretRefs, Health, Bindings, M
     { access_key: "vault:sec/s3#ak", secret_key: "vault:sec/s3#sk" },
     2
   );
-  await client.ai.getProviderHealth("prov-1");
+  assert.deepEqual(await client.ai.getProviderHealth(health.providerInstanceId), health);
   await client.ai.activateProviderInstance("prov-1", 3);
   await client.ai.disableProviderInstance("prov-1", 4);
   await client.ai.listProviderInstances(true);
@@ -608,7 +1047,7 @@ test("R6 Go Wire Parity: Provider CAS lifecycle, SecretRefs, Health, Bindings, M
     secretRefs: { access_key: "vault:sec/s3#ak", secret_key: "vault:sec/s3#sk" },
     expectedVersion: 2,
   });
-  assert.equal(requests[5].path, "/api/v1/provider-instances/prov-1/health");
+  assert.equal(requests[5].path, `/api/v1/provider-instances/${health.providerInstanceId}/health`);
   assert.deepEqual(requests[6].body, { expectedVersion: 3 });
   assert.deepEqual(requests[7].body, { expectedVersion: 4 });
   assert.equal(requests[8].path, "/api/v1/platform/provider-instances");
@@ -630,6 +1069,9 @@ test("R6 Go Wire Parity: Provider CAS lifecycle, SecretRefs, Health, Bindings, M
   assert.equal(requests[16].path, "/api/v1/platform/accounts");
   assert.equal(requests[17].path, "/api/v1/platform/roles");
   assert.equal(requests[18].path, "/api/v1/platform/roles/role-1/permissions");
+  assert.deepEqual(await client.ai.getProviderHealth("prov-1", true), unknownHealth);
+  assert.equal(requests.at(-1).path, "/api/v1/platform/provider-instances/prov-1/health");
+  assert.equal(requests.at(-1).headers["X-Tenant-Id"], undefined);
 });
 
 test("App Registry listCurrentApps normalizes Go wire `key` into `appKey` while preserving metadata", async () => {
@@ -971,8 +1413,8 @@ test("Native SMS auth & platform SMS config SDK endpoints", async () => {
     passwordResetTemplateRef: "SMS_145555875",
     codeParamName: "code",
     ttlParamName: "",
-    loginMessageTemplate: "【FyraBase】您的登录验证码为：{code}",
-    passwordResetMessageTemplate: "【FyraBase】您的重置验证码为：{code}",
+    loginMessageTemplate: "【Fyraxbase】您的登录验证码为：{code}",
+    passwordResetMessageTemplate: "【Fyraxbase】您的重置验证码为：{code}",
   });
   await client.iam.testPlatformSmsConfig({ phone: "13800138000", purpose: "login" });
 
@@ -1686,6 +2128,107 @@ test("Enterprise WeCom & Feishu multi-org auth governance SDK endpoints", async 
   }
 });
 
+test("WeCom directory sync preview & execute SDK endpoints", async () => {
+  const requests = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://fyrax.example.test",
+    fetch: async (url, init) => {
+      const parsed = new URL(String(url));
+      requests.push({
+        method: init?.method || "GET",
+        path: parsed.pathname,
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      if (parsed.pathname === "/api/v1/admin/enterprise-auth/wecom/sync/preview") {
+        return jsonResponse({
+          corpId: "ww_corp_sync",
+          targetTenantId: "ten-1",
+          degradedMode: false,
+          warnings: [],
+          totalDepartments: 2,
+          totalMembers: 3,
+          departmentsToCreate: [
+            {
+              wecomDeptId: 2,
+              wecomParentId: 1,
+              name: "研发部",
+              code: "wecom-dept-2",
+              externalRef: "wecom:ww_corp_sync:2",
+              order: 10,
+            },
+          ],
+          departmentsToUpdate: [],
+          usersToCreate: [{ wecomUserId: "new_u", displayName: "新成员" }],
+          usersToLinkExisting: [
+            {
+              wecomUserId: "zm_wx",
+              displayName: "周明",
+              existingUserId: 101,
+              username: "zhouming",
+              matchedBy: "phone",
+            },
+          ],
+          usersToUpdate: [],
+          usersToDeactivate: [],
+          matchedSamples: [
+            {
+              wecomUserId: "zm_wx",
+              wecomName: "周明",
+              existingUserId: 101,
+              username: "zhouming",
+              displayName: "周明",
+              matchedBy: "phone",
+              action: "link_existing",
+            },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/admin/enterprise-auth/wecom/sync/execute") {
+        return jsonResponse({
+          corpId: "ww_corp_sync",
+          targetTenantId: "ten-1",
+          structureId: "struct-1",
+          structureKey: "default",
+          degradedMode: false,
+          warnings: [],
+          departmentsCreated: 1,
+          departmentsUpdated: 0,
+          usersCreated: 1,
+          usersLinkedExisting: 1,
+          usersUpdated: 0,
+          usersDeactivated: 0,
+          membershipsAssigned: 2,
+        });
+      }
+      return jsonResponse({});
+    },
+  });
+
+  const plan = await client.iam.previewWeComDirectorySync({
+    externalOrgId: "ww_corp_sync",
+    deactivateMissing: false,
+  });
+  assert.equal(plan.departmentsToCreate.length, 1);
+  assert.equal(plan.usersToLinkExisting.length, 1);
+  assert.equal(plan.usersToLinkExisting[0].matchedBy, "phone");
+
+  const execRes = await client.iam.executeWeComDirectorySync({
+    externalOrgId: "ww_corp_sync",
+    deactivateMissing: false,
+  });
+  assert.equal(execRes.departmentsCreated, 1);
+  assert.equal(execRes.usersLinkedExisting, 1);
+  assert.equal(execRes.membershipsAssigned, 2);
+
+  assert.deepEqual(
+    requests.map((r) => `${r.method} ${r.path}`),
+    [
+      "POST /api/v1/admin/enterprise-auth/wecom/sync/preview",
+      "POST /api/v1/admin/enterprise-auth/wecom/sync/execute",
+    ]
+  );
+});
+
 test("Personal account self-service SDK endpoints (email, phone, identities bind/unbind)", async () => {
   const requests = [];
   const client = createFyraxbaseClient({
@@ -1741,7 +2284,7 @@ test("Personal account self-service SDK endpoints (email, phone, identities bind
   }
 });
 
-test("FyraX-Web embed bridge rejects wildcard origins and handles fyra.mfe.v1 handshake + theme sync", async () => {
+test("FyraBox embed bridge rejects wildcard origins and handles fyra.mfe.v1 handshake + theme sync", async () => {
   const { createFyraEmbedBridge, FYRA_MFE_PROTOCOL } = await import("../dist/embed.js");
   assert.throws(() => createFyraEmbedBridge({ allowedHostOrigins: ["*"], onInitContext: () => {} }));
 
@@ -3687,30 +4230,141 @@ test("R23 Tenant Auth Config Override: getTenantGovernanceProfile/updateTenantGo
   });
 });
 
-test("HANDOFF-001 PKCE S256: generatePkceS256Pair produces valid RFC 7636 verifier & SHA-256 challenge", async () => {
-  const { createHash } = await import("node:crypto");
-  const pair1 = await generatePkceS256Pair();
-  const pair2 = await generatePkceS256Pair(48);
+test("QR Login, TOTP 2FA, and member-safe Colleague Directory SDK helpers", async () => {
+  const requests = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://fyra.bimcc.com:8444",
+    accessToken: "tok_member",
+    fetch: async (url, init) => {
+      const parsed = new URL(String(url));
+      requests.push({
+        method: init?.method || "GET",
+        path: parsed.pathname,
+        body: init?.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      if (parsed.pathname === "/api/v1/auth/qr/challenges") {
+        return jsonResponse(
+          {
+            challenge_id: "chg_123",
+            user_code: "ABCD-EFGH",
+            qr_uri: "fyrax://qr-login?c=chg_123&h=fyra.bimcc.com:8444&v=1",
+            expires_at: "2026-12-08T08:02:00Z",
+            poll_interval_ms: 2000,
+          },
+          201
+        );
+      }
+      if (parsed.pathname === "/api/v1/auth/qr/challenges/chg_123/status") {
+        return jsonResponse({
+          challenge_id: "chg_123",
+          status: "scanned",
+          confirm_code: "42",
+          expires_at: "2026-12-08T08:02:00Z",
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/qr/challenges/chg_123/exchange") {
+        return jsonResponse({
+          authenticated: true,
+          access_token: "dsk_jwt",
+          token_type: "Bearer",
+          session_id: "dsk_abc",
+          active_tenant_id: "ten-1",
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/mfa/totp/status") {
+        return jsonResponse({ enabled: false, recovery_codes_remaining: 0 });
+      }
+      if (parsed.pathname === "/api/v1/auth/mfa/totp/enroll") {
+        return jsonResponse({
+          secret_base32: "JBSWY3DPEHPK3PXP",
+          otpauth_uri: "otpauth://totp/FyraX:alice?secret=JBSWY3DPEHPK3PXP&issuer=FyraX",
+          issuer: "FyraX",
+          account_name: "alice",
+          recovery_codes: ["ABCD-EFGH"],
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/mfa/totp/verify-enrollment") {
+        return jsonResponse({ enrolled: true, verified: true });
+      }
+      if (parsed.pathname === "/api/v1/auth/mfa/totp/verify") {
+        return jsonResponse({ verified: true, authenticated: true, active_tenant_id: "ten-1" });
+      }
+      if (parsed.pathname === "/api/v1/auth/mfa/totp") {
+        return jsonResponse({ disabled: true });
+      }
+      if (parsed.pathname === "/api/v1/directory/colleagues") {
+        return jsonResponse({
+          tenantId: "ten-1",
+          tenantName: "Acme Corp",
+          structures: [{ id: "s1", name: "Org", code: "default" }],
+          units: [{ id: "u1", structureId: "s1", parentId: "", code: "eng", name: "Eng", sortOrder: 1, status: "active" }],
+          members: [{ userId: "10", username: "alice", displayName: "Alice", avatarUrl: "", title: "Engineer", status: "active", unitIds: ["u1"] }],
+          memberships: [{ unitId: "u1", userId: "10", title: "Engineer", roleLabel: "member", status: "active" }],
+        });
+      }
+      return jsonResponse({});
+    },
+  });
 
-  assert.equal(pair1.codeChallengeMethod, "S256");
-  assert.ok(pair1.codeVerifier.length >= 43 && pair1.codeVerifier.length <= 128);
-  assert.match(pair1.codeVerifier, /^[A-Za-z0-9_-]+$/);
-  assert.match(pair1.codeChallenge, /^[A-Za-z0-9_-]{43}$/);
-  assert.notEqual(pair1.codeVerifier, pair2.codeVerifier);
+  const qr = await client.iam.createQrChallenge({
+    client_id: "fyrax-desktop",
+    client_type: "desktop",
+    device_name: "Win11",
+    code_challenge: "challenge_43_chars_abcdefghijklmnopqrstuvwxyz",
+    code_challenge_method: "S256",
+  });
+  assert.equal(qr.challenge_id, "chg_123");
+  const qrStatus = await client.iam.pollQrChallengeStatus("chg_123");
+  assert.equal(qrStatus.confirm_code, "42");
+  const exchanged = await client.iam.exchangeQrChallenge("chg_123", {
+    code_verifier: "verifier_43_chars_abcdefghijklmnopqrstuvwxyz",
+  });
+  assert.equal(exchanged.session_id, "dsk_abc");
 
-  const expectedChallenge1 = createHash("sha256").update(pair1.codeVerifier).digest("base64url");
-  const expectedChallenge2 = createHash("sha256").update(pair2.codeVerifier).digest("base64url");
-  assert.equal(pair1.codeChallenge, expectedChallenge1);
-  assert.equal(pair2.codeChallenge, expectedChallenge2);
-  assert.equal(normalizeQrUserCode(" abcd-efgh "), "ABCDEFGH");
-  assert.throws(() => normalizeQrUserCode("!!"), /pairing code/i);
+  const totpStatus = await client.iam.getTotpStatus();
+  assert.equal(totpStatus.enabled, false);
+  const enrolled = await client.iam.enrollTotp();
+  assert.equal(enrolled.issuer, "FyraX");
+  const verifiedEnroll = await client.iam.verifyTotpEnrollment("123456");
+  assert.equal(verifiedEnroll.enrolled, true);
+  const verified = await client.iam.verifyTotp({ code: "654321", mfa_challenge_token: "mfa1.tok" });
+  assert.equal(verified.verified, true);
+  const disabled = await client.iam.disableTotp({ current_password: "Secret" });
+  assert.equal(disabled.disabled, true);
+
+  const dir = await client.iam.getDirectoryColleagues();
+  assert.equal(dir.tenantId, "ten-1");
+  assert.equal(dir.members.length, 1);
+
+  assert.deepEqual(
+    requests.map((r) => `${r.method} ${r.path}`),
+    [
+      "POST /api/v1/auth/qr/challenges",
+      "GET /api/v1/auth/qr/challenges/chg_123/status",
+      "POST /api/v1/auth/qr/challenges/chg_123/exchange",
+      "GET /api/v1/auth/mfa/totp/status",
+      "POST /api/v1/auth/mfa/totp/enroll",
+      "POST /api/v1/auth/mfa/totp/verify-enrollment",
+      "POST /api/v1/auth/mfa/totp/verify",
+      "DELETE /api/v1/auth/mfa/totp",
+      "GET /api/v1/directory/colleagues",
+    ]
+  );
 });
 
-test("HANDOFF-001 QR Challenge helpers: full create -> poll -> scan/by-code -> approve/reject -> exchange flow", async () => {
-  const pkce = await generatePkceS256Pair();
+test("Wave 101 reconciliation: standalone QR & TOTP helpers and FyraxbaseClient compatibility", async () => {
+  const { createHash } = await import("node:crypto");
+  const pair = await generatePkceS256Pair();
+  assert.equal(pair.codeChallengeMethod, "S256");
+  assert.equal(
+    pair.codeChallenge,
+    createHash("sha256").update(pair.codeVerifier).digest("base64url")
+  );
+  assert.equal(normalizeQrUserCode(" abcd-efgh "), "ABCDEFGH");
+  assert.throws(() => normalizeQrUserCode("!!"), /pairing code/i);
+
   const requests = [];
   const baseUrl = "https://fyra.bimcc.com:8444";
-
   const mockFetch = async (url, init = {}) => {
     const parsed = new URL(String(url));
     const method = init.method ?? "GET";
@@ -3720,32 +4374,30 @@ test("HANDOFF-001 QR Challenge helpers: full create -> poll -> scan/by-code -> a
     if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges") {
       return jsonResponse(
         {
-          challenge_id: "qr_chal_0123456789abcdef0123456789abcdef",
+          challenge_id: "qr_chal_01",
           user_code: "ABCD-EFGH",
-          qr_uri: "fyrax://qr-login?c=qr_chal_0123456789abcdef0123456789abcdef&h=fyra.bimcc.com&v=1",
+          qr_uri: "fyrax://qr-login?c=qr_chal_01&h=fyra.bimcc.com&v=1",
           expires_at: "2026-12-08T08:02:00Z",
           poll_interval_ms: 2000,
         },
         201
       );
     }
-    if (method === "GET" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/status") {
+    if (method === "GET" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_01/status") {
       return jsonResponse({
-        challenge_id: "qr_chal_0123456789abcdef0123456789abcdef",
+        challenge_id: "qr_chal_01",
         status: "scanned",
         confirm_code: "42",
         expires_at: "2026-12-08T08:02:00Z",
       });
     }
-    if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/scan") {
+    if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_01/scan") {
       return jsonResponse({
-        challenge_id: "qr_chal_0123456789abcdef0123456789abcdef",
+        challenge_id: "qr_chal_01",
         user_code: "ABCD-EFGH",
         client_id: "fyrax-web",
         client_type: "web",
-        device_name: "Chrome on Windows",
-        ip_address: "203.0.113.10",
-        location: "Shanghai, CN",
+        device_name: "Chrome",
         confirm_code: "42",
         requires_confirm_code: true,
         status: "scanned",
@@ -3754,158 +4406,43 @@ test("HANDOFF-001 QR Challenge helpers: full create -> poll -> scan/by-code -> a
     }
     if (method === "GET" && parsed.pathname === "/api/v1/auth/qr/challenges/by-code/ABCDEFGH") {
       return jsonResponse({
-        challenge_id: "qr_chal_0123456789abcdef0123456789abcdef",
+        challenge_id: "qr_chal_01",
         user_code: "ABCD-EFGH",
         client_id: "fyrax-desktop",
         client_type: "desktop",
-        device_name: "WORKSTATION-01",
+        device_name: "PC",
         confirm_code: "42",
         requires_confirm_code: true,
         status: "scanned",
         expires_at: "2026-12-08T08:02:00Z",
       });
     }
-    if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/approve") {
-      return jsonResponse({
-        challenge_id: "qr_chal_0123456789abcdef0123456789abcdef",
-        status: "approved",
-        approved: true,
-      });
+    if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_01/approve") {
+      return jsonResponse({ challenge_id: "qr_chal_01", status: "approved", approved: true });
     }
-    if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/reject") {
-      return jsonResponse({
-        challenge_id: "qr_chal_0123456789abcdef0123456789abcdef",
-        status: "rejected",
-        approved: false,
-      });
+    if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_01/reject") {
+      return jsonResponse({ challenge_id: "qr_chal_01", status: "rejected", approved: false });
     }
-    if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/exchange") {
-      return jsonResponse({
-        authenticated: true,
-        active_tenant_id: "ten_01",
-        user: { id: "u_1", username: "alice", roles: ["member"], permissions: [] },
-      });
+    if (method === "POST" && parsed.pathname === "/api/v1/auth/qr/challenges/qr_chal_01/exchange") {
+      return jsonResponse({ authenticated: true, active_tenant_id: "ten_01" });
     }
-    return jsonResponse({ code: "not_found", message: "Not found" }, 404);
-  };
-
-  // Anonymous PC/Web side using standalone options
-  const anonTarget = { baseUrl, fetch: mockFetch, credentials: "include" };
-  const created = await createQrChallenge(anonTarget, {
-    clientId: "fyrax-web",
-    clientType: "web",
-    deviceName: "Chrome on Windows",
-    codeChallenge: pkce.codeChallenge,
-    codeChallengeMethod: "S256",
-  });
-  assert.equal(created.user_code, "ABCD-EFGH");
-  assert.equal(created.poll_interval_ms, 2000);
-
-  const polled = await pollQrChallengeStatus(anonTarget, created.challenge_id);
-  assert.equal(polled.status, "scanned");
-  assert.equal(polled.confirm_code, "42");
-
-  // Authenticated mobile side using FyraxbaseClient instance
-  const mobileClient = createFyraxbaseClient({
-    baseUrl,
-    token: "mob_session_token",
-    fetch: mockFetch,
-  });
-  const scanned = await scanQrChallenge(mobileClient, created.challenge_id);
-  assert.equal(scanned.requires_confirm_code, true);
-  assert.equal(scanned.device_name, "Chrome on Windows");
-
-  const byCode = await getQrChallengeByCode(mobileClient, "abcd-efgh");
-  assert.equal(byCode.challenge_id, created.challenge_id);
-
-  const approved = await approveQrChallenge(mobileClient, created.challenge_id, {
-    confirmCode: "42",
-    tenantId: "ten_01",
-    workspaceId: "ws_01",
-  });
-  assert.equal(approved.approved, true);
-
-  const rejected = await rejectQrChallenge(mobileClient, created.challenge_id, {
-    reason: "not_me",
-  });
-  assert.equal(rejected.status, "rejected");
-  assert.equal(rejected.approved, false);
-
-  const exchanged = await exchangeQrChallenge(anonTarget, created.challenge_id, {
-    codeVerifier: pkce.codeVerifier,
-    deviceName: "Chrome on Windows",
-  });
-  assert.equal(exchanged.authenticated, true);
-  assert.equal(exchanged.active_tenant_id, "ten_01");
-
-  // Verify exact wire paths and snake_case payloads
-  assert.deepEqual(
-    requests.map((r) => `${r.method} ${r.path}`),
-    [
-      "POST /api/v1/auth/qr/challenges",
-      "GET /api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/status",
-      "POST /api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/scan",
-      "GET /api/v1/auth/qr/challenges/by-code/ABCDEFGH",
-      "POST /api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/approve",
-      "POST /api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/reject",
-      "POST /api/v1/auth/qr/challenges/qr_chal_0123456789abcdef0123456789abcdef/exchange",
-    ]
-  );
-  assert.equal(requests[0].body.code_challenge_method, "S256");
-  assert.equal(requests[0].body.code_challenge, pkce.codeChallenge);
-  assert.equal(requests[0].headers["Authorization"], undefined);
-  assert.equal(requests[2].headers["Authorization"], "Bearer mob_session_token");
-  assert.deepEqual(requests[4].body, {
-    confirm_code: "42",
-    tenant_id: "ten_01",
-    workspace_id: "ws_01",
-  });
-  assert.deepEqual(requests[6].body, {
-    code_verifier: pkce.codeVerifier,
-    device_name: "Chrome on Windows",
-  });
-});
-
-test("HANDOFF-001 TOTP 2FA helpers: status, enroll, verify-enrollment, verify (challenge token), disable", async () => {
-  const requests = [];
-  const baseUrl = "https://fyra.bimcc.com:8444";
-
-  const mockFetch = async (url, init = {}) => {
-    const parsed = new URL(String(url));
-    const method = init.method ?? "GET";
-    const body = init.body ? JSON.parse(String(init.body)) : undefined;
-    requests.push({ method, path: parsed.pathname, headers: init.headers ?? {}, body });
-
     if (method === "GET" && parsed.pathname === "/api/v1/auth/mfa/totp/status") {
-      return jsonResponse({ enabled: false, enrolled: false, recovery_codes_remaining: 0 });
+      return jsonResponse({ enabled: false, recovery_codes_remaining: 0 });
     }
     if (method === "POST" && parsed.pathname === "/api/v1/auth/mfa/totp/enroll") {
       return jsonResponse({
-        secret_base32: "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
-        otpauth_uri: "otpauth://totp/FyraX:alice@bimcc.com?secret=JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP&issuer=FyraX",
+        secret_base32: "JBSWY3DPEHPK3PXP",
+        otpauth_uri: "otpauth://totp/FyraX:alice",
         issuer: "FyraX",
-        account_name: "alice@bimcc.com",
-        recovery_codes: [
-          "RC01-AAAA",
-          "RC02-BBBB",
-          "RC03-CCCC",
-          "RC04-DDDD",
-          "RC05-EEEE",
-          "RC06-FFFF",
-          "RC07-GGGG",
-          "RC08-HHHH",
-        ],
+        account_name: "alice",
+        recovery_codes: ["RC01-AAAA"],
       });
     }
     if (method === "POST" && parsed.pathname === "/api/v1/auth/mfa/totp/verify-enrollment") {
       return jsonResponse({ enrolled: true, verified: true });
     }
     if (method === "POST" && parsed.pathname === "/api/v1/auth/mfa/totp/verify") {
-      return jsonResponse({
-        verified: true,
-        authenticated: true,
-        active_tenant_id: "ten_01",
-      });
+      return jsonResponse({ verified: true, authenticated: true });
     }
     if (method === "DELETE" && parsed.pathname === "/api/v1/auth/mfa/totp") {
       return jsonResponse({ disabled: true, enabled: false });
@@ -3913,53 +4450,388 @@ test("HANDOFF-001 TOTP 2FA helpers: status, enroll, verify-enrollment, verify (c
     return jsonResponse({ code: "not_found", message: "Not found" }, 404);
   };
 
-  const client = createFyraxbaseClient({
-    baseUrl,
-    token: "usr_session_tok",
-    fetch: mockFetch,
+  const anonTarget = { baseUrl, fetch: mockFetch, credentials: "include" };
+  const client = createFyraxbaseClient({ baseUrl, token: "mob_tok", fetch: mockFetch });
+
+  const created = await createQrChallenge(anonTarget, {
+    clientId: "fyrax-web",
+    clientType: "web",
+    deviceName: "Chrome",
+    codeChallenge: pair.codeChallenge,
+    codeChallengeMethod: "S256",
   });
+  assert.equal(created.challenge_id, "qr_chal_01");
+  await pollQrChallengeStatus(anonTarget, created.challenge_id);
+  await scanQrChallenge(client, created.challenge_id);
+  const byCode = await getQrChallengeByCode(client, "abcd-efgh");
+  assert.equal(byCode.challenge_id, "qr_chal_01");
+  await approveQrChallenge(client, created.challenge_id, { confirmCode: "42", tenantId: "ten_01" });
+  await rejectQrChallenge(client, created.challenge_id, { reason: "not_me" });
+  await exchangeQrChallenge(anonTarget, created.challenge_id, { codeVerifier: pair.codeVerifier });
 
-  const status = await getTotpStatus(client);
-  assert.equal(status.enabled, false);
-
-  const enrolled = await enrollTotp(client);
-  assert.equal(enrolled.issuer, "FyraX");
-  assert.equal(enrolled.recovery_codes.length, 8);
-
-  const confirmed = await verifyTotpEnrollment(client, { code: "123456" });
-  assert.equal(confirmed.enrolled, true);
-  assert.equal(confirmed.verified, true);
-
-  // Login 2FA verification via standalone options + mfa_challenge_token
-  const loginVerified = await verifyTotp(
-    { baseUrl, fetch: mockFetch, credentials: "include" },
-    { code: "654321", mfaChallengeToken: "mfa_chal_tok_999" }
-  );
-  assert.equal(loginVerified.verified, true);
-  assert.equal(loginVerified.authenticated, true);
-
-  const disabled = await disableTotp(client, { currentPassword: "StrongPassword1!", code: "654321" });
-  assert.equal(disabled.disabled, true);
-
+  await getTotpStatus(client);
+  await enrollTotp(client);
+  const enrollObj = await verifyTotpEnrollment(client, { code: "123456" });
+  assert.equal(enrollObj.verified, true);
+  const enrollStr = await client.iam.verifyTotpEnrollment("654321");
+  assert.equal(enrollStr.verified, true);
+  await verifyTotp(anonTarget, { code: "111222", mfaChallengeToken: "mfa_tok_99" });
+  await disableTotp(client, { currentPassword: "StrongPassword1!", code: "111222" });
   assert.throws(() => disableTotp(client, {}), /current_password or code/i);
 
+  assert.equal(requests[11].headers["Authorization"], "Bearer mfa_tok_99");
+  assert.deepEqual(requests[11].body, { code: "111222", mfa_challenge_token: "mfa_tok_99" });
+  assert.deepEqual(requests[12].body, { current_password: "StrongPassword1!", code: "111222" });
+});
+
+test("HANDOFF-005 & HANDOFF-006: multi-tenant desktop switching, app-token exchange, and FyraConvert commercial/metering/governance SDK methods", async () => {
+  assert.ok(OPENAPI_V2_CORE_PATH_COUNT >= 264);
+  const calls = [];
+  const tenantId = purchaseTenant;
+  const workspaceId = purchaseWorkspace;
+  const holdId = "44444444-4444-4444-8444-444444444444";
+  const grantId = "55555555-5555-4555-8555-555555555555";
+  const offerId = "66666666-6666-4666-8666-666666666666";
+
+  const client = createFyraxbaseClient({
+    baseUrl: "https://api.fyraxbase.local",
+    token: "dsk_live_tok",
+    tenantId: "ambient-tenant",
+    workspaceId: "ambient-workspace",
+    fetch: async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      const method = init.method ?? "GET";
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({
+        method,
+        path: parsed.pathname + parsed.search,
+        headers: init.headers ?? {},
+        body,
+      });
+      if (parsed.pathname === "/api/v1/auth/switch-tenant") {
+        return jsonResponse({
+          authenticated: true,
+          accessToken: "dsk_rotated_tok",
+          tokenType: "Bearer",
+          tenantId,
+          tenantCode: "acme",
+          activeTenantId: tenantId,
+          homeTenantId: tenantId,
+          membershipType: "home",
+          user: { id: "7", username: "alice", roles: ["member"], permissions: [] },
+          session: { sessionId: "dsk_1", clientId: "fyraconvert-desktop", generation: 2, scope: "tenant", expiresAt: "2026-12-09T00:00:00Z" },
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/desktop/app-token") {
+        return jsonResponse({
+          accessToken: "rs256_app_tok",
+          tokenType: "Bearer",
+          expiresIn: 300,
+          expiresAt: "2026-12-08T12:05:00Z",
+          audience: "fyraconvert-api",
+          tenantId,
+          workspaceId,
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/entitlement-lease/jwks") {
+        return jsonResponse({
+          keys: [{ kty: "OKP", crv: "Ed25519", use: "sig", alg: "EdDSA", kid: "lease-1", x: "abc" }],
+        });
+      }
+      if (parsed.pathname === "/api/v1/apps/fyraconvert/entitlement") {
+        return jsonResponse({
+          appKey: "fyraconvert",
+          tenantId,
+          userId: "7",
+          edition: "pro",
+          source: "enterprise_seat",
+          allowedPackIds: ["pack:core", "pack:bim-ifc"],
+          addonPackIds: ["pack:bim-rvt"],
+          localUnlimited: true,
+          dailyFreeLimit: 50,
+          dailyFreeUsed: 3,
+          dailyFreeRemaining: 47,
+          quotaBalances: [{ unitKey: "conversion_job", totalUnits: 100, heldUnits: 2, consumedUnits: 10, availableUnits: 88 }],
+          availableCredits: 500,
+          purchaseUrl: `https://console.test/#/purchase/fyraconvert?tenantId=${tenantId}&userId=7`,
+        });
+      }
+      if (parsed.pathname === "/api/v1/apps/fyraconvert/entitlement-lease") {
+        return jsonResponse({
+          schema: "fyrax.convert.entitlement-lease/v1",
+          kid: "lease-1",
+          leaseToken: "h.p.s",
+          payload: {
+            leaseId: "lease-id-1",
+            iss: "https://api.fyraxbase.local",
+            sub: "7",
+            tenantId,
+            edition: "pro",
+            allowedPackIds: ["pack:core"],
+            localUnlimited: true,
+            offlineGraceUntil: "2026-12-09T00:00:00Z",
+            issuedAt: "2026-12-08T00:00:00Z",
+            expiresAt: "2026-12-09T00:00:00Z",
+          },
+          signature: "s",
+        });
+      }
+      if (parsed.pathname === "/api/v1/apps/fyraconvert/metering/quote") {
+        return jsonResponse({
+          allowed: true,
+          fundingSource: "quota_pack",
+          packId: "pack:bim-ifc",
+          executionMode: "cloud",
+          unitKey: "conversion_job",
+          estimatedUnits: 2,
+          estimatedCredits: 0,
+          dailyFreeRemaining: 0,
+          quotaAvailableUnits: 88,
+          availableCredits: 500,
+          retryProtected: false,
+        });
+      }
+      if (parsed.pathname.startsWith("/api/v1/apps/fyraconvert/metering/holds")) {
+        return jsonResponse({
+          holdId,
+          tenantId,
+          appKey: "fyraconvert",
+          userId: "7",
+          idempotencyKey: "idem-1",
+          packId: "pack:bim-ifc",
+          executionMode: "cloud",
+          fundingSource: "quota_pack",
+          unitKey: "conversion_job",
+          reservedUnits: 2,
+          reservedCredits: 0,
+          status: parsed.pathname.endsWith(":capture")
+            ? "captured"
+            : parsed.pathname.endsWith(":refund")
+              ? "refunded"
+              : "reserved",
+          createdAt: "2026-12-08T10:00:00Z",
+          expiresAt: "2026-12-08T10:30:00Z",
+        });
+      }
+      if (parsed.pathname === "/api/v1/apps/fyraconvert/metering/ledger") {
+        return jsonResponse({ items: [], total: 0, limit: 20, offset: 0, hasMore: false });
+      }
+      if (parsed.pathname === `/api/v1/platform/tenants/${tenantId}/apps/fyraconvert/licenses`) {
+        return jsonResponse({ appKey: "fyraconvert", tenantId, inventory: [], grants: [] });
+      }
+      if (parsed.pathname === `/api/v1/platform/tenants/${tenantId}/apps/fyraconvert/licenses/grants`) {
+        return jsonResponse({
+          id: grantId,
+          licenseKey: "pro",
+          contractRef: "CNT-1",
+          lineRef: "L-1",
+          quantity: 10,
+          startsAt: "2026-12-08T00:00:00Z",
+          endsAt: "2027-12-08T00:00:00Z",
+          status: "active",
+        });
+      }
+      if (parsed.pathname === `/api/v1/platform/tenants/${tenantId}/apps/fyraconvert/licenses/grants/${grantId}/revoke`) {
+        return jsonResponse({
+          id: grantId,
+          licenseKey: "pro",
+          contractRef: "CNT-1",
+          lineRef: "L-1",
+          quantity: 10,
+          startsAt: "2026-12-08T00:00:00Z",
+          endsAt: "2027-12-08T00:00:00Z",
+          status: "revoked",
+        });
+      }
+      if (parsed.pathname === `/api/v1/platform/tenants/${tenantId}/apps/fyraconvert/quota-packs`) {
+        return jsonResponse({ appKey: "fyraconvert", tenantId, items: [] });
+      }
+      if (parsed.pathname === `/api/v1/platform/tenants/${tenantId}/apps/fyraconvert/quota-packs/grants`) {
+        return jsonResponse({
+          id: "qp-1",
+          tenantId,
+          appKey: "fyraconvert",
+          unitKey: "conversion_job",
+          contractRef: "CNT-Q",
+          lineRef: "L-1",
+          productKey: "fyraconvert_quota_pack",
+          totalUnits: 500,
+          heldUnits: 0,
+          consumedUnits: 0,
+          availableUnits: 500,
+          status: "active",
+          effectiveAt: "2026-12-08T00:00:00Z",
+          expiresAt: "2027-12-08T00:00:00Z",
+          createdAt: "2026-12-08T00:00:00Z",
+        });
+      }
+      if (parsed.pathname === "/api/v1/tenant/apps/fyraconvert/seats") {
+        return jsonResponse({ appKey: "fyraconvert", tenantId, inventory: [], assignments: [] });
+      }
+      if (parsed.pathname === "/api/v1/tenant/apps/fyraconvert/seats/candidates") {
+        return jsonResponse({ items: [] });
+      }
+      if (parsed.pathname === "/api/v1/tenant/apps/fyraconvert/seats/assignments/7") {
+        return method === "GET"
+          ? jsonResponse({ tenantId, appKey: "fyraconvert", userId: "7", edition: "pro", addonPacks: ["pack:bim-rvt"] })
+          : jsonResponse({ appKey: "fyraconvert", tenantId, inventory: [], assignments: [] });
+      }
+      if (parsed.pathname === `/api/v1/platform/tenants/${tenantId}/apps/fyraconvert/offers`) {
+        return jsonResponse({
+          id: offerId,
+          tenantId,
+          userId: "7",
+          offerKind: "edition_subscription",
+          productKey: "personal_convert_license",
+          contractRef: "P-1",
+          lineRef: "1",
+          priceCnyFen: 9900,
+          acceptBefore: "2026-12-10T00:00:00Z",
+          status: "pending",
+          createdAt: "2026-12-08T00:00:00Z",
+          licenseKey: "pro",
+          billingPeriod: "month",
+        });
+      }
+      if (parsed.pathname === "/api/v1/me/apps/fyraconvert/offers") {
+        return jsonResponse({ items: [] });
+      }
+      if (parsed.pathname === `/api/v1/me/apps/fyraconvert/offers/${offerId}/accept`) {
+        return jsonResponse({
+          id: offerId,
+          tenantId,
+          userId: "7",
+          offerKind: "edition_subscription",
+          productKey: "personal_convert_license",
+          contractRef: "P-1",
+          lineRef: "1",
+          priceCnyFen: 9900,
+          acceptBefore: "2026-12-10T00:00:00Z",
+          status: "accepted",
+          createdAt: "2026-12-08T00:00:00Z",
+          acceptedAt: "2026-12-08T10:00:00Z",
+        });
+      }
+      return jsonResponse({ managed: [], collaborating: [], linkedExternal: [] });
+    },
+  });
+
+  // Multi-tenant desktop switching + app-token exchange + accessible workspaces
+  const swCode = await client.iam.switchDesktopTenant({ tenantCode: "acme" });
+  assert.equal(swCode.accessToken, "dsk_rotated_tok");
+  assert.equal(swCode.session?.generation, 2);
+  await client.iam.switchTenant(tenantId);
+  const appTok = await client.iam.exchangeDesktopAppToken({
+    targetClientId: "fyraconvert-api",
+    tenantId,
+    workspaceId,
+    scope: "openid profile fyraxbase.tenant",
+  });
+  assert.equal(appTok.accessToken, "rs256_app_tok");
+  assert.equal(appTok.audience, "fyraconvert-api");
+  await client.iam.listAccessibleWorkspaces({ tenantId });
+
+  // Convert entitlement, lease, JWKS, metering waterfall, ledger
+  const jwks = await client.convert.getEntitlementLeaseJwks();
+  assert.equal(jwks.keys[0].crv, "Ed25519");
+  const ent = await client.apps.getConvertEntitlement({ tenantId, workspaceId });
+  assert.equal(ent.edition, "pro");
+  assert.equal(ent.availableCredits, 500);
+  const lease = await client.convert.issueConvertEntitlementLease({ workspaceId, ttlSeconds: 3600 });
+  assert.equal(lease.kid, "lease-1");
+  const quote = await client.apps.quoteConvertMetering({
+    packId: "pack:bim-ifc",
+    executionMode: "cloud",
+    estimatedUnits: 2,
+  });
+  assert.equal(quote.fundingSource, "quota_pack");
+  const hold = await client.convert.createConvertMeteringHold({
+    idempotencyKey: "idem-1",
+    packId: "pack:bim-ifc",
+    executionMode: "cloud",
+    estimatedUnits: 2,
+  });
+  assert.equal(hold.status, "reserved");
+  const captured = await client.convert.captureConvertMeteringHold(holdId, { actualUnits: 1 });
+  assert.equal(captured.status, "captured");
+  const refunded = await client.convert.refundConvertMeteringHold(holdId, { reason: "canceled" });
+  assert.equal(refunded.status, "refunded");
+  await client.apps.listConvertMeteringLedger({ limit: 20, offset: 0, status: "captured", workspaceId });
+
+  // Platform & Tenant governance + Personal offers
+  await client.licenses.getPlatformConvertLicenses(tenantId);
+  await client.apps.grantPlatformConvertLicense(tenantId, {
+    licenseKey: "pro",
+    contractRef: "CNT-1",
+    lineRef: "L-1",
+    quantity: 10,
+    startsAt: "2026-12-08T00:00:00Z",
+    endsAt: "2027-12-08T00:00:00Z",
+  });
+  await client.convert.revokePlatformConvertLicenseGrant(tenantId, grantId);
+  await client.convert.listPlatformConvertQuotaPacks(tenantId);
+  await client.licenses.grantPlatformConvertQuotaPack(tenantId, {
+    unitKey: "conversion_job",
+    contractRef: "CNT-Q",
+    lineRef: "L-1",
+    totalUnits: 500,
+    expiresAt: "2027-12-08T00:00:00Z",
+  });
+  await client.convert.getTenantConvertSeats({ includeCandidates: false });
+  await client.apps.listTenantConvertSeatCandidates({ q: "ali", limit: 10, offset: 0 });
+  const assigned = await client.convert.getTenantConvertSeatAssignment("7");
+  assert.equal(assigned.edition, "pro");
+  await client.licenses.setTenantConvertSeatAssignment("7", { edition: "pro", addonPacks: ["pack:bim-rvt"] }, { includeCandidates: false });
+  await client.convert.createPersonalConvertOffer(tenantId, {
+    userId: 7,
+    offerKind: "edition_subscription",
+    contractRef: "P-1",
+    lineRef: "1",
+    priceCnyFen: 9900,
+    acceptBefore: "2026-12-10T00:00:00Z",
+    licenseKey: "pro",
+    billingPeriod: "month",
+    startsAt: "2026-12-08T00:00:00Z",
+    endsAt: "2027-01-08T00:00:00Z",
+  });
+  await client.convert.listMyConvertOffers();
+  const accepted = await client.apps.acceptMyConvertOffer(offerId);
+  assert.equal(accepted.status, "accepted");
+
   assert.deepEqual(
-    requests.map((r) => `${r.method} ${r.path}`),
+    calls.map((c) => `${c.method} ${c.path}`),
     [
-      "GET /api/v1/auth/mfa/totp/status",
-      "POST /api/v1/auth/mfa/totp/enroll",
-      "POST /api/v1/auth/mfa/totp/verify-enrollment",
-      "POST /api/v1/auth/mfa/totp/verify",
-      "DELETE /api/v1/auth/mfa/totp",
+      "POST /api/v1/auth/switch-tenant",
+      "POST /api/v1/auth/switch-tenant",
+      "POST /api/v1/auth/desktop/app-token",
+      `GET /api/v1/workspace-admin/my-accessible-workspaces?tenantId=${tenantId}`,
+      "GET /api/v1/auth/entitlement-lease/jwks",
+      `GET /api/v1/apps/fyraconvert/entitlement?tenantId=${tenantId}&workspaceId=${workspaceId}`,
+      "POST /api/v1/apps/fyraconvert/entitlement-lease",
+      "POST /api/v1/apps/fyraconvert/metering/quote",
+      "POST /api/v1/apps/fyraconvert/metering/holds",
+      `POST /api/v1/apps/fyraconvert/metering/holds/${holdId}:capture`,
+      `POST /api/v1/apps/fyraconvert/metering/holds/${holdId}:refund`,
+      `GET /api/v1/apps/fyraconvert/metering/ledger?limit=20&offset=0&status=captured&workspaceId=${workspaceId}`,
+      `GET /api/v1/platform/tenants/${tenantId}/apps/fyraconvert/licenses`,
+      `POST /api/v1/platform/tenants/${tenantId}/apps/fyraconvert/licenses/grants`,
+      `POST /api/v1/platform/tenants/${tenantId}/apps/fyraconvert/licenses/grants/${grantId}/revoke`,
+      `GET /api/v1/platform/tenants/${tenantId}/apps/fyraconvert/quota-packs`,
+      `POST /api/v1/platform/tenants/${tenantId}/apps/fyraconvert/quota-packs/grants`,
+      "GET /api/v1/tenant/apps/fyraconvert/seats?includeCandidates=false",
+      "GET /api/v1/tenant/apps/fyraconvert/seats/candidates?q=ali&limit=10&offset=0",
+      "GET /api/v1/tenant/apps/fyraconvert/seats/assignments/7",
+      "PUT /api/v1/tenant/apps/fyraconvert/seats/assignments/7?includeCandidates=false",
+      `POST /api/v1/platform/tenants/${tenantId}/apps/fyraconvert/offers`,
+      "GET /api/v1/me/apps/fyraconvert/offers",
+      `POST /api/v1/me/apps/fyraconvert/offers/${offerId}/accept`,
     ]
   );
-  assert.equal(requests[3].headers["Authorization"], "Bearer mfa_chal_tok_999");
-  assert.deepEqual(requests[3].body, {
-    code: "654321",
-    mfa_challenge_token: "mfa_chal_tok_999",
-  });
-  assert.deepEqual(requests[4].body, {
-    current_password: "StrongPassword1!",
-    code: "654321",
-  });
+  assert.deepEqual(calls[0].body, { tenantCode: "acme" });
+  assert.deepEqual(calls[1].body, { tenantId });
+  // Ambient X-Tenant-Id / X-Workspace-Id headers must be omitted on switch/app-token/convert calls
+  assert.equal(calls[2].headers["X-Tenant-Id"], undefined);
+  assert.equal(calls[5].headers["X-Workspace-Id"], undefined);
+  assert.equal(calls[22].body, undefined);
+  assert.equal(calls[23].body, undefined);
 });

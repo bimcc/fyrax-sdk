@@ -1,0 +1,41 @@
+{
+  "items": [
+    {
+      "tenantId": "00000000-0000-0000-0000-000000000123",
+      "tenantCode": "customer-east",
+      "capabilityKey": "shared.storage",
+      "enabled": true,
+      "limits": {
+        "quota": {
+          "mode": "limited",
+          "value": 500,
+          "unit": "GB",
+          "period": "month"
+        },
+        "policy": {
+          "allowCustom": true,
+          "allowPlatformSelection": true,
+          "requiresPurchase": false
+        }
+      },
+      "providerBindings": [
+        {
+          "bindingId": "10000000-0000-4000-8000-000000000001",
+          "providerInstanceId": "20000000-0000-4000-8000-000000000001",
+          "capability": "storage",
+          "bindingMode": "enabled",
+          "providerOwnerScope": "platform",
+          "providerInstanceStatus": "active"
+        }
+      ],
+      "version": 2,
+      "updatedAt": "2026-07-17T12:00:00Z"
+    }
+  ],
+  "pagination": {
+    "limit": 100,
+    "offset": 0,
+    "total": 1,
+    "hasMore": false
+  }
+}

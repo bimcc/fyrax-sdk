@@ -1,5 +1,5 @@
 /**
- * Zero-dependency browser-side bridge for FyraX-Web / FyraXCode Studio iframe integration
+ * Zero-dependency browser-side bridge for FyraBox / FyraXCode Studio iframe integration
  * implementing the canonical `fyra.mfe.v1` postMessage handshake protocol.
  *
  * Security guarantees:
@@ -28,7 +28,7 @@ export interface FyraEmbedInitContext {
 
 export interface FyraEmbedBridgeOptions {
   /**
-   * Explicit list of trusted FyraX-Web / host origins (e.g. ["https://fyra.bimcc.com:8444"]).
+   * Explicit list of trusted FyraBox / host origins (e.g. ["https://fyra.bimcc.com:8444"]).
    * Wildcard "*" is explicitly rejected to prevent cross-origin ticket leakage.
    */
   allowedHostOrigins: string[];
@@ -66,7 +66,7 @@ function normalizeOrigin(raw: string): string | null {
 }
 
 /**
- * Returns true if the current page is loaded inside an iframe (e.g. FyraX-Web or FyraXCode Studio).
+ * Returns true if the current page is loaded inside an iframe (e.g. FyraBox or FyraXCode Studio).
  */
 export function isEmbeddedInFyraBox(): boolean {
   if (typeof window === "undefined") return false;
@@ -85,7 +85,7 @@ export function isEmbeddedInFyraBox(): boolean {
 }
 
 /**
- * Connects an embedded web application to its FyraX-Web / FyraXCode Studio host shell over `fyra.mfe.v1`.
+ * Connects an embedded web application to its FyraBox / FyraXCode host shell over `fyra.mfe.v1`.
  *
  * Typical usage:
  * ```ts

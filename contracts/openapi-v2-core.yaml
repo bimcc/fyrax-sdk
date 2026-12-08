@@ -1,14 +1,14 @@
 openapi: 3.1.0
 info:
-  title: FyraBase v2 Core Control Plane API
+  title: Fyraxbase v2 Core Control Plane API
   version: 2.0.0
   description: >
-    Canonical OpenAPI 3.1.0 contract for FyraBase v2 Core covering the three retained
+    Canonical OpenAPI 3.1.0 contract for Fyraxbase v2 Core covering the three retained
     control-plane kernels: IAM Core, App & Action Registry, and Resource & AI Gateway
     (including F2 streaming timeouts, lease renewal, replay decoupling, and function_tools).
 servers:
   - url: http://localhost:8080
-    description: Local FyraBase v2 Core control plane
+    description: Local Fyraxbase v2 Core control plane
 security:
   - bearerAuth: []
 tags:
@@ -198,6 +198,289 @@ paths:
         "200":
           description: Desktop session revoked
 
+  /api/v1/auth/desktop/app-token:
+    post:
+      tags: [IAM Core]
+      operationId: issueDesktopAppToken
+      summary: Exchange a live desktop dsk_ Bearer session for a short-lived RS256 OIDC access token scoped to a target confidential client
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DesktopAppTokenRequest"
+      responses:
+        "200":
+          description: Short-lived delegated RS256 OIDC access token issued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DesktopAppTokenResponse"
+        "400": { description: Invalid request body, targetClientId, or scope }
+        "401": { description: Live desktop dsk_ Bearer session required }
+        "403": { description: Tenant membership, workspace access, or application capability denied }
+        "503": { description: OIDC token exchange authority unavailable }
+
+  /api/v1/auth/entitlement-lease/jwks:
+    get:
+      tags: [IAM Core]
+      operationId: getEntitlementLeaseJwks
+      summary: Public Ed25519 OKP JWK Set for verifying offline FyraConvert entitlement leases
+      security: []
+      responses:
+        "200":
+          description: Public Ed25519 JWK Set
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntitlementLeaseJWKS"
+        "503": { description: Entitlement lease signer unavailable }
+
+  /api/v1/auth/qr/challenges:
+    post:
+      tags: [IAM Core]
+      operationId: createQrChallenge
+      summary: Create cross-device PKCE QR / 8-char pairing code login challenge
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QRChallengeCreateRequest"
+      responses:
+        "201":
+          description: QR login challenge created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QRChallengeCreateResponse"
+
+  /api/v1/auth/qr/challenges/{id}/status:
+    get:
+      tags: [IAM Core]
+      operationId: getQrChallengeStatus
+      summary: Poll cross-device QR login challenge status
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: QR login challenge status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QRChallengeStatusResponse"
+
+  /api/v1/auth/qr/challenges/{id}/scan:
+    post:
+      tags: [IAM Core]
+      operationId: scanQrChallenge
+      summary: Mark QR login challenge as scanned by authenticated mobile device and generate 2-digit confirm code
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: QR login challenge scanned metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QRChallengeScanResponse"
+
+  /api/v1/auth/qr/challenges/by-code/{userCode}:
+    get:
+      tags: [IAM Core]
+      operationId: scanQrChallengeByCode
+      summary: Look up QR login challenge by 8-char Crockford Base32 pairing code and mark scanned
+      parameters:
+        - name: userCode
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: QR login challenge scanned metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QRChallengeScanResponse"
+
+  /api/v1/auth/qr/challenges/{id}/approve:
+    post:
+      tags: [IAM Core]
+      operationId: approveQrChallenge
+      summary: Approve a scanned QR login challenge as the authenticated mobile user
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QRChallengeApproveRequest"
+      responses:
+        "200":
+          description: QR login challenge approved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QRChallengeDecisionResponse"
+
+  /api/v1/auth/qr/challenges/{id}/reject:
+    post:
+      tags: [IAM Core]
+      operationId: rejectQrChallenge
+      summary: Reject a pending or scanned QR login challenge
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QRChallengeRejectRequest"
+      responses:
+        "200":
+          description: QR login challenge rejected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QRChallengeDecisionResponse"
+
+  /api/v1/auth/qr/challenges/{id}/exchange:
+    post:
+      tags: [IAM Core]
+      operationId: exchangeQrChallenge
+      summary: Exchange an approved QR login challenge with PKCE code_verifier for a Web cookie or Desktop dsk_ session
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QRChallengeExchangeRequest"
+      responses:
+        "200":
+          description: Session issued after atomic single-use PKCE verification
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QRChallengeExchangeResponse"
+
+  /api/v1/auth/mfa/totp/status:
+    get:
+      tags: [IAM Core]
+      operationId: getTotpStatus
+      summary: Get RFC 6238 TOTP 2FA enrollment status and remaining recovery codes count
+      responses:
+        "200":
+          description: TOTP 2FA status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TOTPStatusResponse"
+
+  /api/v1/auth/mfa/totp/enroll:
+    post:
+      tags: [IAM Core]
+      operationId: enrollTotp
+      summary: Stage a new 160-bit RFC 6238 TOTP secret and one-time recovery codes
+      responses:
+        "200":
+          description: Pending TOTP enrollment material
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TOTPEnrollResponse"
+
+  /api/v1/auth/mfa/totp/verify-enrollment:
+    post:
+      tags: [IAM Core]
+      operationId: verifyTotpEnrollment
+      summary: Verify initial TOTP code to activate MFA for the current user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TOTPVerifyEnrollmentRequest"
+      responses:
+        "200":
+          description: TOTP 2FA activated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TOTPVerifyEnrollmentResponse"
+
+  /api/v1/auth/mfa/totp/verify:
+    post:
+      tags: [IAM Core]
+      operationId: verifyTotp
+      summary: Verify TOTP or one-time recovery code for login second factor or authenticated step-up
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TOTPVerifyRequest"
+      responses:
+        "200":
+          description: TOTP verified (issues session in login 2FA flow)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TOTPVerifyResponse"
+
+  /api/v1/auth/mfa/totp:
+    delete:
+      tags: [IAM Core]
+      operationId: disableTotp
+      summary: Disable and delete TOTP 2FA for the current user (requires current password or TOTP code)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TOTPDisableRequest"
+      responses:
+        "200":
+          description: TOTP 2FA disabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TOTPDisableResponse"
+
+  /api/v1/directory/colleagues:
+    get:
+      tags: [IAM Core]
+      operationId: getDirectoryColleagues
+      summary: Read member-safe enterprise colleague directory scoped strictly to caller active tenant
+      responses:
+        "200":
+          description: Tenant-scoped colleague directory snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ColleagueDirectoryResponse"
+
   /api/v1/auth/consumer-context:
     post:
       tags: [IAM Core]
@@ -289,6 +572,12 @@ paths:
       tags: [IAM Core]
       operationId: createPlatformTenant
       summary: Create a tenant
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Reuse the same key and input to replay the original creation receipt.
+          schema: { type: string, minLength: 8, maxLength: 128 }
       requestBody:
         required: true
         content:
@@ -298,6 +587,19 @@ paths:
       responses:
         "201":
           description: Tenant created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatePlatformTenantResponse" }
+        "200":
+          description: Idempotent replay of the original tenant and default authorization
+          headers:
+            X-Fyraxbase-Idempotent-Replay:
+              schema: { type: string, const: "true" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreatePlatformTenantResponse" }
+        "400": { description: Invalid tenant fields or idempotency key }
+        "409": { description: Tenant code already exists or idempotency key was used for different input }
 
   /api/v1/platform/tenants/{tenantCode}:
     put:
@@ -493,9 +795,17 @@ paths:
           in: path
           required: true
           schema: { type: string }
+        - { name: search, in: query, schema: { type: string } }
+        - { name: enabled, in: query, schema: { type: boolean } }
+        - { name: limit, in: query, schema: { type: integer, default: 100 } }
+        - { name: offset, in: query, schema: { type: integer, default: 0 } }
       responses:
         "200":
           description: Tenant capability grants
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantCapabilityGrantList"
 
   /api/v1/platform/tenants/{tenantCode}/grants/{capabilityKey}:
     put:
@@ -520,6 +830,10 @@ paths:
       responses:
         "200":
           description: Tenant capability grant updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantCapabilityGrant"
 
   /api/v1/platform/accounts:
     get:
@@ -892,14 +1206,21 @@ paths:
     get:
       tags: [IAM Core]
       operationId: listWorkspaces
-      summary: List workspaces in current tenant
+      summary: List visible workspaces in the current tenant
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
       responses:
         "200":
           description: Workspace list
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ListResponse"
+                $ref: "#/components/schemas/WorkspaceListResponse"
     post:
       tags: [IAM Core]
       operationId: createWorkspace
@@ -1093,6 +1414,39 @@ paths:
       responses:
         "200":
           description: Workspace role revoked
+
+  /api/v1/workspaces/{id}/apps/{appKey}/resources:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listWorkspaceResourceDeclarations
+      summary: List app resource declaration keys and eligible binding candidates for a workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Declarations from the application's active manifest and their eligible candidates
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkspaceResourceDeclarationList" }
+        "400":
+          description: Invalid workspace or application identifier
+        "401":
+          description: Authentication required
+        "403":
+          description: Tenant workspace management permission required
+        "409":
+          description: Application unavailable in the workspace (workspace_app_not_registered)
+        "500":
+          description: Resource declaration query failed
+        "503":
+          description: Workspace resource binding service unavailable
 
   /api/v1/workspaces/{id}/apps/{appKey}/resources/{declarationKey}:
     get:
@@ -1428,6 +1782,789 @@ paths:
               schema:
                 $ref: "#/components/schemas/OrgUnitMembership"
 
+  /api/v1/platform/tenants/{tenantId}/workspaces/{workspaceId}/apps/fyrafilebox/capacity:
+    get:
+      tags: [App & Action Registry]
+      operationId: getPlatformFileBoxCapacity
+      summary: Read the beneficiary workspace, current FileBox capacity and its latest 20 delivered revisions with platform.grants.read
+      security: [{ bearerAuth: [] }, { platformSessionCookie: [] }]
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: workspaceId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Capacity and contract receipts for the selected tenant and workspace
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileBoxCapacityOverview" }
+        "400": { description: Invalid target or selectors }
+        "401": { description: Authentication required }
+        "403": { description: Platform grant read permission required }
+        "404": { description: Workspace outside the named tenant or missing }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/workspaces/{workspaceId}/apps/fyrafilebox/capacity/grants/lookup:
+    post:
+      tags: [App & Action Registry]
+      operationId: lookupPlatformFileBoxCapacityGrant
+      summary: Read one immutable grant by contract line and version with platform.grants.read
+      description: Read-only lookup across the entire delivery history of the selected active workspace. Contract references are carried in the request body.
+      security: [{ bearerAuth: [] }, { platformSessionCookie: [] }]
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: workspaceId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FileBoxCapacityGrantLookup" }
+      responses:
+        "200":
+          description: Original receipt of the matching revision
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileBoxCapacityGrant" }
+        "400": { description: Invalid selectors or lookup fields }
+        "401": { description: Authentication required }
+        "403": { description: Platform grant read permission required }
+        "404": { description: No matching grant in this active tenant and workspace }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/workspaces/{workspaceId}/apps/fyrafilebox/capacity/grants:
+    post:
+      tags: [App & Action Registry]
+      operationId: deliverFileBoxCapacity
+      summary: Deliver one signed capacity contract line revision with platform.grants.write
+      security: [{ bearerAuth: [] }, { platformSessionCookie: [] }]
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: workspaceId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FileBoxCapacityDeliveryInput" }
+      responses:
+        "200":
+          description: Immutable receipt for the signed revision, also returned on identical replay
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileBoxCapacityGrant" }
+        "400": { description: Invalid target or contract terms }
+        "401": { description: Authentication required }
+        "403": { description: Platform grant write permission required }
+        "404": { description: Workspace outside the named tenant or missing }
+        "409": { description: The contract line belongs to another product or workspace or this revision already has different terms }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/apps/fyrafilebox/workspaces/{workspaceId}/capacity:
+    get:
+      tags: [App & Action Registry]
+      operationId: getFileBoxCapacity
+      summary: Resolve FileBox capacity for the active tenant session and authorized files module in the selected workspace
+      security: [{ tenantSessionCookie: [], consumerClientBasic: [] }]
+      parameters:
+        - { name: workspaceId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Current effective quota for this workspace. Legacy space mode uses each space's configured limit.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileBoxCapacityDecision" }
+        "400": { description: Invalid target or selectors }
+        "401": { description: Active tenant session and confidential client credentials required }
+        "403": { description: Wrong client, application module unavailable to caller or workspace access denied }
+        "404": { description: Workspace unavailable }
+        "503": { description: Application admission or entitlement authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/{appKey}/editor-seats:
+    get:
+      tags: [App & Action Registry]
+      operationId: getPlatformEditorSeatPool
+      summary: Read contract lines and aggregate seat counts with platform.grants.read
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: appKey, in: path, required: true, schema: { type: string, enum: [fyrachron] } }
+      responses:
+        "200":
+          description: Editor seat information
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformEditorSeatPool" }
+        "400": { description: Invalid input }
+        "401": { description: Authentication required }
+        "403": { description: Required scope or permission missing }
+        "404": { description: Tenant or grant not found }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/{appKey}/editor-seats/grants:
+    post:
+      tags: [App & Action Registry]
+      operationId: deliverEditorSeats
+      summary: Fulfil an immutable signed contract line with platform.grants.write; identical deliveries are idempotent
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: appKey, in: path, required: true, schema: { type: string, enum: [fyrachron] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EditorSeatDeliveryInput" }
+      responses:
+        "200":
+          description: Editor seat information
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EditorSeatGrant" }
+        "400": { description: Invalid input }
+        "401": { description: Authentication required }
+        "403": { description: Required scope or permission missing }
+        "404": { description: Tenant or grant not found }
+        "409": { description: The signed contract line was already delivered for another product or with different terms }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/{appKey}/editor-seats/grants/{grantId}/revoke:
+    post:
+      tags: [App & Action Registry]
+      operationId: revokeEditorSeatGrant
+      summary: Revoke one delivered contract line with platform.grants.write
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: appKey, in: path, required: true, schema: { type: string, enum: [fyrachron] } }
+        - { name: grantId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Editor seat information
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EditorSeatGrant" }
+        "400": { description: Invalid input }
+        "401": { description: Authentication required }
+        "403": { description: Required scope or permission missing }
+        "404": { description: Tenant or grant not found }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/{appKey}/editor-seats/installation/activate:
+    post:
+      tags: [App & Action Registry]
+      operationId: activateEditorSeatInstallation
+      summary: Approve a contracted tenant application installation with fyraxbase.operations.provision
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: appKey, in: path, required: true, schema: { type: string, enum: [fyrachron] } }
+      responses:
+        "200":
+          description: Tenant, application and active installation status on first approval or replay
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EditorSeatInstallationReceipt" }
+        "400": { description: Invalid target }
+        "401": { description: Authentication required }
+        "403": { description: Platform installation permission required }
+        "404": { description: Tenant not found }
+        "409": { description: Contract or admission prerequisites unmet or current installation state prevents activation }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/tenant/apps/{appKey}/editor-seats:
+    get:
+      tags: [App & Action Registry]
+      operationId: getEditorSeatPool
+      summary: Read the authenticated tenant's contract lines, seat counts, assignments and eligible members with fyraxbase.admin.identity.manage
+      parameters:
+        - { name: appKey, in: path, required: true, schema: { type: string, enum: [fyrachron] } }
+        - $ref: "#/components/parameters/SeatPoolIncludeCandidates"
+      responses:
+        "200":
+          description: Editor seat information
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EditorSeatPool" }
+        "400": { description: Invalid input }
+        "401": { description: Authentication required }
+        "403": { description: Required scope or permission missing }
+        "404": { description: Tenant or grant not found }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/tenant/apps/{appKey}/editor-seats/candidates:
+    get:
+      tags: [App & Action Registry]
+      operationId: listEditorSeatCandidates
+      summary: Search eligible members without an active Chron seat in the authenticated tenant
+      description: Requires fyraxbase.admin.identity.manage. Results are ordered by display name, then user ID.
+      parameters:
+        - { name: appKey, in: path, required: true, schema: { type: string, enum: [fyrachron] } }
+        - $ref: "#/components/parameters/SeatCandidateSearch"
+        - $ref: "#/components/parameters/SeatCandidateLimit"
+        - $ref: "#/components/parameters/SeatCandidateOffset"
+      responses:
+        "200":
+          description: Matching candidate page
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeatCandidatePage" }
+        "400": { description: Invalid target, filter or pagination }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "404": { description: Tenant not found }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/tenant/apps/{appKey}/editor-seats/assignments/{userId}:
+    put:
+      tags: [App & Action Registry]
+      operationId: setEditorSeatAssignment
+      summary: Assign or release a seat for a member of the authenticated tenant with fyraxbase.admin.identity.manage
+      parameters:
+        - { name: appKey, in: path, required: true, schema: { type: string, enum: [fyrachron] } }
+        - { name: userId, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/SeatPoolIncludeCandidates"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EditorSeatAssignmentInput" }
+      responses:
+        "200":
+          description: Editor seat information
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EditorSeatPool" }
+        "400": { description: Invalid input }
+        "401": { description: Authentication required }
+        "403": { description: Required scope or permission missing }
+        "404": { description: Tenant or grant not found }
+        "409": { description: Contract line conflict or seat assignment unavailable }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/apps/{appKey}/editor-seat:
+    get:
+      tags: [App & Action Registry]
+      operationId: checkMyEditorSeat
+      summary: Explain the authenticated user's editor-seat eligibility for create and write operations; project permissions are independently required
+      parameters:
+        - { name: appKey, in: path, required: true, schema: { type: string, enum: [fyrachron] } }
+      responses:
+        "200":
+          description: Decision for the current user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EditorSeatDecision" }
+        "400": { description: Invalid input }
+        "401": { description: Authentication required }
+        "403": { description: Required scope or permission missing }
+        "404": { description: Tenant or grant not found }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/fyraxcode/studio-seats:
+    get:
+      tags: [App & Action Registry]
+      operationId: getPlatformXCodeSeatPool
+      summary: Read Studio contracts and occupancy by license with platform.grants.read
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Contract lines and aggregate inventory
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PlatformXCodeSeatPool" }
+        "400": { description: Invalid target or request }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "404": { description: Tenant or grant not found }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/fyraxcode/studio-seats/grants:
+    post:
+      tags: [App & Action Registry]
+      operationId: deliverXCodeSeats
+      summary: Deliver a signed Studio contract line with platform.grants.write
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/XCodeSeatDeliveryInput" }
+      responses:
+        "200":
+          description: Original or replayed contract line
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/XCodeSeatGrant" }
+        "400": { description: Invalid target or request }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "404": { description: Tenant or grant not found }
+        "409": { description: The signed contract line was already delivered for another product or with different terms }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/fyraxcode/studio-seats/grants/{grantId}/revoke:
+    post:
+      tags: [App & Action Registry]
+      operationId: revokeXCodeSeatGrant
+      summary: Revoke a Studio contract line with platform.grants.write
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: grantId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Revoked contract line
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/XCodeSeatGrant" }
+        "400": { description: Invalid target or request }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "404": { description: Tenant or grant not found }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/fyraxcode/studio-seats/installation/activate:
+    post:
+      tags: [App & Action Registry]
+      operationId: activateXCodeSeatInstallation
+      summary: Approve the first Studio installation with fyraxbase.operations.provision
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Minimal receipt for first approval or replay
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/XCodeSeatInstallationReceipt" }
+        "400": { description: Invalid target or request }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "404": { description: Tenant or grant not found }
+        "409": { description: Active base contract and application admission required or current installation state prevents approval }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/tenant/apps/fyraxcode/studio-seats:
+    get:
+      tags: [App & Action Registry]
+      operationId: getXCodeSeatPool
+      summary: Read Studio contracts, inventory and members in the authenticated tenant with fyraxbase.admin.identity.manage
+      parameters:
+        - $ref: "#/components/parameters/SeatPoolIncludeCandidates"
+      responses:
+        "200":
+          description: Tenant inventory and available members
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/XCodeSeatPool" }
+        "400": { description: Invalid target or request }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "404": { description: Tenant or grant not found }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/tenant/apps/fyraxcode/studio-seats/candidates:
+    get:
+      tags: [App & Action Registry]
+      operationId: listXCodeSeatCandidates
+      summary: Search eligible members without an active Studio seat in the authenticated tenant
+      description: Requires fyraxbase.admin.identity.manage. Results are ordered by display name, then user ID.
+      parameters:
+        - $ref: "#/components/parameters/SeatCandidateSearch"
+        - $ref: "#/components/parameters/SeatCandidateLimit"
+        - $ref: "#/components/parameters/SeatCandidateOffset"
+      responses:
+        "200":
+          description: Matching candidate page
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeatCandidatePage" }
+        "400": { description: Invalid filter or pagination }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "404": { description: Tenant not found }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/tenant/apps/fyraxcode/studio-seats/assignments/{userId}:
+    put:
+      tags: [App & Action Registry]
+      operationId: setXCodeSeatAssignment
+      summary: Replace a member's Studio edition and add-ons together with fyraxbase.admin.identity.manage
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/SeatPoolIncludeCandidates"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/XCodeSeatAssignmentInput" }
+      responses:
+        "200":
+          description: Updated tenant inventory and assignments
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/XCodeSeatPool" }
+        "400": { description: Invalid target or request }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "404": { description: Tenant or grant not found }
+        "409": { description: License capacity unavailable or member ineligible }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/apps/fyraxcode/studio-seat:
+    get:
+      tags: [App & Action Registry]
+      operationId: checkMyXCodeSeat
+      summary: Read software capabilities for the authenticated Studio user in their current tenant
+      responses:
+        "200":
+          description: Decision bound to the verified tenant and user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/XCodeSeatDecision" }
+        "400": { description: Invalid target or request }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "404": { description: Tenant or grant not found }
+        "503": { description: Entitlement authority unavailable }
+
+  /api/v1/apps/fyraconvert/entitlement:
+    get:
+      tags: [App & Action Registry]
+      operationId: getConvertEntitlement
+      summary: Read the caller's live FyraConvert commercial entitlement, pack access, daily free allowance, quota balances, and unified credits
+      parameters:
+        - { name: tenantId, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: workspaceId, in: query, required: false, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Resolved FyraConvert entitlement for the authenticated tenant and user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertEntitlement" }
+        "400": { description: Invalid request }
+        "401": { description: Authentication required }
+        "403": { description: Token audience or tenant mismatch }
+        "503": { description: FyraConvert entitlement store unavailable }
+
+  /api/v1/apps/fyraconvert/entitlement-lease:
+    post:
+      tags: [App & Action Registry]
+      operationId: issueConvertEntitlementLease
+      summary: Issue an Ed25519-signed offline entitlement lease clamped to policy, entitlement, and session expiry
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConvertEntitlementLeaseRequest" }
+      responses:
+        "200":
+          description: Signed compact Ed25519 JWS entitlement lease envelope
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertEntitlementLeaseEnvelope" }
+        "400": { description: Invalid request body }
+        "401": { description: Authentication required }
+        "403": { description: Tenant mismatch or remaining entitlement/session duration too short }
+        "503": { description: Entitlement lease authority unavailable }
+
+  /api/v1/apps/fyraconvert/metering/quote:
+    post:
+      tags: [App & Action Registry]
+      operationId: quoteConvertMetering
+      summary: Dry-run FyraConvert funding waterfall (local included, 24h retry protection, daily free, quota packs, unified credits)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConvertMeteringQuoteRequest" }
+      responses:
+        "200":
+          description: Metering quote decision and available balances
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertMeteringQuote" }
+        "400": { description: Invalid metering quote request }
+        "401": { description: Authentication required }
+        "403": { description: Tenant mismatch or invalid token audience }
+        "503": { description: FyraConvert metering store unavailable }
+
+  /api/v1/apps/fyraconvert/metering/holds:
+    post:
+      tags: [App & Action Registry]
+      operationId: createConvertMeteringHold
+      summary: Reserve FyraConvert conversion units or unified credits idempotently before execution
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConvertMeteringHoldRequest" }
+      responses:
+        "200":
+          description: Created or replayed metering hold
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertMeteringHold" }
+        "400": { description: Invalid metering hold request }
+        "401": { description: Authentication required }
+        "402": { description: Insufficient quota pack units or unified credits (includes purchaseUrl) }
+        "403": { description: Pack not licensed or tenant mismatch }
+        "409": { description: Idempotency key conflict }
+        "503": { description: FyraConvert metering store unavailable }
+
+  "/api/v1/apps/fyraconvert/metering/holds/{holdId}:capture":
+    post:
+      tags: [App & Action Registry]
+      operationId: captureConvertMeteringHold
+      summary: Capture a reserved FyraConvert metering hold, release excess reservation, and record 24h retry protection
+      parameters:
+        - { name: holdId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConvertMeteringCaptureRequest" }
+      responses:
+        "200":
+          description: Captured metering hold
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertMeteringHold" }
+        "400": { description: Invalid capture request }
+        "401": { description: Authentication required }
+        "403": { description: Tenant mismatch }
+        "404": { description: Metering hold not found }
+        "409": { description: Metering hold state conflict }
+        "503": { description: FyraConvert metering store unavailable }
+
+  "/api/v1/apps/fyraconvert/metering/holds/{holdId}:refund":
+    post:
+      tags: [App & Action Registry]
+      operationId: refundConvertMeteringHold
+      summary: Refund a reserved FyraConvert metering hold and release 100% of reserved quota or credits
+      parameters:
+        - { name: holdId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConvertMeteringRefundRequest" }
+      responses:
+        "200":
+          description: Refunded metering hold
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertMeteringHold" }
+        "400": { description: Invalid refund request }
+        "401": { description: Authentication required }
+        "403": { description: Tenant mismatch }
+        "404": { description: Metering hold not found }
+        "409": { description: Metering hold state conflict }
+        "503": { description: FyraConvert metering store unavailable }
+
+  /api/v1/apps/fyraconvert/metering/ledger:
+    get:
+      tags: [App & Action Registry]
+      operationId: listConvertMeteringLedger
+      summary: List paginated FyraConvert metering holds for the authenticated user and tenant
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, minimum: 0 } }
+        - { name: status, in: query, required: false, schema: { $ref: "#/components/schemas/ConvertMeteringHoldStatus" } }
+        - { name: workspaceId, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: tenantId, in: query, required: false, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Paginated metering ledger entries
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertMeteringLedgerPage" }
+        "400": { description: Invalid filter or pagination }
+        "401": { description: Authentication required }
+        "403": { description: Tenant mismatch }
+        "503": { description: FyraConvert metering store unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/fyraconvert/licenses:
+    get:
+      tags: [App & Action Registry]
+      operationId: getPlatformConvertLicenses
+      summary: Read FyraConvert commercial license inventory and contract grants for a tenant with platform.grants.read
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Tenant FyraConvert license inventory and grants
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertPlatformLicensePool" }
+        "400": { description: Invalid target or request }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "404": { description: Tenant not found }
+        "503": { description: FyraConvert license authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/fyraconvert/licenses/grants:
+    post:
+      tags: [App & Action Registry]
+      operationId: grantPlatformConvertLicense
+      summary: Deliver a signed FyraConvert edition or pack license contract line with platform.grants.write
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConvertLicenseGrantInput" }
+      responses:
+        "200":
+          description: Delivered or idempotently replayed license grant
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertLicenseGrant" }
+        "400": { description: Invalid license key or contract terms }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "404": { description: Tenant not found }
+        "409": { description: Signed contract line conflict }
+        "503": { description: FyraConvert license authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/fyraconvert/licenses/grants/{grantId}/revoke:
+    post:
+      tags: [App & Action Registry]
+      operationId: revokePlatformConvertLicenseGrant
+      summary: Revoke a delivered FyraConvert license contract line with platform.grants.write
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: grantId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Revoked license grant
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertLicenseGrant" }
+        "400": { description: Invalid target or request }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "404": { description: Tenant or grant not found }
+        "503": { description: FyraConvert license authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/fyraconvert/quota-packs:
+    get:
+      tags: [App & Action Registry]
+      operationId: listPlatformConvertQuotaPacks
+      summary: List FyraConvert conversion quota packs granted to a tenant with platform.grants.read
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Tenant FyraConvert quota packs
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertQuotaPackList" }
+        "400": { description: Invalid target or request }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "404": { description: Tenant not found }
+        "503": { description: FyraConvert quota authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/fyraconvert/quota-packs/grants:
+    post:
+      tags: [App & Action Registry]
+      operationId: grantPlatformConvertQuotaPack
+      summary: Deliver a signed FyraConvert conversion quota pack for a tenant, org unit, or workspace with platform.grants.write
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConvertQuotaPackGrantInput" }
+      responses:
+        "200":
+          description: Delivered or idempotently replayed quota pack
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertQuotaPack" }
+        "400": { description: Invalid quota pack terms or beneficiary }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "404": { description: Tenant or beneficiary not found }
+        "409": { description: Signed contract line conflict }
+        "503": { description: FyraConvert quota authority unavailable }
+
+  /api/v1/tenant/apps/fyraconvert/seats:
+    get:
+      tags: [App & Action Registry]
+      operationId: getTenantConvertSeats
+      summary: Read FyraConvert license inventory, member assignments, and optional candidates in the authenticated tenant
+      parameters:
+        - $ref: "#/components/parameters/SeatPoolIncludeCandidates"
+      responses:
+        "200":
+          description: Tenant FyraConvert seat pool
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertSeatPool" }
+        "400": { description: Invalid request }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "503": { description: FyraConvert seat authority unavailable }
+
+  /api/v1/tenant/apps/fyraconvert/seats/candidates:
+    get:
+      tags: [App & Action Registry]
+      operationId: listTenantConvertSeatCandidates
+      summary: Search eligible tenant members without an assigned FyraConvert seat
+      parameters:
+        - $ref: "#/components/parameters/SeatCandidateSearch"
+        - $ref: "#/components/parameters/SeatCandidateLimit"
+        - $ref: "#/components/parameters/SeatCandidateOffset"
+      responses:
+        "200":
+          description: Matching candidate page
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeatCandidatePage" }
+        "400": { description: Invalid filter or pagination }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "503": { description: FyraConvert seat authority unavailable }
+
+  /api/v1/tenant/apps/fyraconvert/seats/assignments/{userId}:
+    get:
+      tags: [App & Action Registry]
+      operationId: getTenantConvertSeatAssignment
+      summary: Read a member's assigned FyraConvert edition and add-on packs in the authenticated tenant
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: Member FyraConvert seat assignment
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertSeatAssignmentDetail" }
+        "400": { description: Invalid userId }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "503": { description: FyraConvert seat authority unavailable }
+    put:
+      tags: [App & Action Registry]
+      operationId: setTenantConvertSeatAssignment
+      summary: Replace a member's FyraConvert base edition and add-on packs together
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/SeatPoolIncludeCandidates"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConvertSeatAssignmentInput" }
+      responses:
+        "200":
+          description: Updated tenant FyraConvert seat pool
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConvertSeatPool" }
+        "400": { description: Invalid edition or add-on pack selection }
+        "401": { description: Authentication required }
+        "403": { description: Required session scope or permission missing }
+        "409": { description: License capacity unavailable }
+        "503": { description: FyraConvert seat authority unavailable }
+
   /api/v1/apps/current:
     get:
       tags: [App & Action Registry]
@@ -1707,6 +2844,9 @@ paths:
       responses:
         "200":
           description: Provider health report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderHealthReport" }
 
   /api/v1/provider-instances/{id}/test:
     post:
@@ -1858,6 +2998,9 @@ paths:
       responses:
         "200":
           description: Platform provider health report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderHealthReport" }
 
   /api/v1/platform/provider-instances/{id}/test:
     post:
@@ -1994,28 +3137,148 @@ paths:
         "200":
           description: Platform provider bindings list
 
+  /api/v1/platform/tenants/{tenantId}/ai-credits/balance:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getPlatformTenantCreditBalance
+      summary: Read the selected AI credit budget
+      description: Requires a platform principal with platform.usage.read in SaaS mode.
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: appKey, in: query, description: Omit for the shared tenant budget., schema: { type: string, minLength: 1, maxLength: 128 } }
+      responses:
+        "200":
+          description: Credit ledger result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AICreditBalance" }
+        "400": { description: Invalid scope or filter }
+        "401": { description: Login required }
+        "403": { description: Platform scope and platform.usage.read required }
+        "404": { description: Requested tenant or application scope not found }
+        "503": { description: Credit ledger unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/ai-credits/monthly-statement:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getPlatformTenantMonthlyStatement
+      summary: Read the tenant's enterprise postpaid AI usage statement for a UTC month
+      description: Requires platform.usage.read in SaaS mode. Totals cover the entire month independently of pagination. Pending usage is excluded from the payable amount.
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: month, in: query, required: true, schema: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, maximum: 2147483647, default: 0 } }
+      responses:
+        "200":
+          description: Current statement with settled and pending workload rows
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AIMonthlyStatement" }
+        "400": { description: Invalid scope, month or pagination }
+        "401": { description: Login required }
+        "403": { description: Platform scope and platform.usage.read required }
+        "404": { description: Tenant not found }
+        "503": { description: Statement unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/ai-credits/charges:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listPlatformTenantCreditCharges
+      summary: Read the latest 20 prepaid receipts for the selected budget, ordered by reservation time and journal ID descending
+      description: Requires a platform principal with platform.usage.read in SaaS mode.
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: appKey, in: query, description: Omit for the shared tenant budget., schema: { type: string, minLength: 1, maxLength: 128 } }
+      responses:
+        "200":
+          description: Credit ledger result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AICreditChargeList" }
+        "400": { description: Invalid scope or filter }
+        "401": { description: Login required }
+        "403": { description: Platform scope and platform.usage.read required }
+        "404": { description: Requested tenant or application scope not found }
+        "503": { description: Credit ledger unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/ai-credits/charges/{journalId}:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getPlatformTenantCreditCharge
+      summary: Read a workload or direct user chat receipt by ID within the tenant, including requests without a prepaid charge
+      description: Requires a platform principal with platform.usage.read in SaaS mode.
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: journalId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Credit ledger result
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AICreditCharge" }
+        "400": { description: Invalid scope or filter }
+        "401": { description: Login required }
+        "403": { description: Platform scope and platform.usage.read required }
+        "404": { description: Requested tenant or receipt not found }
+        "503": { description: Credit ledger unavailable }
+
+
   /api/v1/platform/usage:
     get:
       tags: [Resource & AI Gateway]
       operationId: listPlatformUsage
-      summary: Read platform-wide resource and AI usage summary
+      summary: Read recorded resource and AI usage across tenants
+      description: Requires a platform principal with platform.usage.read. Provide tenantCode to narrow the report to one tenant.
+      security:
+        - platformSessionCookie: []
+        - bearerAuth: []
+      parameters:
+        - name: tenantCode
+          in: query
+          description: A single nonempty tenant code. Omit the parameter for all tenants.
+          schema: { type: string, minLength: 1 }
+        - $ref: "#/components/parameters/UsageCounterKey"
+        - $ref: "#/components/parameters/UsagePeriodStart"
+        - $ref: "#/components/parameters/UsagePeriodEnd"
+        - $ref: "#/components/parameters/UsagePageLimit"
+        - $ref: "#/components/parameters/UsagePageOffset"
       responses:
         "200":
-          description: Platform usage report
+          $ref: "#/components/responses/PlatformUsageResult"
+        "400": { description: Invalid tenant scope, counter filter or reporting window }
+        "401": { description: Authentication required }
+        "403": { description: Platform scope and platform.usage.read required }
+        "404": { description: The specified tenant was not found }
+        "503": { description: Usage reporting is unavailable }
 
   /api/v1/platform/tenants/{tenantCode}/usage:
     get:
       tags: [Resource & AI Gateway]
       operationId: getTenantUsage
-      summary: Read usage and quota report for a tenant
+      summary: Read recorded resource and AI usage for one tenant
+      description: Requires a platform principal with platform.usage.read. The tenant code in the path selects the reporting scope.
+      security:
+        - platformSessionCookie: []
+        - bearerAuth: []
       parameters:
         - name: tenantCode
           in: path
           required: true
-          schema: { type: string }
+          schema: { type: string, minLength: 1 }
+        - $ref: "#/components/parameters/UsageCounterKey"
+        - $ref: "#/components/parameters/UsagePeriodStart"
+        - $ref: "#/components/parameters/UsagePeriodEnd"
+        - $ref: "#/components/parameters/UsagePageLimit"
+        - $ref: "#/components/parameters/UsagePageOffset"
       responses:
         "200":
-          description: Tenant usage report
+          $ref: "#/components/responses/PlatformUsageResult"
+        "400": { description: Invalid tenant scope, counter filter or reporting window }
+        "401": { description: Authentication required }
+        "403": { description: Platform scope and platform.usage.read required }
+        "404": { description: The specified tenant was not found }
+        "503": { description: Usage reporting is unavailable }
 
   /api/v1/platform/tenants/{tenantCode}/apps/{appKey}/resource-policy:
     get:
@@ -2087,6 +3350,107 @@ paths:
               schema:
                 $ref: "#/components/schemas/TenantAppResourceManagementSummary"
 
+  /api/v1/ai/models:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listUserAIModels
+      summary: List active model deployments available to the signed-in user
+      security: [{ bearerAuth: [] }, { tenantSessionCookie: [] }, { platformSessionCookie: [] }]
+      description: An explicit workspace must be active and visible to the signed-in tenant user. Omit it to use the user's tenant or platform scope.
+      parameters:
+        - { name: workspaceId, in: query, schema: { type: string, format: uuid } }
+        - { name: X-Workspace-Id, in: header, description: Used when workspaceId is omitted., schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Scoped catalog of provider summaries and model deployments
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserAIModelCatalog" }
+        "400": { description: invalid_workspace_id when the selected workspace ID is not a UUID }
+        "401": { description: Authenticated user required }
+        "403":
+          description: ai_workspace_access_denied when the user cannot access the selected workspace. Platform users specifying a workspace also receive this code. Other codes identify unsupported principal scope.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserAIRequestError" }
+        "500": { description: Model catalog unavailable }
+        "503":
+          description: >-
+            ai_workspace_access_unavailable when workspace access cannot be verified.
+            ai_model_policy_unavailable when the configured supply policy cannot be read.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserAIRequestError" }
+
+  /api/v1/ai/chat/completions:
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: createUserAIChatCompletion
+      summary: Run a model from the signed-in user's catalog
+      security: [{ bearerAuth: [] }, { tenantSessionCookie: [] }, { platformSessionCookie: [] }]
+      description: >-
+        Tenant members using platform supply draw on the shared tenant budget when enrolled.
+        Workspace selection takes the first nonempty value from the body, query or header.
+        An explicit workspace must be active and visible to the signed-in tenant user.
+        Omit it to use the user's tenant or platform scope. Workspace authorization precedes admission and provider dispatch.
+      parameters:
+        - { name: workspaceId, in: query, schema: { type: string, format: uuid } }
+        - { name: X-Workspace-Id, in: header, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserAIChatRequest" }
+      responses:
+        "200":
+          description: Completion or streamed completion according to the stream request field
+          headers:
+            X-Fyrax-Billing-Class:
+              schema: { type: string, enum: [platform_billable, byoc_tenant] }
+            X-Fyrax-Usage-Receipt-Id:
+              description: Tenant receipt UUID when admission was recorded. The chat completion ID contains the same UUID without hyphens.
+              required: false
+              schema: { type: string, format: uuid }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserAIChatCompletion" }
+            text/event-stream:
+              schema:
+                type: string
+                description: >-
+                  SSE data frames contain chat.completion.chunk JSON with id, created, model and choices.
+                  choices[].delta can contain role, content, reasoning_content or indexed tool_calls.
+                  The final chunk has finish_reason and prompt_tokens, completion_tokens and total_tokens in usage.
+                  A failure after the stream starts emits an error object with code and message. The terminal data frame is [DONE].
+        "400": { description: "invalid_workspace_id when the selected workspace ID is not a UUID. Other codes identify invalid requests, unsupported tools or token limits." }
+        "401": { description: Authenticated user required }
+        "402":
+          description: ai_model_insufficient_credits. Shared tenant budget cannot cover the reservation. Provider dispatch has not started.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserAIRequestError" }
+        "403":
+          description: ai_workspace_access_denied when the user cannot access the selected workspace. Platform users specifying a workspace also receive this code. Other codes identify denied model access or principal scope.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserAIRequestError" }
+        "404": { description: Requested model or deployment unavailable in the catalog }
+        "409": { description: Ambiguous deployment selector or stale revision }
+        "413": { description: Request body exceeds the gateway limit }
+        "429": { description: Tenant token quota exceeded }
+        "500": { description: Model catalog unavailable }
+        "502": { description: Invalid upstream protocol }
+        "503":
+          description: >-
+            ai_workspace_access_unavailable when workspace access cannot be verified.
+            ai_model_policy_unavailable when the configured supply policy cannot be read.
+            ai_model_credit_ceiling_unavailable when enrolled admission cannot bound the reservation.
+            Other codes distinguish usage gate, provider or executor unavailability.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserAIRequestError" }
+        "504": { description: Upstream timeout }
+
   /api/v1/resources/ai-model-deployments:
     get:
       tags: [Resource & AI Gateway]
@@ -2105,6 +3469,7 @@ paths:
       tags: [Resource & AI Gateway]
       operationId: streamAIModelInference
       summary: "Stream AI model inference over SSE (F2 four-stage timeouts, keepalive comments, lease renewal, function_tools)"
+      description: Platform-supplied workloads with a funded prepaid budget reserve credits before dispatch. An enrolled app budget has priority over its tenant's shared workload budget. The original budget and contracted rate apply to settlement.
       requestBody:
         required: true
         content:
@@ -2118,6 +3483,10 @@ paths:
             text/event-stream:
               schema:
                 type: string
+        "402":
+          description: Payment admission failed before provider dispatch. ai_model_insufficient_credits indicates insufficient credits. ai_model_insufficient_token_pack indicates no eligible pack can fund the full reservation. ai_model_postpaid_contract_inactive indicates no active postpaid contract for the model.
+        "503":
+          description: Gateway unavailable, including ai_model_postpaid_amount_unavailable when no representable upper bound on the postpaid charge can be established before dispatch.
 
   /api/v1/auth/options:
     get:
@@ -2159,7 +3528,7 @@ paths:
     post:
       tags: [IAM Core]
       operationId: sendSmsLoginCode
-      summary: Send a 6-digit FyraBase native SMS verification code for login (anti-enumeration 202 Accepted)
+      summary: Send a 6-digit Fyraxbase native SMS verification code for login (anti-enumeration 202 Accepted)
       responses:
         "202":
           description: Verification code request accepted
@@ -2177,7 +3546,7 @@ paths:
     post:
       tags: [IAM Core]
       operationId: sendSmsPasswordResetCode
-      summary: Send a 6-digit FyraBase native SMS verification code for forgot-password reset
+      summary: Send a 6-digit Fyraxbase native SMS verification code for forgot-password reset
       responses:
         "202":
           description: Password reset SMS code request accepted
@@ -2385,7 +3754,7 @@ paths:
     get:
       tags: [IAM Core]
       operationId: getOidcDiscovery
-      summary: OpenID Connect Discovery 1.0 document for FyraBase IdP
+      summary: OpenID Connect Discovery 1.0 document for Fyraxbase IdP
       responses:
         "200":
           description: Discovery metadata
@@ -2394,7 +3763,7 @@ paths:
     get:
       tags: [IAM Core]
       operationId: getOidcJwks
-      summary: RS256 public JSON Web Key Set for verifying FyraBase OIDC tokens
+      summary: RS256 public JSON Web Key Set for verifying Fyraxbase OIDC tokens
       responses:
         "200":
           description: JWK Set
@@ -2561,7 +3930,7 @@ paths:
     post:
       tags: [App & Action Registry]
       operationId: sendOAuth2ClientTestNotification
-      summary: Trigger an admin-authenticated test notification for an OAuth2 client into FyraX-Web inbox
+      summary: Trigger an admin-authenticated test notification for an OAuth2 client into FyraBox inbox
       parameters:
         - name: clientId
           in: path
@@ -2584,7 +3953,7 @@ paths:
     post:
       tags: [App & Action Registry]
       operationId: pushExternalNotification
-      summary: Push business reminders or approval todos from an external system into FyraX-Web notifications
+      summary: Push business reminders or approval todos from an external system into FyraBox notifications
       requestBody:
         required: true
         content:
@@ -2599,7 +3968,7 @@ paths:
     get:
       tags: [App & Action Registry]
       operationId: listPortalExternalModules
-      summary: List RBAC-filtered external apps and secondary modules visible to current user in FyraX-Web
+      summary: List RBAC-filtered external apps and secondary modules visible to current user in FyraBox
       responses:
         "200":
           description: External apps and modules
@@ -2757,7 +4126,7 @@ paths:
     post:
       tags: [IAM Core]
       operationId: switchActiveTenant
-      summary: Atomically switch the current browser session's active tenant (home or guest) and rotate the HttpOnly tenant cookie
+      summary: Atomically switch the current browser Cookie or desktop dsk_ Bearer session's active tenant (home or guest)
       requestBody:
         required: true
         content:
@@ -2766,7 +4135,7 @@ paths:
               $ref: "#/components/schemas/SwitchTenantRequest"
       responses:
         "200":
-          description: Active tenant switched and session rotated
+          description: Active tenant switched and session rotated (returns accessToken for dsk_ Bearer sessions)
           content:
             application/json:
               schema:
@@ -2970,6 +4339,44 @@ paths:
         "204":
           description: Enterprise org rule deleted
 
+  /api/v1/admin/enterprise-auth/wecom/sync/preview:
+    post:
+      tags: [IAM Core]
+      operationId: previewWeComDirectorySync
+      summary: Preview dry-run reconciliation diff from WeCom directory into FyraBase org units and tenant users
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WeComDirectorySyncRequest"
+      responses:
+        "200":
+          description: Structured WeCom directory sync dry-run plan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WeComDirectorySyncPlan"
+
+  /api/v1/admin/enterprise-auth/wecom/sync/execute:
+    post:
+      tags: [IAM Core]
+      operationId: executeWeComDirectorySync
+      summary: Execute idempotent WeCom directory sync into FyraBase org units, users, and memberships
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/WeComDirectorySyncRequest"
+      responses:
+        "200":
+          description: WeCom directory sync execution summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WeComDirectorySyncResult"
+
   /api/v1/auth/enterprise/{provider}/start:
     get:
       tags: [IAM Core]
@@ -3112,6 +4519,66 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/InvitationCreateResponse"
+        "400":
+          description: Invalid invitation, or invitation_workspace_unavailable when the selected workspace cannot be used
+
+  /api/v1/iam/invitations/workspaces:
+    get:
+      tags: [IAM Core]
+      operationId: listInvitationWorkspaces
+      summary: List active enterprise workspaces available to the invitation form
+      parameters:
+        - name: tenantId
+          in: query
+          description: Target tenant UUID. Required for platform administrators. Tenant administrators are restricted to their current tenant.
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50, minimum: 1, maximum: 100 }
+        - name: offset
+          in: query
+          schema: { type: integer, default: 0, minimum: 0 }
+      responses:
+        "200":
+          description: Workspace names and codes for the selected tenant, ordered by name and code
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationWorkspacesResponse"
+        "400":
+          description: Missing or invalid target tenant UUID
+        "401":
+          description: Authentication required
+        "403":
+          description: Missing invitation administration permission or tenant mismatch
+
+  /api/v1/iam/invitations/roles:
+    get:
+      tags: [IAM Core]
+      operationId: listInvitationRoleOptions
+      summary: List role names and assignment identifiers for the invitation target
+      parameters:
+        - name: tenantId
+          in: query
+          description: Required for platform administrators. Tenant administrators are restricted to their current tenant.
+          schema: { type: string, format: uuid }
+        - name: workspaceId
+          in: query
+          description: Return workspace role options for the selected workspace. Omit to return tenant role options.
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Role options for the specified scope
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InvitationRoleOptionsResponse"
+        "400":
+          description: Missing or invalid target tenant UUID, or invalid workspace UUID
+        "401":
+          description: Authentication required
+        "403":
+          description: Missing invitation administration permission or tenant mismatch
 
   /api/v1/iam/invitations/{id}/revoke:
     post:
@@ -3470,6 +4937,356 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/DeleteWorkspaceExternalLinkResponse"
+
+  /api/v1/platform/tenants/{tenantId}/apps/fyrachron/editor-seat-offers:
+    post:
+      tags: [App & Action Registry]
+      operationId: registerPersonalChronOffer
+      summary: Register signed terms for one personal FyraChron editor seat with platform.grants.write
+      security: [{ platformSessionCookie: [] }]
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PersonalChronOfferRegistration" }
+      responses:
+        "200":
+          description: Registered offer or original receipt on an identical delivery
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalChronOffer" }
+        "400": { description: Invalid terms or scope override }
+        "401": { description: Authentication required }
+        "403": { description: A platform grants writer browser session and trusted origin are required }
+        "404": { description: Personal owner unavailable or feature disabled }
+        "409": { description: Contract line conflict or expired offer }
+        "503": { description: Seat authority unavailable }
+
+  /api/v1/me/apps/fyrachron/editor-seat-offers:
+    get:
+      tags: [App & Action Registry]
+      operationId: listPersonalChronOffers
+      summary: Read the current personal owner's FyraChron offers and subscription history
+      security: [{ tenantSessionCookie: [] }]
+      responses:
+        "200":
+          description: Owner's orders, expired quotes and currently deliverable offers. Closing purchasing retains fulfilled orders only.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalChronOfferList" }
+        "400": { description: Unexpected query or body }
+        "401": { description: Authentication required }
+        "403": { description: A home browser session is required }
+        "404": { description: Personal owner unavailable or purchasing disabled with no order history }
+        "503": { description: Seat authority unavailable }
+
+  /api/v1/me/apps/fyrachron/editor-seat-offers/{offerId}/accept:
+    post:
+      tags: [App & Action Registry]
+      operationId: acceptPersonalChronOffer
+      summary: Confirm one fixed term for the current personal owner or retrieve its original receipt
+      security: [{ tenantSessionCookie: [] }]
+      parameters:
+        - { name: offerId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Confirmed personal seat with its contracted dates and current service status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalChronOffer" }
+        "400": { description: Invalid offer ID or unexpected query or body }
+        "401": { description: Authentication required }
+        "403": { description: A home browser session and trusted origin are required }
+        "404": { description: Personal owner or offer unavailable or purchasing disabled }
+        "409": { description: Offer expired, term already covered or application supply unavailable }
+        "503": { description: Seat authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/fyraxcode/studio-seat-offers:
+    post:
+      tags: [App & Action Registry]
+      operationId: registerPersonalXCodeOffer
+      summary: Register signed terms for one personal FyraXCode Studio seat or module with platform.grants.write
+      security: [{ platformSessionCookie: [] }]
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PersonalXCodeOfferRegistration" }
+      responses:
+        "200":
+          description: Registered offer or original receipt on an identical delivery
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalXCodeOffer" }
+        "400": { description: Invalid terms or scope override }
+        "401": { description: Authentication required }
+        "403": { description: A platform grants writer browser session and trusted origin are required }
+        "404": { description: Personal owner unavailable or feature disabled }
+        "409": { description: Contract line conflict or expired offer }
+        "503": { description: Seat authority unavailable }
+
+  /api/v1/me/apps/fyraxcode/studio-seat-offers:
+    get:
+      tags: [App & Action Registry]
+      operationId: listPersonalXCodeOffers
+      summary: Read the current personal owner's FyraXCode Studio offers and subscription history
+      security: [{ tenantSessionCookie: [] }]
+      responses:
+        "200":
+          description: Owner's orders, expired quotes and current offers and any reason they cannot yet be purchased. Closing purchasing retains fulfilled orders only.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalXCodeOfferList" }
+        "400": { description: Unexpected query or body }
+        "401": { description: Authentication required }
+        "403": { description: A home browser session is required }
+        "404": { description: Personal owner unavailable or purchasing disabled with no order history }
+        "503": { description: Seat authority unavailable }
+
+  /api/v1/me/apps/fyraxcode/studio-seat-offers/{offerId}/accept:
+    post:
+      tags: [App & Action Registry]
+      operationId: acceptPersonalXCodeOffer
+      summary: Confirm one fixed term for the current personal owner or retrieve its original receipt
+      security: [{ tenantSessionCookie: [] }]
+      parameters:
+        - { name: offerId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Confirmed personal seat or module with its contracted dates and current service status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalXCodeOffer" }
+        "400": { description: Invalid offer ID or unexpected query or body }
+        "401": { description: Authentication required }
+        "403": { description: A home browser session and trusted origin are required }
+        "404": { description: Personal owner or offer unavailable or purchasing disabled }
+        "409": { description: Offer expired, overlapping coverage, missing standard seat coverage or unavailable application supply }
+        "503": { description: Seat authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/fyrafilebox/capacity-offers:
+    post:
+      tags: [App & Action Registry]
+      operationId: registerPersonalFileBoxOffer
+      summary: Register signed terms for a personal FyraFileBox workspace capacity subscription with platform.grants.write
+      security: [{ platformSessionCookie: [] }]
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PersonalFileBoxOfferRegistration" }
+      responses:
+        "200":
+          description: Registered offer or original receipt on an identical delivery
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalFileBoxOffer" }
+        "400": { description: Invalid terms or scope override }
+        "401": { description: Authentication required }
+        "403": { description: A platform grants writer browser session and trusted origin are required }
+        "404": { description: Personal owner unavailable or feature disabled }
+        "409": { description: Contract line conflict or expired offer }
+        "503": { description: Capacity authority unavailable }
+
+  /api/v1/me/apps/fyrafilebox/capacity-offers:
+    get:
+      tags: [App & Action Registry]
+      operationId: listPersonalFileBoxOffers
+      summary: Read the current personal owner's FyraFileBox offers and subscription history
+      security: [{ tenantSessionCookie: [] }]
+      responses:
+        "200":
+          description: Owner's orders, expired quotes and current offers and any reason they cannot yet be purchased. Closing purchasing retains fulfilled orders only.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalFileBoxOfferList" }
+        "400": { description: Unexpected query or body }
+        "401": { description: Authentication required }
+        "403": { description: A home browser session is required }
+        "404": { description: Personal owner unavailable or purchasing disabled with no order history }
+        "503": { description: Capacity authority unavailable }
+
+  /api/v1/me/apps/fyrafilebox/capacity-offers/{offerId}/accept:
+    post:
+      tags: [App & Action Registry]
+      operationId: acceptPersonalFileBoxOffer
+      summary: Confirm one fixed term for the current personal owner or retrieve its original receipt
+      security: [{ tenantSessionCookie: [] }]
+      parameters:
+        - { name: offerId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Confirmed workspace capacity with its contracted dates and current subscription status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalFileBoxOffer" }
+        "400": { description: Invalid offer ID or unexpected query or body }
+        "401": { description: Authentication required }
+        "403": { description: A home browser session and trusted origin are required }
+        "404": { description: Personal owner or offer unavailable or purchasing disabled }
+        "409": { description: Offer expired, overlapping capacity coverage or unavailable hosted storage }
+        "503": { description: Capacity authority unavailable }
+
+  /api/v1/platform/tenants/{tenantId}/apps/fyraconvert/offers:
+    post:
+      tags: [App & Action Registry]
+      operationId: createPersonalConvertOffer
+      summary: Register signed terms for one personal FyraConvert edition, pack add-on, conversion quota pack, or credit pack offer with platform.grants.write
+      security: [{ platformSessionCookie: [] }]
+      parameters:
+        - { name: tenantId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PersonalConvertOfferRegistration" }
+      responses:
+        "200":
+          description: Registered offer or idempotently replayed offer receipt
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalConvertOffer" }
+        "400": { description: Invalid offer terms }
+        "401": { description: Authentication required }
+        "403": { description: A platform grants writer browser session and trusted origin are required }
+        "404": { description: Personal owner unavailable or personal Convert offers disabled }
+        "409": { description: Contract line conflict }
+        "503": { description: Personal Convert offer authority unavailable }
+
+  /api/v1/me/apps/fyraconvert/offers:
+    get:
+      tags: [App & Action Registry]
+      operationId: listMyConvertOffers
+      summary: Read the current personal owner's FyraConvert offers and accepted receipts
+      security: [{ tenantSessionCookie: [] }]
+      responses:
+        "200":
+          description: Owner's pending, accepted, and expired FyraConvert offers
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalConvertOfferList" }
+        "400": { description: Unexpected query or body }
+        "401": { description: Authentication required }
+        "403": { description: A home browser session is required }
+        "404": { description: Personal owner unavailable or purchasing disabled with no history }
+        "503": { description: Personal Convert offer authority unavailable }
+
+  /api/v1/me/apps/fyraconvert/offers/{offerId}/accept:
+    post:
+      tags: [App & Action Registry]
+      operationId: acceptMyConvertOffer
+      summary: Confirm one personal FyraConvert offer or idempotently retrieve its accepted receipt
+      security: [{ tenantSessionCookie: [] }]
+      parameters:
+        - { name: offerId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Accepted personal FyraConvert offer receipt
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalConvertOffer" }
+        "400": { description: Invalid offer ID or unexpected query or body }
+        "401": { description: Authentication required }
+        "403": { description: A home browser session and trusted origin are required }
+        "404": { description: Personal owner or offer unavailable or purchasing disabled }
+        "409": { description: Offer expired or overlapping edition coverage }
+        "503": { description: Personal Convert offer authority unavailable }
+
+  /api/v1/me/token-pack-offers:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listPersonalTokenPackOffers
+      security: [{ tenantSessionCookie: [] }]
+      summary: Read the current personal space owner's AI chat offers, orders and balances
+      responses:
+        "200":
+          description: The signed-in owner's orders and offers. When purchasing is disabled, only fulfilled orders and their balances are returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/PersonalTokenPackOffer" }
+        "400": { description: Unexpected query or body }
+        "401": { description: Authentication required }
+        "403": { description: A home browser session is required }
+        "404": { description: Personal account inaccessible or purchasing disabled with no fulfilled orders }
+        "503": { description: Procurement service unavailable }
+  /api/v1/me/token-pack-offers/{offerId}/accept:
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: acceptPersonalTokenPackOffer
+      security: [{ tenantSessionCookie: [] }]
+      summary: Accept the current individual's signed offer and deliver the personal chat pack once
+      parameters:
+        - { name: offerId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Fulfilled order with the original resource pack identifier and acceptance time
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PersonalTokenPackOffer" }
+        "400": { description: Invalid identifier or unexpected query or body }
+        "401": { description: Authentication required }
+        "403": { description: A trusted browser session is required }
+        "404": { description: Offer inaccessible or personal purchasing disabled }
+        "409": { description: Acceptance deadline passed }
+        "503": { description: Procurement service unavailable }
+  /api/v1/workspaces/{id}/token-pack-offers:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: listWorkspaceTokenPackOffers
+      security: [{ tenantSessionCookie: [] }]
+      summary: Read signed offers and fulfilled orders delegated to the current workspace member
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Offers and orders for the signed-in member in this workspace
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/WorkspaceTokenPackOffer" }
+        "400": { description: Invalid workspace identifier }
+        "401": { description: Authentication required }
+        "403": { description: Tenant session required }
+        "404": { description: Workspace inaccessible or feature unavailable }
+        "503": { description: Procurement service unavailable }
+  /api/v1/workspaces/{id}/token-pack-offers/{offerId}/accept:
+    post:
+      tags: [Resource & AI Gateway]
+      operationId: acceptWorkspaceTokenPackOffer
+      security: [{ tenantSessionCookie: [] }]
+      summary: Accept a signed offer for the member's independent workspace and receive the original order on retry
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: offerId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Fulfilled workspace offer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkspaceTokenPackOffer" }
+        "400": { description: Invalid identifier or unexpected request body }
+        "401": { description: Authentication required }
+        "403": { description: Tenant session required }
+        "404": { description: Offer inaccessible or feature unavailable }
+        "409": { description: Offer has expired }
+        "503": { description: Procurement service unavailable }
 
   /api/v1/workspaces/{id}/scoped-invitations:
     get:
@@ -3881,12 +5698,529 @@ paths:
                 $ref: "#/components/schemas/OrgUnitAppPublishingEntry"
 
 components:
+  parameters:
+    SeatPoolIncludeCandidates:
+      in: query
+      name: includeCandidates
+      description: Set to false to return an empty candidates array while retaining current assignments and inventory. Use the candidates endpoint for paginated search.
+      schema: { type: boolean, default: true }
+    SeatCandidateSearch:
+      in: query
+      name: q
+      description: Case-insensitive literal substring of display name or username, or an exact numeric user ID. An empty value matches all eligible members.
+      schema: { type: string, maxLength: 128 }
+    SeatCandidateLimit:
+      in: query
+      name: limit
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    SeatCandidateOffset:
+      in: query
+      name: offset
+      schema: { type: integer, minimum: 0, maximum: 2147483647, default: 0 }
+    UsageCounterKey:
+      in: query
+      name: counterKey
+      description: Exact counter key after trimming and lowercasing. Keys are up to 128 bytes and use letters, digits, dots, underscores or hyphens, beginning with a letter or digit.
+      schema: { type: string }
+    UsagePeriodStart:
+      in: query
+      name: periodStart
+      description: Supply both RFC 3339 bounds or omit both for the preceding 30 days. A meter period is included when it starts on or after this bound and ends on or before periodEnd.
+      schema: { type: string, format: date-time }
+    UsagePeriodEnd:
+      in: query
+      name: periodEnd
+      description: End of the reporting window. It must be later than periodStart and at most 366 days after it.
+      schema: { type: string, format: date-time }
+    UsagePageLimit:
+      in: query
+      name: limit
+      description: Maximum number of item rows, independent of summary totals. The service defaults to 100 and caps the effective limit at 200.
+      schema: { type: integer, default: 100 }
+    UsagePageOffset:
+      in: query
+      name: offset
+      description: Zero-based offset into the item rows.
+      schema: { type: integer, minimum: 0, default: 0 }
+  responses:
+    PlatformUsageResult:
+      description: Recorded counter values for meter periods contained within the reporting window. Each counter uses its own unit.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/PlatformUsageReport"
   securitySchemes:
+    consumerClientBasic:
+      type: http
+      scheme: basic
+      description: Registered confidential FileBox v3 client
+    tenantSessionCookie:
+      type: apiKey
+      in: cookie
+      name: fyraxbase_tenant_token
+    platformSessionCookie:
+      type: apiKey
+      in: cookie
+      name: fyraxbase_platform_token
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
   schemas:
+    PlatformUsageCounter:
+      type: object
+      required: [tenantId, tenantCode, tenantName, tenantStatus, counterKey, periodStart, periodEnd, value, updatedAt]
+      properties:
+        tenantId: { type: string, format: uuid }
+        tenantCode: { type: string }
+        tenantName: { type: string }
+        tenantStatus: { type: string }
+        counterKey: { type: string }
+        periodStart: { type: string, format: date-time }
+        periodEnd: { type: string, format: date-time }
+        value: { type: integer, format: int64 }
+        updatedAt: { type: string, format: date-time }
+    PlatformUsageCounterTotal:
+      type: object
+      required: [counterKey, value]
+      properties:
+        counterKey: { type: string }
+        value: { type: integer, format: int64 }
+    PlatformUsageTenantCounterTotal:
+      type: object
+      required: [tenantId, tenantCode, tenantName, counterKey, value]
+      properties:
+        tenantId: { type: string, format: uuid }
+        tenantCode: { type: string }
+        tenantName: { type: string }
+        counterKey: { type: string }
+        value: { type: integer, format: int64 }
+    AIModelCreditRate:
+      type: object
+      required: [deploymentRef, priceVersion, inputCreditsPerToken, outputCreditsPerToken]
+      properties:
+        deploymentRef: { type: string }
+        priceVersion: { type: string }
+        inputCreditsPerToken: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        outputCreditsPerToken: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    AICreditBalance:
+      type: object
+      required: [tenantId, appKey, enrolled, fundedCredits, heldCredits, spentCredits, availableCredits]
+      properties:
+        tenantId: { type: string, format: uuid }
+        appKey: { type: string, description: Empty for the shared tenant budget. }
+        enrolled: { type: boolean, description: Whether the selected scope has a prepaid credit budget. Token packs are independent. }
+        hasPostpaidContract: { type: boolean, description: The shared tenant payer has at least one signed monthly contract, including historical contracts. }
+        budgetAppKeys: { type: array, items: { type: string }, description: Tenant application keys that have a prepaid budget or signed token pack. }
+        tokenPacks:
+          type: array
+          description: Packs in this payer scope. Includes all unexpired packs, expired packs with outstanding holds, and the ten most recently expired packs without holds.
+          items:
+            type: object
+            required: [packId, contractRef, lineRef, deploymentRef, state, effectiveAt, expiresAt, grantedTokens, heldTokens, spentTokens, availableTokens]
+            not: { required: [beneficiaryWorkspaceId, beneficiaryOrgUnitId] }
+            properties:
+              packId: { type: string, format: uuid }
+              contractRef: { type: string }
+              lineRef: { type: string }
+              beneficiaryWorkspaceId: { type: string, format: uuid, description: Only this workspace may use the pack. Omitted for packs without a workspace restriction. }
+              beneficiaryWorkspaceName: { type: string, description: Display name of the designated workspace when available. }
+              beneficiaryOrgUnitId: { type: string, format: uuid, description: Only direct workspaces of this organization may use the pack. Mutually exclusive with beneficiaryWorkspaceId. }
+              beneficiaryOrgUnitName: { type: string, description: Display name of the designated organization when available. }
+              payerWorkspaceId: { type: string, format: uuid, description: Workspace bearing the cost of its own accepted offer. }
+              payerWorkspaceName: { type: string, description: Current name of the paying workspace when available. }
+              orderedByRef: { type: string, description: Purchaser reference supplied on the signed order when present. }
+              deploymentRef: { type: string }
+              state: { type: string, enum: [active, upcoming, exhausted, expired] }
+              effectiveAt: { type: string, format: date-time }
+              expiresAt: { type: string, format: date-time }
+              grantedTokens: { type: integer, minimum: 1, maximum: 9007199254740991 }
+              heldTokens: { type: integer, minimum: 0, maximum: 9007199254740991 }
+              spentTokens: { type: integer, minimum: 0, maximum: 9007199254740991 }
+              availableTokens: { type: integer, minimum: 0, maximum: 9007199254740991, description: Tokens available for new requests at query time. Zero outside the contract period. }
+        modelPrices:
+          type: array
+          description: Active deployment prices in this budget sorted by deploymentRef. Absent or empty when none are configured.
+          items: { $ref: "#/components/schemas/AIModelCreditRate" }
+        priceVersion: { type: string }
+        creditsPerToken: { type: integer, minimum: 1, maximum: 9007199254740991, description: Default flat rate for this budget when no deployment-specific price is active. }
+        fundedCredits: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        heldCredits: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        spentCredits: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        availableCredits: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    UserAIProviderSummary:
+      type: object
+      required: [providerInstanceId, providerName, providerTypeKey, ownerScope, billingClass, bindingId, modelCount]
+      properties:
+        providerInstanceId: { type: string, format: uuid }
+        providerName: { type: string }
+        providerTypeKey: { type: string }
+        ownerScope: { type: string, enum: [platform, tenant] }
+        billingClass: { type: string, enum: [platform_billable, byoc_tenant] }
+        bindingId: { type: string, format: uuid }
+        modelCount: { type: integer }
+    UserAIModelItem:
+      type: object
+      required: [id, deploymentRef, rawDeploymentRef, bindingId, providerInstanceId, provider, providerName, model, displayName, ownerScope, supplyScope, billingClass, allowPersonalByok, capabilities, maxInputTokens, maxOutputTokens, supportsTools, supportsReasoning, status]
+      properties:
+        id: { type: string }
+        deploymentRef: { type: string }
+        rawDeploymentRef: { type: string }
+        bindingId: { type: string, format: uuid }
+        providerInstanceId: { type: string, format: uuid }
+        provider: { type: string }
+        providerName: { type: string }
+        model: { type: string }
+        displayName: { type: string }
+        ownerScope: { type: string, enum: [platform, tenant] }
+        supplyScope: { type: string, enum: [platform_provided, tenant] }
+        billingClass: { type: string, enum: [platform_billable, byoc_tenant] }
+        allowPersonalByok: { type: boolean }
+        capabilities: { type: array, items: { type: string } }
+        maxInputTokens: { type: integer }
+        maxOutputTokens: { type: integer }
+        supportsTools: { type: boolean }
+        supportsReasoning: { type: boolean }
+        status: { type: string, enum: [active] }
+    UserAIModelCatalog:
+      type: object
+      required: [supplyScope, allowPersonalByok, providers, items]
+      properties:
+        supplyScope: { type: string, enum: [platform_provided, platform_or_tenant, tenant] }
+        allowPersonalByok: { type: boolean }
+        providers: { type: array, items: { $ref: "#/components/schemas/UserAIProviderSummary" } }
+        items: { type: array, items: { $ref: "#/components/schemas/UserAIModelItem" } }
+    UserAIChatUsage:
+      type: object
+      required: [prompt_tokens, completion_tokens, total_tokens]
+      properties:
+        prompt_tokens: { type: integer }
+        completion_tokens: { type: integer }
+        total_tokens: { type: integer }
+    UserAIRequestError:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        details: { type: object, properties: { requestId: { type: string }, request_id: { type: string } } }
+    UserAIChatToolCall:
+      type: object
+      required: [id, type, function]
+      properties:
+        id: { type: string }
+        type: { const: function }
+        function:
+          type: object
+          required: [name, arguments]
+          properties:
+            name: { type: string }
+            arguments: { type: string }
+    UserAIChatRequest:
+      type: object
+      required: [messages]
+      anyOf:
+        - required: [deploymentRef]
+        - required: [model]
+      properties:
+        deploymentRef: { type: string, minLength: 1, description: Composite catalog ID or an unambiguous raw deployment reference. Takes precedence over model. }
+        model: { type: string, minLength: 1, description: Alias for deploymentRef. }
+        workspaceId: { type: string, format: uuid }
+        messages:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [role]
+            properties:
+              role: { type: string, enum: [system, user, assistant, tool] }
+              content:
+                type: [string, array, "null"]
+                items: { type: object, properties: { type: { type: string }, text: { type: string } } }
+              name: { type: string }
+              tool_calls: { type: array, items: { $ref: "#/components/schemas/UserAIChatToolCall" } }
+              tool_call_id: { type: string }
+        tools:
+          type: array
+          items:
+            type: object
+            required: [type, function]
+            properties:
+              type: { const: function }
+              function:
+                type: object
+                required: [name, parameters]
+                properties:
+                  name: { type: string }
+                  description: { type: string }
+                  parameters: { type: object }
+        tool_choice:
+          oneOf:
+            - { type: string, enum: [auto, none, required] }
+            - type: object
+              required: [type, function]
+              properties:
+                type: { const: function }
+                function: { type: object, required: [name], properties: { name: { type: string } } }
+        temperature: { type: number }
+        max_tokens: { type: integer, minimum: 1, maximum: 65536 }
+        maxTokens: { type: integer, minimum: 1, maximum: 65536, description: Must match max_tokens when both are supplied. }
+        stream: { type: boolean, default: false }
+        reasoning_effort: { type: string, enum: [none, minimal, low, medium, high] }
+        response_format:
+          oneOf:
+            - { type: string, enum: [text, json_object] }
+            - { type: object, properties: { type: { type: string, enum: [text, json_object] } } }
+    UserAIChatCompletion:
+      type: object
+      required: [id, object, created, model, choices, usage]
+      properties:
+        id: { type: string, pattern: "^chatcmpl-[0-9a-f]{32}$" }
+        object: { const: chat.completion }
+        created: { type: integer, description: Unix timestamp in seconds. }
+        model: { type: string, description: Composite catalog ID of the selected deployment. }
+        choices:
+          type: array
+          items:
+            type: object
+            required: [index, finish_reason, message]
+            properties:
+              index: { type: integer }
+              finish_reason: { type: string }
+              message:
+                type: object
+                required: [role, content]
+                properties:
+                  role: { const: assistant }
+                  content: { type: [string, "null"] }
+                  reasoning_content: { type: string }
+                  tool_calls: { type: array, items: { $ref: "#/components/schemas/UserAIChatToolCall" } }
+        usage: { $ref: "#/components/schemas/UserAIChatUsage" }
+    AIMonthlyStatement:
+      type: object
+      required: [tenantId, month, currency, totalMicros, settledCount, pendingCount, items, limit, offset]
+      properties:
+        tenantId: { type: string, format: uuid }
+        month: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+        currency: { type: string, enum: [CNY] }
+        totalMicros: { type: string, pattern: '^(0|[1-9][0-9]*)$', description: Sum of all settled amounts for this month in millionths of one yuan. }
+        closedAt: { type: string, format: date-time, description: Closed statement timestamp. Omitted for an open month. }
+        closedBy: { type: string, minLength: 1, description: Authenticated operator who closed this statement. Present with closedAt. }
+        settledCount: { type: integer, minimum: 0 }
+        pendingCount: { type: integer, minimum: 0 }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        offset: { type: integer, minimum: 0 }
+        items:
+          type: array
+          items:
+            type: object
+            required: [journalId, appKey, deploymentRef, contractRef, lineRef, priceVersion, inputMicrosPerToken, outputMicrosPerToken, status, requestedAt]
+            properties:
+              journalId: { type: string, format: uuid }
+              appKey: { type: string }
+              deploymentRef: { type: string }
+              contractRef: { type: string }
+              lineRef: { type: string }
+              priceVersion: { type: string }
+              inputMicrosPerToken: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
+              outputMicrosPerToken: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
+              status: { type: string, enum: [pending, settled] }
+              requestedAt: { type: string, format: date-time }
+              inputTokens: { type: integer, minimum: 0, maximum: 9007199254740991 }
+              outputTokens: { type: integer, minimum: 0, maximum: 9007199254740991 }
+              amountMicros: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
+            allOf:
+              - if: { properties: { status: { const: settled } } }
+                then: { required: [inputTokens, outputTokens, amountMicros] }
+    AICreditCharge:
+      type: object
+      required: [journalId, tenantId, requestAppKey, budgetAppKey, billingClass, state, prepaid, reservedCredits, spentCredits]
+      properties:
+        journalId: { type: string, format: uuid, description: Workload journal ID or user chat receipt ID. }
+        requestKind: { type: string, enum: [workload, user_chat], description: Older responses without this field represent workloads. }
+        tenantId: { type: string, format: uuid }
+        workspaceId: { type: string, format: uuid, description: Actual workspace recorded for this workload when present. }
+        workspaceName: { type: string, description: Display name of the actual workspace when available. }
+        requestAppKey: { type: string, description: Installed application key for a workload. Empty for direct user chat. }
+        budgetAppKey: { type: string, description: Empty for shared funding or an unbudgeted request. Check prepaid and postpaid to distinguish them. }
+        billingClass: { type: string, enum: [platform_billable, byoc_tenant, personal_byok] }
+        state: { type: string, enum: [unbudgeted, reserved, settled, released] }
+        prepaid: { type: boolean, description: A credit budget or a model-specific token pack funded this request. }
+        postpaid:
+          type: object
+          description: Original enterprise monthly contract for a workload. The receipt has prepaid false, zero reservedCredits and null spentCredits.
+          required: [month, contractRef, lineRef, priceVersion, inputMicrosPerToken, outputMicrosPerToken]
+          properties:
+            month: { type: string, pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$' }
+            contractRef: { type: string }
+            lineRef: { type: string }
+            priceVersion: { type: string }
+            inputMicrosPerToken: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
+            outputMicrosPerToken: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
+            amountMicros: { type: string, pattern: '^(0|[1-9][0-9]*)$', description: Settled amount in millionths of one yuan. }
+        tokenPack:
+          type: object
+          description: Token pack used by an application workload or by its personal owner in direct chat. The receipt has zero reservedCredits and null spentCredits.
+          required: [packId, contractRef, lineRef, reservedTokens, spentTokens]
+          not: { required: [beneficiaryWorkspaceId, beneficiaryOrgUnitId] }
+          properties:
+            packId: { type: string, format: uuid }
+            contractRef: { type: string }
+            lineRef: { type: string }
+            beneficiaryWorkspaceId: { type: string, format: uuid, description: Workspace restriction on the pack used for this request. Omitted for unrestricted packs. }
+            beneficiaryWorkspaceName: { type: string, description: Display name of the designated workspace when available. }
+            beneficiaryOrgUnitId: { type: string, format: uuid, description: Beneficiary organization of the selected pack at reservation. Mutually exclusive with beneficiaryWorkspaceId. }
+            beneficiaryOrgUnitName: { type: string, description: Display name of the designated organization when available. }
+            payerUserId: { type: integer, format: int64, minimum: 1, description: Owner paying for a personal chat from their own pack. }
+            payerWorkspaceId: { type: string, format: uuid, description: Workspace bearing the cost of its own accepted offer. }
+            payerWorkspaceName: { type: string, description: Current name of the paying workspace when available. }
+            orderedByRef: { type: string, description: Purchaser reference from the original signed order when present. }
+            reservedTokens: { type: integer, minimum: 1, maximum: 9007199254740991 }
+            spentTokens: { type: [integer, "null"], minimum: 0, maximum: 9007199254740991, description: Null while reserved. Zero for released holds. }
+        deploymentRef: { type: string, description: Model deployment recorded for the request. }
+        priceVersion: { type: string, description: Price version applied when the request reserved credits. }
+        creditsPerToken: { type: integer, minimum: 1, maximum: 9007199254740991, description: Flat rate on a reservation made under the budget default. }
+        inputCreditsPerToken: { type: integer, minimum: 0, maximum: 9007199254740991, description: Input rate on a reservation made under a deployment-specific price. }
+        outputCreditsPerToken: { type: integer, minimum: 0, maximum: 9007199254740991, description: Output rate from the same deployment price version as the input rate. }
+        inputTokens: { type: integer, minimum: 0, maximum: 9007199254740991, description: Confirmed input on a settled charge or on a chat with an overage or manually reconciled usage. }
+        outputTokens: { type: integer, minimum: 0, maximum: 9007199254740991, description: Confirmed output on a settled charge or on a chat with an overage or manually reconciled usage. }
+        overage:
+          description: Prepaid chat usage beyond the original token ceiling. Uses the prices frozen when the request was admitted.
+          type: object
+          required: [state]
+          properties:
+            state: { type: string, enum: [pending, approved, amount_out_of_range] }
+            totalCredits: { type: integer, minimum: 0, maximum: 9007199254740991, description: Total charge for verifiable usage at the original rates. Omitted when the amount exceeds the ledger limit. }
+            additionalCredits: { type: integer, minimum: 0, maximum: 9007199254740991, description: Part of totalCredits above the original reservation. A token overage can require zero additional credits. }
+            authorizationRef: { type: string, minLength: 1, description: Payer authorization reference for the approved charge. }
+            operator: { type: string, minLength: 1, description: Verified operator who executed the authorized settlement. }
+            approvedAt: { type: string, format: date-time }
+          allOf:
+            - if: { properties: { state: { enum: [pending, approved] } } }
+              then: { required: [totalCredits, additionalCredits] }
+            - if: { properties: { state: { const: approved } } }
+              then: { required: [authorizationRef, operator, approvedAt] }
+        reconciliation:
+          description: Present for a direct chat receipt with a recorded operator confirmation of supplier usage. A prepaid receipt remains reserved if the confirmed usage cannot be settled against the original hold.
+          type: object
+          required: [operator, confirmedAt, providerRequestId]
+          properties:
+            operator: { type: string, minLength: 1 }
+            confirmedAt: { type: string, format: date-time }
+            providerRequestId: { type: string, minLength: 1 }
+        reservedCredits: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        spentCredits: { type: [integer, "null"], minimum: 0, maximum: 9007199254740991, description: Final charge. May exceed the reservation after an explicitly approved chat overage. }
+        reservedAt: { type: string, format: date-time }
+        finalizedAt: { type: string, format: date-time }
+    AICreditChargeList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/AICreditCharge" } }
+    PlatformUsageReport:
+      type: object
+      required: [items, summary, window, pagination]
+      properties:
+        items:
+          type: array
+          description: One row per tenant, counter and meter period, aggregated across applications and installations.
+          items: { $ref: "#/components/schemas/PlatformUsageCounter" }
+        summary:
+          type: object
+          required: [tenantCount, counterTotals, tenantCounterTotals, counterTotalsTruncated, tenantCounterTotalsTruncated]
+          properties:
+            tenantCount: { type: integer, minimum: 0, description: Distinct tenants with matching meter rows }
+            counterTotals:
+              type: array
+              maxItems: 200
+              description: Totals grouped by counter key across the report scope. AI token counters are ai_model.tokens.total for platform-billable supply and ai_model.byoc.tokens.total for tenant or personal supply.
+              items: { $ref: "#/components/schemas/PlatformUsageCounterTotal" }
+            tenantCounterTotals:
+              type: array
+              maxItems: 200
+              description: Totals grouped by tenant and counter key, ordered by tenant code and counter key.
+              items: { $ref: "#/components/schemas/PlatformUsageTenantCounterTotal" }
+            counterTotalsTruncated: { type: boolean, description: True when more counter keys matched than are present in counterTotals }
+            tenantCounterTotalsTruncated: { type: boolean, description: True when more tenant and counter groups matched than are present in tenantCounterTotals }
+        window:
+          type: object
+          required: [periodStart, periodEnd]
+          properties:
+            periodStart: { type: string, format: date-time }
+            periodEnd: { type: string, format: date-time }
+        pagination:
+          type: object
+          required: [limit, offset, total, hasMore]
+          properties:
+            limit: { type: integer, minimum: 1, maximum: 200 }
+            offset: { type: integer, minimum: 0 }
+            total: { type: integer, minimum: 0 }
+            hasMore: { type: boolean }
+    FileBoxCapacityGrantLookup:
+      type: object
+      additionalProperties: false
+      required: [contractRef, lineRef, version]
+      properties:
+        contractRef: { type: string, minLength: 1, maxLength: 256 }
+        lineRef: { type: string, minLength: 1, maxLength: 256 }
+        version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+    FileBoxCapacityDeliveryInput:
+      type: object
+      additionalProperties: false
+      required: [contractRef, lineRef, version, quotaBytes, startsAt]
+      properties:
+        contractRef: { type: string, minLength: 1, maxLength: 256 }
+        lineRef: { type: string, minLength: 1, maxLength: 256 }
+        version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        quotaBytes: { type: string, enum: ["0", "100000000000", "500000000000"], description: "Decimal bytes. Zero revokes this line from startsAt." }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+      if: { properties: { quotaBytes: { const: "0" } } }
+      then: { not: { required: [endsAt] } }
+      else: { required: [endsAt] }
+    FileBoxCapacityGrant:
+      type: object
+      additionalProperties: false
+      required: [id, tenantId, workspaceId, contractRef, lineRef, version, quotaBytes, startsAt]
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        workspaceId: { type: string, format: uuid }
+        contractRef: { type: string }
+        lineRef: { type: string }
+        version: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        quotaBytes: { type: string, enum: ["0", "100000000000", "500000000000"] }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+      if: { properties: { quotaBytes: { const: "0" } } }
+      then: { not: { required: [endsAt] } }
+      else: { required: [endsAt] }
+    FileBoxCapacityDecision:
+      type: object
+      additionalProperties: false
+      required: [tenantId, workspaceId, mode]
+      properties:
+        tenantId: { type: string, format: uuid }
+        workspaceId: { type: string, format: uuid }
+        mode: { type: string, enum: [space, workspace] }
+        quotaBytes: { type: string, enum: ["0", "100000000000", "500000000000"] }
+      if: { properties: { mode: { const: workspace } } }
+      then: { required: [quotaBytes] }
+      else: { not: { required: [quotaBytes] } }
+    FileBoxCapacityOverview:
+      type: object
+      additionalProperties: false
+      required: [tenantId, workspaceId, workspaceName, mode, grants]
+      properties:
+        tenantId: { type: string, format: uuid }
+        workspaceId: { type: string, format: uuid }
+        workspaceName: { type: string }
+        mode: { type: string, enum: [space, workspace] }
+        quotaBytes: { type: string, enum: ["0", "100000000000", "500000000000"] }
+        grants: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/FileBoxCapacityGrant" } }
+      if: { properties: { mode: { const: workspace } } }
+      then: { required: [quotaBytes] }
+      else: { not: { required: [quotaBytes] } }
     ListResponse:
       type: object
       properties:
@@ -3986,6 +6320,7 @@ components:
         ownerUserId: { type: integer }
         planCode: { type: string }
         description: { type: string }
+        settings: { type: object, additionalProperties: true }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
     TenantListResponse:
@@ -4032,6 +6367,23 @@ components:
       properties:
         code: { type: string }
         name: { type: string }
+        status: { type: string, enum: [active, pending, suspended] }
+        planCode: { type: string }
+        description: { type: string }
+        settings: { type: object, additionalProperties: true }
+    CreatePlatformTenantResponse:
+      type: object
+      required: [tenant, defaultAuthorization, idempotentReplay]
+      properties:
+        tenant: { $ref: "#/components/schemas/Tenant" }
+        defaultAuthorization:
+          type: object
+          required: [policyKey, policyVersion, capabilityCount]
+          properties:
+            policyKey: { type: string }
+            policyVersion: { type: integer }
+            capabilityCount: { type: integer }
+        idempotentReplay: { type: boolean }
     CreateTeamTenantRequest:
       type: object
       required: [name]
@@ -4063,6 +6415,21 @@ components:
         roles:
           type: array
           items: { type: string }
+    WorkspaceListResponse:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Workspace" }
+        pagination:
+          type: object
+          required: [limit, offset, total, hasMore]
+          properties:
+            limit: { type: integer, minimum: 1, maximum: 200 }
+            offset: { type: integer, minimum: 0 }
+            total: { type: integer, minimum: 0 }
+            hasMore: { type: boolean }
     Workspace:
       type: object
       required: [id, code, name]
@@ -4150,6 +6517,239 @@ components:
         userId: { type: string }
         roleKey: { type: string }
         assignmentId: { type: string }
+    EditorSeatDeliveryInput:
+      type: object
+      additionalProperties: false
+      required: [contractRef, lineRef, quantity, startsAt, endsAt]
+      properties:
+        contractRef: { type: string }
+        lineRef: { type: string }
+        quantity: { type: integer, minimum: 1 }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+    EditorSeatGrant:
+      type: object
+      required: [id, contractRef, lineRef, quantity, startsAt, endsAt, status]
+      properties:
+        id: { type: string, format: uuid }
+        contractRef: { type: string }
+        lineRef: { type: string }
+        quantity: { type: integer, minimum: 1 }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time }
+        status: { type: string, enum: [scheduled, active, expired, revoked] }
+    EditorSeatCandidate:
+      type: object
+      required: [userId, displayName]
+      properties:
+        userId: { type: string }
+        displayName: { type: string }
+    SeatCandidatePage:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/EditorSeatCandidate" } }
+        nextOffset: { type: integer, minimum: 1, maximum: 2147483647, description: Include this offset in the next request with the same search, when present. }
+    EditorSeatAssignment:
+      type: object
+      required: [userId, displayName, grantId]
+      properties:
+        userId: { type: string }
+        displayName: { type: string }
+        grantId: { type: string, format: uuid }
+    EditorSeatAssignmentInput:
+      type: object
+      additionalProperties: false
+      required: [assigned]
+      properties:
+        assigned: { type: boolean }
+    EditorSeatInstallationReceipt:
+      type: object
+      additionalProperties: false
+      required: [tenantId, appKey, installationStatus]
+      properties:
+        tenantId: { type: string, format: uuid }
+        appKey: { type: string, enum: [fyrachron] }
+        installationStatus: { type: string, enum: [active] }
+    PlatformEditorSeatPool:
+      type: object
+      required: [mode, tenantId, appKey, licenseKey, installationStatus, capacity, assigned, available, grants]
+      properties:
+        mode: { type: string, enum: [legacy, managed] }
+        tenantId: { type: string, format: uuid }
+        appKey: { type: string }
+        licenseKey: { type: string, const: editor_seat }
+        installationStatus: { type: string, enum: [active, pending, suspended, revoked, not_installed] }
+        capacity: { type: integer }
+        assigned: { type: integer }
+        available: { type: integer }
+        grants:
+          type: array
+          items: { $ref: "#/components/schemas/EditorSeatGrant" }
+    EditorSeatPool:
+      type: object
+      required: [mode, tenantId, appKey, licenseKey, installationStatus, capacity, assigned, available, grants, assignments, candidates]
+      properties:
+        mode: { type: string, enum: [legacy, managed] }
+        tenantId: { type: string, format: uuid }
+        appKey: { type: string }
+        licenseKey: { type: string, const: editor_seat }
+        installationStatus: { type: string, enum: [active, pending, suspended, revoked, not_installed] }
+        capacity: { type: integer }
+        assigned: { type: integer }
+        available: { type: integer }
+        grants:
+          type: array
+          items: { $ref: "#/components/schemas/EditorSeatGrant" }
+        assignments:
+          type: array
+          items: { $ref: "#/components/schemas/EditorSeatAssignment" }
+        candidates:
+          type: array
+          items: { $ref: "#/components/schemas/EditorSeatCandidate" }
+    EditorSeatDecision:
+      type: object
+      required: [appKey, licenseKey, installationStatus, mode, eligible, reason]
+      properties:
+        appKey: { type: string }
+        licenseKey: { type: string, const: editor_seat }
+        installationStatus: { type: string, enum: [active, pending, suspended, revoked, not_installed] }
+        mode: { type: string, enum: [legacy, managed] }
+        eligible: { type: boolean }
+        reason: { type: string, enum: [legacy_unmanaged, active_seat, not_started, expired, revoked, seat_required, subject_ineligible, installation_inactive] }
+
+    XCodeLicenseKey: { type: string, enum: [standard, advanced, orchestration, migration] }
+    XCodeSeatEdition: { type: string, enum: [none, standard, advanced] }
+    XCodeSeatModule: { type: string, enum: [orchestration, migration] }
+    XCodeSeatDeliveryInput:
+      type: object
+      description: The first recorded Studio contract line switches its tenant to managed mode immediately, including an add-on or a future line. Only an active base seat can license a member. The time window includes startsAt and excludes endsAt, at database microsecond precision.
+      additionalProperties: false
+      required: [licenseKey, contractRef, lineRef, quantity, startsAt, endsAt]
+      properties:
+        licenseKey: { $ref: "#/components/schemas/XCodeLicenseKey" }
+        contractRef: { type: string, minLength: 1, maxLength: 256, description: Source contract reference without surrounding whitespace or control characters }
+        lineRef: { type: string, minLength: 1, maxLength: 256, description: Source line reference without surrounding whitespace or control characters }
+        quantity: { type: integer, minimum: 1, maximum: 2147483647 }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+    XCodeSeatGrant:
+      type: object
+      required: [id, licenseKey, contractRef, lineRef, quantity, startsAt, endsAt, status]
+      properties:
+        id: { type: string, format: uuid }
+        licenseKey: { $ref: "#/components/schemas/XCodeLicenseKey" }
+        contractRef: { type: string }
+        lineRef: { type: string }
+        quantity: { type: integer, minimum: 1 }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        status: { type: string, enum: [scheduled, active, expired, revoked] }
+        revokedAt: { type: string, format: date-time }
+    XCodeSeatInstallationReceipt:
+      type: object
+      additionalProperties: false
+      required: [tenantId, appKey, installationStatus]
+      properties:
+        tenantId: { type: string, format: uuid }
+        appKey: { type: string, const: fyraxcode }
+        installationStatus: { type: string, const: active }
+    XCodeSeatAssignmentInput:
+      type: object
+      description: Replace the complete named assignment. Standard seats may claim either or both add-ons. Advanced includes both modules. Send an empty modules list with advanced or none.
+      additionalProperties: false
+      required: [edition, modules]
+      properties:
+        edition: { $ref: "#/components/schemas/XCodeSeatEdition" }
+        modules: { type: array, uniqueItems: true, maxItems: 2, items: { $ref: "#/components/schemas/XCodeSeatModule" } }
+      if:
+        properties:
+          edition: { enum: [advanced, none] }
+      then:
+        properties:
+          modules: { maxItems: 0 }
+    XCodeSeatAssignment:
+      type: object
+      required: [userId, displayName, edition, modules]
+      properties:
+        userId: { type: string }
+        displayName: { type: string }
+        edition: { $ref: "#/components/schemas/XCodeSeatEdition" }
+        modules: { type: array, uniqueItems: true, maxItems: 2, items: { $ref: "#/components/schemas/XCodeSeatModule" } }
+    XCodeSeatStock:
+      type: object
+      required: [licenseKey, capacity, assigned, available]
+      properties:
+        licenseKey: { $ref: "#/components/schemas/XCodeLicenseKey" }
+        capacity: { type: integer, minimum: 0 }
+        assigned: { type: integer, minimum: 0 }
+        available: { type: integer, minimum: 0 }
+    PlatformXCodeSeatPool:
+      type: object
+      additionalProperties: false
+      required: [tenantId, appKey, mode, installationStatus, inventory, grants]
+      properties:
+        tenantId: { type: string, format: uuid }
+        appKey: { type: string, const: fyraxcode }
+        mode: { type: string, enum: [legacy, managed] }
+        installationStatus: { type: string, enum: [active, pending, suspended, revoked, not_installed] }
+        inventory: { type: array, items: { $ref: "#/components/schemas/XCodeSeatStock" } }
+        grants: { type: array, items: { $ref: "#/components/schemas/XCodeSeatGrant" } }
+    XCodeSeatPool:
+      type: object
+      required: [tenantId, appKey, mode, installationStatus, inventory, grants, assignments, candidates]
+      properties:
+        tenantId: { type: string, format: uuid }
+        appKey: { type: string, const: fyraxcode }
+        mode: { type: string, enum: [legacy, managed] }
+        installationStatus: { type: string, enum: [active, pending, suspended, revoked, not_installed] }
+        inventory: { type: array, items: { $ref: "#/components/schemas/XCodeSeatStock" } }
+        grants: { type: array, items: { $ref: "#/components/schemas/XCodeSeatGrant" } }
+        assignments: { type: array, items: { $ref: "#/components/schemas/XCodeSeatAssignment" } }
+        candidates: { type: array, items: { $ref: "#/components/schemas/EditorSeatCandidate" } }
+    XCodeSeatDecision:
+      type: object
+      description: Compare the response tenant and user with the current business session. Legacy requires no recorded Studio contract line and only legacy_unmanaged preserves prior business access. An add-on or future first line immediately switches to managed mode, which persists after expiration or revocation. Studio callers must independently authorize the project operation.
+      additionalProperties: false
+      required: [tenantId, userId, appKey, mode, edition, installationStatus, reason, design, orchestration, migration]
+      properties:
+        tenantId: { type: string, format: uuid }
+        userId: { type: string }
+        appKey: { type: string, const: fyraxcode }
+        mode: { type: string, enum: [legacy, managed] }
+        edition: { $ref: "#/components/schemas/XCodeSeatEdition" }
+        installationStatus: { type: string, enum: [active, pending, suspended, revoked, not_installed] }
+        reason: { type: string, enum: [subject_ineligible, legacy_unmanaged, installation_inactive, seat_required, not_started, expired, revoked, active_seat] }
+        design: { type: boolean }
+        orchestration: { type: boolean }
+        migration: { type: boolean }
+
+    WorkspaceResourceCandidate:
+      type: object
+      required: [providerBindingId, providerCapability, displayName]
+      properties:
+        providerBindingId: { type: string }
+        providerCapability: { type: string }
+        displayName: { type: string }
+    WorkspaceResourceDeclaration:
+      type: object
+      required: [declarationKey, requiredCapability, candidates]
+      properties:
+        declarationKey:
+          type: string
+          description: Original manifest key used to read or replace this declaration's workspace binding.
+        requiredCapability: { type: string }
+        candidates:
+          type: array
+          items: { $ref: "#/components/schemas/WorkspaceResourceCandidate" }
+    WorkspaceResourceDeclarationList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/WorkspaceResourceDeclaration" }
     ReplaceWorkspaceResourceBindingRequest:
       type: object
       required: [providerBindingId, enabled, expectedVersion]
@@ -4200,6 +6800,47 @@ components:
       required: [expectedUpdatedAt]
       properties:
         expectedUpdatedAt: { type: string }
+    TenantCapabilityProviderBindingReference:
+      type: object
+      required: [bindingId, providerInstanceId, capability, bindingMode, providerOwnerScope, providerInstanceStatus]
+      properties:
+        bindingId: { type: string }
+        providerInstanceId: { type: string }
+        capability: { type: string }
+        bindingMode: { type: string }
+        providerOwnerScope: { type: string }
+        providerInstanceStatus: { type: string }
+    TenantCapabilityGrant:
+      type: object
+      required: [tenantId, tenantCode, capabilityKey, enabled, limits, providerBindings, version, updatedAt]
+      properties:
+        tenantId: { type: string }
+        tenantCode: { type: string }
+        capabilityKey: { type: string }
+        enabled: { type: boolean }
+        limits: { type: object }
+        providerBindings:
+          type: array
+          items:
+            $ref: "#/components/schemas/TenantCapabilityProviderBindingReference"
+        version: { type: integer }
+        updatedAt: { type: string }
+    TenantCapabilityGrantList:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/TenantCapabilityGrant"
+        pagination:
+          type: object
+          required: [limit, offset, total, hasMore]
+          properties:
+            limit: { type: integer }
+            offset: { type: integer }
+            total: { type: integer }
+            hasMore: { type: boolean }
     ReplaceTenantGrantRequest:
       type: object
       required: [expectedVersion, enabled]
@@ -4209,6 +6850,7 @@ components:
         limits: { type: object }
         providerBindingIds:
           type: array
+          description: Replaces the complete binding set. An omitted or empty list removes all bindings.
           items: { type: string }
     CreateOrgStructureRequest:
       type: object
@@ -4260,6 +6902,29 @@ components:
       required: [expectedVersion]
       properties:
         expectedVersion: { type: integer }
+    ProviderHealthDiagnostic:
+      type: object
+      required: [code, severity, message, retryable]
+      properties:
+        code: { type: string }
+        severity: { type: string }
+        message: { type: string }
+        retryable: { type: boolean }
+        occurredAt: { type: string, format: date-time }
+        correlationId: { type: string }
+        details: { type: object, additionalProperties: true }
+    ProviderHealthReport:
+      type: object
+      required: [providerInstanceId, status, diagnostics]
+      properties:
+        providerInstanceId: { type: string }
+        status: { type: string }
+        checkedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        latencyMs: { type: integer, format: int64 }
+        diagnostics:
+          type: array
+          items: { $ref: "#/components/schemas/ProviderHealthDiagnostic" }
     CreateProviderInstanceRequest:
       type: object
       required: [providerTypeKey, name, status, config]
@@ -4911,6 +7576,9 @@ components:
         orgDisplayName: { type: string }
         agentId: { type: string }
         hasCorpSecret: { type: boolean }
+        hasDirectorySyncSecret: { type: boolean }
+        hasCallbackToken: { type: boolean }
+        hasCallbackAesKey: { type: boolean }
         allowLogin: { type: boolean }
         allowAutoRegister: { type: boolean }
         targetTenantId: { type: string }
@@ -4935,6 +7603,9 @@ components:
         orgDisplayName: { type: string }
         agentId: { type: string }
         corpSecret: { type: string }
+        directorySyncSecret: { type: string }
+        callbackToken: { type: string }
+        callbackAesKey: { type: string }
         allowLogin: { type: boolean }
         allowAutoRegister: { type: boolean }
         targetTenantId: { type: string }
@@ -4952,6 +7623,145 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/EnterpriseOrgRule"
+    WeComDirectorySyncRequest:
+      type: object
+      required: [externalOrgId]
+      properties:
+        externalOrgId: { type: string }
+        targetTenantId: { type: string }
+        directorySyncSecretOverride: { type: string }
+        deactivateMissing: { type: boolean }
+    WeComSyncDeptAction:
+      type: object
+      required: [wecomDeptId, wecomParentId, name, code, externalRef, order]
+      properties:
+        wecomDeptId: { type: integer }
+        wecomParentId: { type: integer }
+        name: { type: string }
+        code: { type: string }
+        externalRef: { type: string }
+        order: { type: integer }
+        existingUnitId: { type: string }
+        matchedBy: { type: string }
+        changedFields:
+          type: array
+          items: { type: string }
+    WeComSyncUserAction:
+      type: object
+      required: [wecomUserId, displayName]
+      properties:
+        wecomUserId: { type: string }
+        displayName: { type: string }
+        phone: { type: string }
+        email: { type: string }
+        avatarUrl: { type: string }
+        position: { type: string }
+        departmentIds:
+          type: array
+          items: { type: integer }
+        mainDepartment: { type: integer }
+        existingUserId: { type: integer }
+        username: { type: string }
+        matchedBy: { type: string }
+        changedFields:
+          type: array
+          items: { type: string }
+    WeComSyncMatchedSample:
+      type: object
+      required: [wecomUserId, wecomName, existingUserId, username, displayName, matchedBy, action]
+      properties:
+        wecomUserId: { type: string }
+        wecomName: { type: string }
+        existingUserId: { type: integer }
+        username: { type: string }
+        displayName: { type: string }
+        matchedBy: { type: string }
+        action: { type: string }
+    WeComDirectorySyncPlan:
+      type: object
+      required:
+        - corpId
+        - targetTenantId
+        - degradedMode
+        - warnings
+        - totalDepartments
+        - totalMembers
+        - departmentsToCreate
+        - departmentsToUpdate
+        - usersToCreate
+        - usersToLinkExisting
+        - usersToUpdate
+        - usersToDeactivate
+        - matchedSamples
+      properties:
+        corpId: { type: string }
+        targetTenantId: { type: string }
+        degradedMode: { type: boolean }
+        warnings:
+          type: array
+          items: { type: string }
+        totalDepartments: { type: integer }
+        totalMembers: { type: integer }
+        departmentsToCreate:
+          type: array
+          items:
+            $ref: "#/components/schemas/WeComSyncDeptAction"
+        departmentsToUpdate:
+          type: array
+          items:
+            $ref: "#/components/schemas/WeComSyncDeptAction"
+        usersToCreate:
+          type: array
+          items:
+            $ref: "#/components/schemas/WeComSyncUserAction"
+        usersToLinkExisting:
+          type: array
+          items:
+            $ref: "#/components/schemas/WeComSyncUserAction"
+        usersToUpdate:
+          type: array
+          items:
+            $ref: "#/components/schemas/WeComSyncUserAction"
+        usersToDeactivate:
+          type: array
+          items:
+            $ref: "#/components/schemas/WeComSyncUserAction"
+        matchedSamples:
+          type: array
+          items:
+            $ref: "#/components/schemas/WeComSyncMatchedSample"
+    WeComDirectorySyncResult:
+      type: object
+      required:
+        - corpId
+        - targetTenantId
+        - structureId
+        - structureKey
+        - degradedMode
+        - warnings
+        - departmentsCreated
+        - departmentsUpdated
+        - usersCreated
+        - usersLinkedExisting
+        - usersUpdated
+        - usersDeactivated
+        - membershipsAssigned
+      properties:
+        corpId: { type: string }
+        targetTenantId: { type: string }
+        structureId: { type: string }
+        structureKey: { type: string }
+        degradedMode: { type: boolean }
+        warnings:
+          type: array
+          items: { type: string }
+        departmentsCreated: { type: integer }
+        departmentsUpdated: { type: integer }
+        usersCreated: { type: integer }
+        usersLinkedExisting: { type: integer }
+        usersUpdated: { type: integer }
+        usersDeactivated: { type: integer }
+        membershipsAssigned: { type: integer }
     PublicEnterpriseWeComOrgOption:
       type: object
       required: [orgId, displayName, allowLogin, allowRegister]
@@ -5151,6 +7961,39 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/InvitationRecord"
+    InvitationWorkspacesResponse:
+      type: object
+      required: [items, pagination]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, name, code]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              code: { type: string }
+        pagination:
+          type: object
+          required: [limit, offset, total, hasMore]
+          properties:
+            limit: { type: integer }
+            offset: { type: integer }
+            total: { type: integer }
+            hasMore: { type: boolean }
+    InvitationRoleOptionsResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [value, label]
+            properties:
+              value: { type: string }
+              label: { type: string }
     InvitationCreateRequest:
       type: object
       required: [inviteType]
@@ -5268,16 +8111,30 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/UserTenantMembership"
+    SwitchTenantSessionSummary:
+      type: object
+      properties:
+        sessionId: { type: string }
+        clientId: { type: string }
+        deviceName: { type: string }
+        generation: { type: integer }
+        scope: { type: string, enum: [tenant, platform] }
+        expiresAt: { type: string, format: date-time }
     SwitchTenantRequest:
       type: object
-      required: [tenantId]
+      description: Target tenant selector; provide tenantId, tenantCode, or both.
       properties:
         tenantId: { type: string }
+        tenantCode: { type: string }
     SwitchTenantResponse:
       type: object
       required: [authenticated, activeTenantId, homeTenantId, membershipType, user]
       properties:
         authenticated: { type: boolean }
+        accessToken: { type: string }
+        tokenType: { type: string, enum: [Bearer] }
+        tenantId: { type: string }
+        tenantCode: { type: string }
         activeTenantId: { type: string }
         homeTenantId: { type: string }
         tenantKind:
@@ -5286,7 +8143,45 @@ components:
         user:
           $ref: "#/components/schemas/AuthUser"
         session:
-          $ref: "#/components/schemas/AuthSessionSummary"
+          $ref: "#/components/schemas/SwitchTenantSessionSummary"
+    DesktopAppTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [targetClientId]
+      properties:
+        targetClientId: { type: string }
+        tenantId: { type: string, format: uuid }
+        workspaceId: { type: string }
+        scope: { type: string }
+    DesktopAppTokenResponse:
+      type: object
+      required: [accessToken, tokenType, expiresIn, expiresAt, audience, tenantId]
+      properties:
+        accessToken: { type: string }
+        tokenType: { type: string, enum: [Bearer] }
+        expiresIn: { type: integer, format: int64 }
+        expiresAt: { type: string, format: date-time }
+        audience: { type: string }
+        tenantId: { type: string, format: uuid }
+        workspaceId: { type: string }
+    EntitlementLeaseJWK:
+      type: object
+      required: [kty, crv, use, alg, kid, x]
+      properties:
+        kty: { type: string }
+        crv: { type: string }
+        use: { type: string }
+        alg: { type: string }
+        kid: { type: string }
+        x: { type: string }
+    EntitlementLeaseJWKS:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: "#/components/schemas/EntitlementLeaseJWK"
     TenantGuestMember:
       type: object
       required:
@@ -5585,6 +8480,7 @@ components:
         status: { type: string }
     AppAdminResourceReadiness:
       type: object
+      description: Groups manifest declarations by resource type. Ready means at least one declared operation resolves to a compatible binding in a visible, applicable tenant or published workspace context.
       required: [resourceType, mode, status, source]
       properties:
         resourceType: { type: string }
@@ -6145,6 +9041,164 @@ components:
           items:
             $ref: "#/components/schemas/WorkspaceExternalLink"
         isTenantAdmin: { type: boolean }
+    PersonalChronOfferRegistration:
+      type: object
+      description: Timestamps support microsecond precision. The acceptance deadline may be earlier than the service start and must be at or before its end.
+      additionalProperties: false
+      required: [userId, contractRef, lineRef, billingPeriod, priceCnyFen, startsAt, endsAt, acceptBefore]
+      properties:
+        userId: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        contractRef: { type: string, minLength: 1, maxLength: 256 }
+        lineRef: { type: string, minLength: 1, maxLength: 256 }
+        billingPeriod: { type: string, enum: [month, year] }
+        priceCnyFen: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991, description: Total signed price for one personal seat and one term in CNY fen. }
+        startsAt: { type: string, format: date-time, description: Inclusive UTC start of the service term. }
+        endsAt: { type: string, format: date-time, description: Exclusive UTC end one calendar month or year later with month-end clamping. }
+        acceptBefore: { type: string, format: date-time, description: Exclusive deadline for the owner to confirm. }
+    PersonalChronOffer:
+      type: object
+      required: [offerId, tenantId, userId, contractRef, lineRef, billingPeriod, priceCnyFen, startsAt, endsAt, acceptBefore, status]
+      properties:
+        offerId: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        userId: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        contractRef: { type: string, minLength: 1, maxLength: 256 }
+        lineRef: { type: string, minLength: 1, maxLength: 256 }
+        billingPeriod: { type: string, enum: [month, year] }
+        priceCnyFen: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991, description: Total signed price for one personal seat and one term in CNY fen. }
+        startsAt: { type: string, format: date-time, description: Inclusive UTC start of the service term. }
+        endsAt: { type: string, format: date-time, description: Exclusive UTC end one calendar month or year later with month-end clamping. }
+        acceptBefore: { type: string, format: date-time, description: Exclusive deadline for the owner to confirm. }
+        status: { type: string, enum: [available, fulfilled, expired] }
+        acceptedAt: { type: string, format: date-time }
+        subscriptionStatus: { type: string, enum: [scheduled, active, expired], description: Present on fulfilled orders. }
+    PersonalChronOfferList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/PersonalChronOffer" } }
+    PersonalXCodeOfferRegistration:
+      type: object
+      description: Timestamps support microsecond precision. The acceptance deadline may be earlier than the service start and must be at or before its end.
+      additionalProperties: false
+      required: [userId, contractRef, lineRef, licenseKey, billingPeriod, priceCnyFen, startsAt, endsAt, acceptBefore]
+      properties:
+        userId: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        contractRef: { type: string, minLength: 1, maxLength: 256 }
+        lineRef: { type: string, minLength: 1, maxLength: 256 }
+        licenseKey: { $ref: "#/components/schemas/XCodeLicenseKey" }
+        billingPeriod: { type: string, enum: [month, year] }
+        priceCnyFen: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991, description: Total signed price for one personal seat or module for the full term in CNY fen. }
+        startsAt: { type: string, format: date-time, description: Inclusive UTC start of the service term. }
+        endsAt: { type: string, format: date-time, description: Exclusive UTC end one calendar month or year later with month-end clamping. }
+        acceptBefore: { type: string, format: date-time, description: Exclusive deadline for the owner to confirm. }
+    PersonalXCodeOffer:
+      type: object
+      required: [offerId, tenantId, userId, contractRef, lineRef, licenseKey, billingPeriod, priceCnyFen, startsAt, endsAt, acceptBefore, status]
+      properties:
+        offerId: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        userId: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        contractRef: { type: string, minLength: 1, maxLength: 256 }
+        lineRef: { type: string, minLength: 1, maxLength: 256 }
+        licenseKey: { $ref: "#/components/schemas/XCodeLicenseKey" }
+        billingPeriod: { type: string, enum: [month, year] }
+        priceCnyFen: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991, description: Total signed price for one personal seat or module for the full term in CNY fen. }
+        startsAt: { type: string, format: date-time, description: Inclusive UTC start of the service term. }
+        endsAt: { type: string, format: date-time, description: Exclusive UTC end one calendar month or year later with month-end clamping. }
+        acceptBefore: { type: string, format: date-time, description: Exclusive deadline for the owner to confirm. }
+        status: { type: string, enum: [available, fulfilled, expired] }
+        purchaseBlockReason: { type: string, enum: [term_overlap, standard_required], description: Current impediment to accepting an available quote. }
+        acceptedAt: { type: string, format: date-time }
+        subscriptionStatus: { type: string, enum: [scheduled, active, expired], description: Present on fulfilled orders. }
+    PersonalXCodeOfferList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/PersonalXCodeOffer" } }
+    PersonalFileBoxOfferRegistration:
+      type: object
+      description: Timestamps support microsecond precision. The acceptance deadline may be earlier than the service start and must be at or before its end.
+      additionalProperties: false
+      required: [userId, contractRef, lineRef, workspaceId, quotaBytes, billingPeriod, priceCnyFen, startsAt, endsAt, acceptBefore]
+      properties:
+        userId: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        contractRef: { type: string, minLength: 1, maxLength: 256 }
+        lineRef: { type: string, minLength: 1, maxLength: 256 }
+        workspaceId: { type: string, format: uuid }
+        quotaBytes: { type: string, enum: ["100000000000", "500000000000"], description: Total hosted workspace capacity in decimal bytes. }
+        billingPeriod: { type: string, enum: [month, year] }
+        priceCnyFen: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991, description: Total signed price for the named workspace capacity for the full term in CNY fen. }
+        startsAt: { type: string, format: date-time, description: Inclusive UTC start of the service term. }
+        endsAt: { type: string, format: date-time, description: Exclusive UTC end one calendar month or year later with month-end clamping. }
+        acceptBefore: { type: string, format: date-time, description: Exclusive deadline for the owner to confirm. }
+    PersonalFileBoxOffer:
+      type: object
+      required: [offerId, tenantId, userId, contractRef, lineRef, workspaceId, workspaceName, quotaBytes, billingPeriod, priceCnyFen, startsAt, endsAt, acceptBefore, status]
+      properties:
+        offerId: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        userId: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        contractRef: { type: string, minLength: 1, maxLength: 256 }
+        lineRef: { type: string, minLength: 1, maxLength: 256 }
+        workspaceId: { type: string, format: uuid }
+        workspaceName: { type: string, description: Workspace name recorded on the quote. }
+        quotaBytes: { type: string, enum: ["100000000000", "500000000000"], description: Total hosted workspace capacity in decimal bytes. }
+        billingPeriod: { type: string, enum: [month, year] }
+        priceCnyFen: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991, description: Total signed price for the named workspace capacity for the full term in CNY fen. }
+        startsAt: { type: string, format: date-time, description: Inclusive UTC start of the service term. }
+        endsAt: { type: string, format: date-time, description: Exclusive UTC end one calendar month or year later with month-end clamping. }
+        acceptBefore: { type: string, format: date-time, description: Exclusive deadline for the owner to confirm. }
+        status: { type: string, enum: [available, fulfilled, expired] }
+        purchaseBlockReason: { type: string, enum: [term_overlap], description: Current impediment to accepting an available quote. }
+        acceptedAt: { type: string, format: date-time }
+        subscriptionStatus: { type: string, enum: [scheduled, active, expired], description: Present on fulfilled orders. }
+    PersonalFileBoxOfferList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/PersonalFileBoxOffer" } }
+    PersonalTokenPackOffer:
+      type: object
+      required: [offerId, tenantId, userId, contractRef, lineRef, deploymentRef, tokens, priceCnyFen, effectiveAt, expiresAt, acceptBefore, status, heldTokens, spentTokens, availableTokens]
+      properties:
+        offerId: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid, description: Personal space that owns the order. }
+        userId: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        contractRef: { type: string }
+        lineRef: { type: string }
+        deploymentRef: { type: string }
+        tokens: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        priceCnyFen: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991, description: Total offer price in Chinese yuan fen. }
+        effectiveAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        acceptBefore: { type: string, format: date-time }
+        status: { type: string, enum: [available, fulfilled, expired] }
+        packId: { type: string, format: uuid }
+        acceptedAt: { type: string, format: date-time }
+        heldTokens: { type: integer, format: int64, minimum: 0 }
+        spentTokens: { type: integer, format: int64, minimum: 0 }
+        availableTokens: { type: integer, format: int64, minimum: 0 }
+    WorkspaceTokenPackOffer:
+      type: object
+      required: [offerId, tenantId, workspaceId, delegatedUserId, contractRef, lineRef, deploymentRef, tokens, priceCnyFen, effectiveAt, expiresAt, acceptBefore, status]
+      properties:
+        offerId: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        workspaceId: { type: string, format: uuid, description: Workspace named as payer and sole beneficiary. }
+        delegatedUserId: { type: integer, format: int64, minimum: 1 }
+        contractRef: { type: string }
+        lineRef: { type: string }
+        deploymentRef: { type: string }
+        appKey: { type: string }
+        tokens: { type: integer, format: int64, minimum: 1 }
+        priceCnyFen: { type: integer, format: int64, description: Signed contract price in Chinese yuan fen. }
+        effectiveAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        acceptBefore: { type: string, format: date-time }
+        status: { type: string, enum: [available, expired, fulfilled] }
+        packId: { type: string, format: uuid }
+        acceptedAt: { type: string, format: date-time }
     WorkspaceScopedInvitation:
       type: object
       required:
@@ -6199,3 +9253,688 @@ components:
           $ref: "#/components/schemas/WorkspaceScopedInvitation"
         inviteToken: { type: string }
         invitePath: { type: string }
+    QRChallengeCreateRequest:
+      type: object
+      required:
+        - client_id
+        - client_type
+        - device_name
+        - code_challenge
+        - code_challenge_method
+      properties:
+        client_id: { type: string }
+        client_type:
+          type: string
+          enum: [desktop, web]
+        device_name: { type: string }
+        code_challenge: { type: string }
+        code_challenge_method:
+          type: string
+          enum: [S256]
+        requires_confirm_code: { type: boolean }
+    QRChallengeCreateResponse:
+      type: object
+      required:
+        - challenge_id
+        - user_code
+        - qr_uri
+        - expires_at
+        - poll_interval_ms
+      properties:
+        challenge_id: { type: string }
+        user_code: { type: string }
+        qr_uri: { type: string }
+        expires_at: { type: string, format: date-time }
+        poll_interval_ms: { type: integer }
+    QRChallengeStatusResponse:
+      type: object
+      required:
+        - challenge_id
+        - status
+        - expires_at
+      properties:
+        challenge_id: { type: string }
+        status:
+          type: string
+          enum: [pending, scanned, approved, rejected, expired, consumed]
+        confirm_code: { type: string }
+        expires_at: { type: string, format: date-time }
+    QRChallengeScanResponse:
+      type: object
+      required:
+        - challenge_id
+        - user_code
+        - client_id
+        - client_type
+        - device_name
+        - ip_address
+        - location
+        - confirm_code
+        - requires_confirm_code
+        - status
+        - expires_at
+      properties:
+        challenge_id: { type: string }
+        user_code: { type: string }
+        client_id: { type: string }
+        client_type:
+          type: string
+          enum: [desktop, web]
+        device_name: { type: string }
+        ip_address: { type: string }
+        location: { type: string }
+        confirm_code: { type: string }
+        requires_confirm_code: { type: boolean }
+        status: { type: string }
+        expires_at: { type: string, format: date-time }
+    QRChallengeApproveRequest:
+      type: object
+      properties:
+        confirm_code: { type: string }
+        tenant_id: { type: string }
+        workspace_id: { type: string }
+    QRChallengeRejectRequest:
+      type: object
+      properties:
+        reason: { type: string }
+    QRChallengeDecisionResponse:
+      type: object
+      required:
+        - challenge_id
+        - status
+        - approved
+      properties:
+        challenge_id: { type: string }
+        status: { type: string }
+        approved: { type: boolean }
+    QRChallengeExchangeRequest:
+      type: object
+      required:
+        - code_verifier
+      properties:
+        code_verifier: { type: string }
+        device_name: { type: string }
+    QRChallengeExchangeResponse:
+      type: object
+      required:
+        - authenticated
+      properties:
+        authenticated: { type: boolean }
+        access_token: { type: string }
+        token_type: { type: string }
+        session_id: { type: string }
+        active_tenant_id: { type: string }
+        user: { type: object }
+        session: { type: object }
+    TOTPStatusResponse:
+      type: object
+      required:
+        - enabled
+        - recovery_codes_remaining
+      properties:
+        enabled: { type: boolean }
+        enrolled_at: { type: string, format: date-time }
+        recovery_codes_remaining: { type: integer }
+    TOTPEnrollResponse:
+      type: object
+      required:
+        - secret_base32
+        - otpauth_uri
+        - issuer
+        - account_name
+        - recovery_codes
+      properties:
+        secret_base32: { type: string }
+        otpauth_uri: { type: string }
+        issuer: { type: string }
+        account_name: { type: string }
+        recovery_codes:
+          type: array
+          items: { type: string }
+    TOTPVerifyEnrollmentRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string }
+    TOTPVerifyEnrollmentResponse:
+      type: object
+      required: [enrolled, verified]
+      properties:
+        enrolled: { type: boolean }
+        verified: { type: boolean }
+    TOTPVerifyRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string }
+        challenge_id: { type: string }
+        mfa_challenge_token: { type: string }
+    TOTPVerifyResponse:
+      type: object
+      required: [verified]
+      properties:
+        verified: { type: boolean }
+        authenticated: { type: boolean }
+        active_tenant_id: { type: string }
+        user: { type: object }
+        session: { type: object }
+    TOTPDisableRequest:
+      type: object
+      properties:
+        current_password: { type: string }
+        currentPassword: { type: string }
+        code: { type: string }
+    TOTPDisableResponse:
+      type: object
+      required: [disabled]
+      properties:
+        disabled: { type: boolean }
+    ColleagueDirectoryStructure:
+      type: object
+      required: [id, name, code]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        code: { type: string }
+    ColleagueDirectoryUnit:
+      type: object
+      required: [id, structureId, parentId, code, name, sortOrder, status]
+      properties:
+        id: { type: string }
+        structureId: { type: string }
+        parentId: { type: string }
+        code: { type: string }
+        name: { type: string }
+        sortOrder: { type: integer }
+        status: { type: string }
+    ColleagueDirectoryMember:
+      type: object
+      required: [userId, username, displayName, avatarUrl, title, status, unitIds]
+      properties:
+        userId: { type: string }
+        username: { type: string }
+        displayName: { type: string }
+        avatarUrl: { type: string }
+        title: { type: string }
+        status: { type: string }
+        unitIds:
+          type: array
+          items: { type: string }
+    ColleagueDirectoryMembership:
+      type: object
+      required: [unitId, userId, title, roleLabel, status]
+      properties:
+        unitId: { type: string }
+        userId: { type: string }
+        title: { type: string }
+        roleLabel: { type: string }
+        status: { type: string }
+    ColleagueDirectoryResponse:
+      type: object
+      required: [tenantId, tenantName, structures, units, members, memberships]
+      properties:
+        tenantId: { type: string }
+        tenantName: { type: string }
+        structures:
+          type: array
+          items:
+            $ref: "#/components/schemas/ColleagueDirectoryStructure"
+        units:
+          type: array
+          items:
+            $ref: "#/components/schemas/ColleagueDirectoryUnit"
+        members:
+          type: array
+          items:
+            $ref: "#/components/schemas/ColleagueDirectoryMember"
+        memberships:
+          type: array
+          items:
+            $ref: "#/components/schemas/ColleagueDirectoryMembership"
+    ConvertEdition: { type: string, enum: [none, free, standard, pro, flagship] }
+    ConvertSeatEdition: { type: string, enum: [none, standard, pro, flagship] }
+    ConvertEntitlementSource: { type: string, enum: [free_default, enterprise_seat, personal_subscription] }
+    ConvertExecutionMode: { type: string, enum: [local, cloud] }
+    ConvertFundingSource: { type: string, enum: [local_included, retry_protected, daily_free, quota_pack, credits] }
+    ConvertMeteringHoldStatus: { type: string, enum: [reserved, captured, refunded] }
+    ConvertLicenseGrantStatus: { type: string, enum: [scheduled, active, expired, revoked] }
+    ConvertQuotaPackStatus: { type: string, enum: [upcoming, active, exhausted, expired] }
+    ConvertPersonalOfferKind: { type: string, enum: [edition_subscription, pack_addon, conversion_quota_pack, credit_pack] }
+    ConvertPersonalOfferStatus: { type: string, enum: [pending, accepted, expired] }
+    ConvertQuotaBalanceSummary:
+      type: object
+      required: [unitKey, totalUnits, heldUnits, consumedUnits, availableUnits]
+      properties:
+        unitKey: { type: string }
+        totalUnits: { type: integer, format: int64, minimum: 0 }
+        heldUnits: { type: integer, format: int64, minimum: 0 }
+        consumedUnits: { type: integer, format: int64, minimum: 0 }
+        availableUnits: { type: integer, format: int64, minimum: 0 }
+        earliestExpiry: { type: string, format: date-time }
+    ConvertEntitlement:
+      type: object
+      required:
+        - appKey
+        - tenantId
+        - userId
+        - edition
+        - source
+        - allowedPackIds
+        - addonPackIds
+        - localUnlimited
+        - dailyFreeLimit
+        - dailyFreeUsed
+        - dailyFreeRemaining
+        - quotaBalances
+        - availableCredits
+        - purchaseUrl
+      properties:
+        appKey: { type: string, const: fyraconvert }
+        tenantId: { type: string, format: uuid }
+        userId: { type: string }
+        edition: { $ref: "#/components/schemas/ConvertEdition" }
+        source: { $ref: "#/components/schemas/ConvertEntitlementSource" }
+        allowedPackIds:
+          type: array
+          items: { type: string }
+        addonPackIds:
+          type: array
+          items: { type: string }
+        localUnlimited: { type: boolean }
+        dailyFreeLimit: { type: integer, format: int64, minimum: 0 }
+        dailyFreeUsed: { type: integer, format: int64, minimum: 0 }
+        dailyFreeRemaining: { type: integer, format: int64, minimum: 0 }
+        quotaBalances:
+          type: array
+          items: { $ref: "#/components/schemas/ConvertQuotaBalanceSummary" }
+        availableCredits: { type: integer, format: int64, minimum: 0 }
+        effectiveEndsAt: { type: string, format: date-time }
+        purchaseUrl: { type: string }
+    ConvertEntitlementLeaseRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        tenantId: { type: string, format: uuid }
+        workspaceId: { type: string, format: uuid }
+        ttlSeconds: { type: integer, format: int64, minimum: 1 }
+    ConvertEntitlementLeasePayload:
+      type: object
+      required:
+        - leaseId
+        - iss
+        - sub
+        - tenantId
+        - edition
+        - allowedPackIds
+        - localUnlimited
+        - offlineGraceUntil
+        - issuedAt
+        - expiresAt
+      properties:
+        leaseId: { type: string }
+        iss: { type: string }
+        sub: { type: string }
+        tenantId: { type: string, format: uuid }
+        edition: { $ref: "#/components/schemas/ConvertEdition" }
+        allowedPackIds:
+          type: array
+          items: { type: string }
+        localUnlimited: { type: boolean }
+        offlineGraceUntil: { type: string, format: date-time }
+        issuedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+    ConvertEntitlementLeaseEnvelope:
+      type: object
+      required: [schema, kid, leaseToken, payload, signature]
+      properties:
+        schema: { type: string }
+        kid: { type: string }
+        leaseToken: { type: string }
+        payload: { $ref: "#/components/schemas/ConvertEntitlementLeasePayload" }
+        signature: { type: string }
+    ConvertMeteringQuoteRequest:
+      type: object
+      additionalProperties: false
+      required: [packId, executionMode]
+      properties:
+        tenantId: { type: string, format: uuid }
+        workspaceId: { type: string, format: uuid }
+        jobId: { type: string }
+        dedupKey: { type: string }
+        packId: { type: string }
+        executionMode: { $ref: "#/components/schemas/ConvertExecutionMode" }
+        unitKey: { type: string }
+        estimatedUnits: { type: integer, format: int64, minimum: 0 }
+        estimatedCredits: { type: integer, format: int64, minimum: 0 }
+        preferFundingSource: { $ref: "#/components/schemas/ConvertFundingSource" }
+    ConvertMeteringQuote:
+      type: object
+      required:
+        - allowed
+        - packId
+        - executionMode
+        - unitKey
+        - estimatedUnits
+        - estimatedCredits
+        - dailyFreeRemaining
+        - quotaAvailableUnits
+        - availableCredits
+        - retryProtected
+      properties:
+        allowed: { type: boolean }
+        fundingSource: { $ref: "#/components/schemas/ConvertFundingSource" }
+        packId: { type: string }
+        executionMode: { $ref: "#/components/schemas/ConvertExecutionMode" }
+        unitKey: { type: string }
+        estimatedUnits: { type: integer, format: int64, minimum: 0 }
+        estimatedCredits: { type: integer, format: int64, minimum: 0 }
+        dailyFreeRemaining: { type: integer, format: int64, minimum: 0 }
+        quotaAvailableUnits: { type: integer, format: int64, minimum: 0 }
+        availableCredits: { type: integer, format: int64, minimum: 0 }
+        retryProtected: { type: boolean }
+        denialCode: { type: string }
+        purchaseUrl: { type: string }
+    ConvertMeteringHoldRequest:
+      type: object
+      additionalProperties: false
+      required: [idempotencyKey, packId, executionMode]
+      properties:
+        tenantId: { type: string, format: uuid }
+        workspaceId: { type: string, format: uuid }
+        idempotencyKey: { type: string, minLength: 1, maxLength: 256 }
+        jobId: { type: string }
+        dedupKey: { type: string }
+        packId: { type: string }
+        executionMode: { $ref: "#/components/schemas/ConvertExecutionMode" }
+        unitKey: { type: string }
+        estimatedUnits: { type: integer, format: int64, minimum: 0 }
+        estimatedCredits: { type: integer, format: int64, minimum: 0 }
+        preferFundingSource: { $ref: "#/components/schemas/ConvertFundingSource" }
+        metadata: { type: object }
+    ConvertMeteringHold:
+      type: object
+      required:
+        - holdId
+        - tenantId
+        - appKey
+        - userId
+        - idempotencyKey
+        - packId
+        - executionMode
+        - fundingSource
+        - reservedUnits
+        - reservedCredits
+        - status
+        - createdAt
+        - expiresAt
+      properties:
+        holdId: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        appKey: { type: string, const: fyraconvert }
+        userId: { type: string }
+        workspaceId: { type: string }
+        idempotencyKey: { type: string }
+        jobId: { type: string }
+        dedupKey: { type: string }
+        packId: { type: string }
+        executionMode: { $ref: "#/components/schemas/ConvertExecutionMode" }
+        fundingSource: { $ref: "#/components/schemas/ConvertFundingSource" }
+        unitKey: { type: string }
+        reservedUnits: { type: integer, format: int64, minimum: 0 }
+        capturedUnits: { type: integer, format: int64, minimum: 0 }
+        reservedCredits: { type: integer, format: int64, minimum: 0 }
+        capturedCredits: { type: integer, format: int64, minimum: 0 }
+        status: { $ref: "#/components/schemas/ConvertMeteringHoldStatus" }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        finalizedAt: { type: string, format: date-time }
+        replayed: { type: boolean }
+        metadata: { type: object }
+        creditHoldId: { type: string }
+        quotaHoldId: { type: string }
+        retryProtectedUntil: { type: string, format: date-time }
+    ConvertMeteringCaptureRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        tenantId: { type: string, format: uuid }
+        actualUnits: { type: integer, format: int64, minimum: 0 }
+        actualCredits: { type: integer, format: int64, minimum: 0 }
+        jobId: { type: string }
+        metadata: { type: object }
+    ConvertMeteringRefundRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        tenantId: { type: string, format: uuid }
+        reason: { type: string }
+    ConvertMeteringLedgerPage:
+      type: object
+      required: [items, total, limit, offset, hasMore]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ConvertMeteringHold" }
+        total: { type: integer, minimum: 0 }
+        limit: { type: integer, minimum: 1 }
+        offset: { type: integer, minimum: 0 }
+        hasMore: { type: boolean }
+    ConvertLicenseInventory:
+      type: object
+      required: [licenseKey, total, assigned, available]
+      properties:
+        licenseKey: { type: string }
+        total: { type: integer, minimum: 0 }
+        assigned: { type: integer, minimum: 0 }
+        available: { type: integer, minimum: 0 }
+    ConvertLicenseGrantInput:
+      type: object
+      additionalProperties: false
+      required: [licenseKey, contractRef, lineRef, quantity, startsAt, endsAt]
+      properties:
+        licenseKey: { type: string }
+        contractRef: { type: string, minLength: 1, maxLength: 256 }
+        lineRef: { type: string, minLength: 1, maxLength: 256 }
+        quantity: { type: integer, minimum: 1, maximum: 2147483647 }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+    ConvertLicenseGrant:
+      type: object
+      required: [id, licenseKey, contractRef, lineRef, quantity, startsAt, endsAt, status]
+      properties:
+        id: { type: string, format: uuid }
+        licenseKey: { type: string }
+        contractRef: { type: string }
+        lineRef: { type: string }
+        quantity: { type: integer, minimum: 1 }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        revokedAt: { type: string, format: date-time }
+        status: { $ref: "#/components/schemas/ConvertLicenseGrantStatus" }
+    ConvertPlatformLicensePool:
+      type: object
+      required: [appKey, tenantId, inventory, grants]
+      properties:
+        appKey: { type: string, const: fyraconvert }
+        tenantId: { type: string, format: uuid }
+        inventory:
+          type: array
+          items: { $ref: "#/components/schemas/ConvertLicenseInventory" }
+        grants:
+          type: array
+          items: { $ref: "#/components/schemas/ConvertLicenseGrant" }
+    ConvertQuotaPackGrantInput:
+      type: object
+      additionalProperties: false
+      required: [unitKey, contractRef, lineRef, totalUnits, expiresAt]
+      properties:
+        unitKey: { type: string }
+        beneficiaryWorkspaceId: { type: string, format: uuid }
+        beneficiaryOrgUnitId: { type: string, format: uuid }
+        contractRef: { type: string, minLength: 1, maxLength: 256 }
+        lineRef: { type: string, minLength: 1, maxLength: 256 }
+        totalUnits: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        effectiveAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+    ConvertQuotaPack:
+      type: object
+      required:
+        - id
+        - tenantId
+        - appKey
+        - unitKey
+        - contractRef
+        - lineRef
+        - productKey
+        - totalUnits
+        - heldUnits
+        - consumedUnits
+        - availableUnits
+        - status
+        - effectiveAt
+        - expiresAt
+        - createdAt
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        appKey: { type: string, const: fyraconvert }
+        unitKey: { type: string }
+        beneficiaryWorkspaceId: { type: string }
+        beneficiaryOrgUnitId: { type: string }
+        beneficiaryUserId: { type: string }
+        contractRef: { type: string }
+        lineRef: { type: string }
+        productKey: { type: string }
+        totalUnits: { type: integer, format: int64, minimum: 1 }
+        heldUnits: { type: integer, format: int64, minimum: 0 }
+        consumedUnits: { type: integer, format: int64, minimum: 0 }
+        availableUnits: { type: integer, format: int64, minimum: 0 }
+        status: { $ref: "#/components/schemas/ConvertQuotaPackStatus" }
+        effectiveAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    ConvertQuotaPackList:
+      type: object
+      required: [appKey, tenantId, items]
+      properties:
+        appKey: { type: string, const: fyraconvert }
+        tenantId: { type: string, format: uuid }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ConvertQuotaPack" }
+    ConvertSeatAssignment:
+      type: object
+      required: [userId, edition, addonPacks]
+      properties:
+        userId: { type: string }
+        displayName: { type: string }
+        edition: { $ref: "#/components/schemas/ConvertSeatEdition" }
+        addonPacks:
+          type: array
+          items: { type: string }
+        assignedAt: { type: string, format: date-time }
+    ConvertSeatAssignmentDetail:
+      type: object
+      required: [tenantId, appKey, userId, edition, addonPacks]
+      properties:
+        tenantId: { type: string, format: uuid }
+        appKey: { type: string, const: fyraconvert }
+        userId: { type: string }
+        displayName: { type: string }
+        edition: { $ref: "#/components/schemas/ConvertSeatEdition" }
+        addonPacks:
+          type: array
+          items: { type: string }
+        assignedAt: { type: string, format: date-time }
+    ConvertSeatAssignmentInput:
+      type: object
+      additionalProperties: false
+      required: [edition, addonPacks]
+      properties:
+        edition: { $ref: "#/components/schemas/ConvertSeatEdition" }
+        addonPacks:
+          type: array
+          uniqueItems: true
+          items: { type: string }
+    ConvertSeatPool:
+      type: object
+      required: [appKey, tenantId, inventory, assignments]
+      properties:
+        appKey: { type: string, const: fyraconvert }
+        tenantId: { type: string, format: uuid }
+        inventory:
+          type: array
+          items: { $ref: "#/components/schemas/ConvertLicenseInventory" }
+        assignments:
+          type: array
+          items: { $ref: "#/components/schemas/ConvertSeatAssignment" }
+        candidates:
+          type: array
+          items: { $ref: "#/components/schemas/EditorSeatCandidate" }
+    PersonalConvertOfferRegistration:
+      type: object
+      additionalProperties: false
+      required: [userId, offerKind, contractRef, lineRef, priceCnyFen, acceptBefore]
+      properties:
+        userId: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        offerKind: { $ref: "#/components/schemas/ConvertPersonalOfferKind" }
+        contractRef: { type: string, minLength: 1, maxLength: 256 }
+        lineRef: { type: string, minLength: 1, maxLength: 256 }
+        priceCnyFen: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        acceptBefore: { type: string, format: date-time }
+        licenseKey: { type: string }
+        billingPeriod: { type: string, enum: [month, year] }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        unitKey: { type: string }
+        totalUnits: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        effectiveAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        credits: { type: integer, format: int64, minimum: 1, maximum: 9007199254740991 }
+        appKey: { type: string }
+    PersonalConvertOffer:
+      type: object
+      required:
+        - id
+        - tenantId
+        - userId
+        - offerKind
+        - productKey
+        - contractRef
+        - lineRef
+        - priceCnyFen
+        - acceptBefore
+        - status
+        - createdAt
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        userId: { type: string }
+        offerKind: { $ref: "#/components/schemas/ConvertPersonalOfferKind" }
+        productKey: { type: string }
+        contractRef: { type: string }
+        lineRef: { type: string }
+        priceCnyFen: { type: integer, format: int64, minimum: 1 }
+        acceptBefore: { type: string, format: date-time }
+        status: { $ref: "#/components/schemas/ConvertPersonalOfferStatus" }
+        createdAt: { type: string, format: date-time }
+        acceptedAt: { type: string, format: date-time }
+        licenseKey: { type: string }
+        billingPeriod: { type: string, enum: [month, year] }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        unitKey: { type: string }
+        totalUnits: { type: integer, format: int64, minimum: 0 }
+        effectiveAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        quotaPackId: { type: string }
+        credits: { type: integer, format: int64, minimum: 0 }
+        appKey: { type: string }
+        budgetId: { type: string }
+    PersonalConvertOfferList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/PersonalConvertOffer" }

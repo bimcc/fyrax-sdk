@@ -35,7 +35,7 @@ type parsedPublicKey struct {
 	ed  ed25519.PublicKey
 }
 
-// Verifier verifies FyraBase OIDC RS256 JWTs (/api/v1/oauth2/jwks) and
+// Verifier verifies Fyraxbase OIDC RS256 JWTs (/api/v1/oauth2/jwks) and
 // Consumer Context EdDSA Ed25519 JWTs (/api/v1/auth/consumer-context/jwks)
 // locally with zero third-party dependencies, automatic ETag-aware JWKS caching,
 // and rate-limited refresh on key rotation.
@@ -338,7 +338,7 @@ func splitAndDecodeJWTHeader(rawToken string) (string, string, string, jwtHeader
 	return parts[0], parts[1], parts[2], hdr, nil
 }
 
-// VerifyOIDCToken verifies a FyraBase OIDC / OAuth2 RS256 JWT locally using cached JWKS.
+// VerifyOIDCToken verifies a Fyraxbase OIDC / OAuth2 RS256 JWT locally using cached JWKS.
 // Suitable for HTTP middleware, WebSocket handshake upgrade auth, gRPC interceptors, and workers.
 func (v *Verifier) VerifyOIDCToken(ctx context.Context, rawToken string) (*OIDCClaims, error) {
 	hPart, pPart, sPart, hdr, err := splitAndDecodeJWTHeader(rawToken)
@@ -412,7 +412,7 @@ func (v *Verifier) VerifyOIDCToken(ctx context.Context, rawToken string) (*OIDCC
 	return &claims, nil
 }
 
-// VerifyConsumerContextToken verifies a FyraBase Consumer Context EdDSA (Ed25519) JWT locally
+// VerifyConsumerContextToken verifies a Fyraxbase Consumer Context EdDSA (Ed25519) JWT locally
 // against /api/v1/auth/consumer-context/jwks. expectedVersion must be 1, 2, or 3 (no auto-downgrade).
 func (v *Verifier) VerifyConsumerContextToken(ctx context.Context, rawToken string, expectedVersion int) (*ConsumerContextClaims, error) {
 	var expectedTyp string

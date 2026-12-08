@@ -1,9 +1,9 @@
 # FyraBase v2 Core 外部与业务系统后端接入指南
 
 Status: `active` (v2 Core)
-Updated: 2026-12-07
+Updated: 2026-12-01
 
-本指南面向需要与 **FyraBase v2 Core** 集成的业务后端（如团队聊天 / IM、ERP、OA、BI、AI 工作台与微前端子应用），覆盖 **Go（官方零依赖 SDK `sdk/go`）**、**Node.js / TypeScript（官方同构 SDK `@fyraxbase/sdk` / `@fyraopen/fyrax-sdk`）**、**Java / Spring Boot 3** 与 **cURL** 最小可运行范式。
+本指南面向需要与 **FyraBase v2 Core** 集成的业务后端（如团队聊天 / IM、ERP、OA、BI、AI 工作台与微前端子应用），覆盖 **Go（官方零依赖 SDK `sdk/go`）**、**Node.js / TypeScript（官方同构 SDK `@fyraxbase/sdk`）**、**Java / Spring Boot 3** 与 **cURL** 最小可运行范式。
 
 ---
 
@@ -13,7 +13,7 @@ Updated: 2026-12-07
 | --- | --- | --- |
 | **Go 1.23+** | 官方零依赖集成 SDK [`sdk/go`](../../sdk/go/README.md) (`git.bimcc.com/liao/fyraxbase/sdk/go`) | HTTP/WebSocket 本地 RS256/EdDSA JWKS 验签、RBAC 与多租户中间件、30s iframe 验票、二级模块同步、铃铛提醒推送、AI 网关 F2 SSE 长流 |
 | **Node.js >= 20 / TS / 浏览器** | 官方零依赖同构 SDK [`packages/fyraxbase-sdk`](../../packages/fyraxbase-sdk/README.md) (`@fyraxbase/sdk`) | 前端 SPA + Node.js BFF（`createFyraxbaseClient` + `createFyraxbaseExternalAppClient`） |
-| **Java / Spring Boot 3** | Spring Security OAuth2 Resource Server（标准 OIDC/JWKS 验签）+ `RestClient` 薄封装（见下文 §5） | 政企 ERP / OA / 审批流接入 FyraX-Web SSO、iframe 免登与站内提醒 |
+| **Java / Spring Boot 3** | Spring Security OAuth2 Resource Server（标准 OIDC/JWKS 验签）+ `RestClient` 薄封装（见下文 §5） | 政企 ERP / OA / 审批流接入 FyraX-Web（原 FyraBox）SSO、iframe 免登与站内提醒 |
 | **其他语言（Python / .NET / PHP）** | 标准 OIDC 库 + 基于 [`openapi-v2-core.yaml`](../../backend/contracts/openapi-v2-core.yaml) 的极薄 HTTP 调用（见下文 §6） | 按需接入 4 个核心扩展端点即可 |
 
 > **治理原则**：不要在多语言后端手写封装 129 个管理台 CRUD 接口；后端集成只需聚焦以下 **4 块高价值闭环**。

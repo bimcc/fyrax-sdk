@@ -1,6 +1,6 @@
 ---
 name: Agent 跨仓接入申请单 (Agent Integration Request)
-about: 业务系统编程代理向 FyraBase / FyraX-Web / FyraHarness 发起的标准化跨仓协同工单（禁止跨仓直接写源码）
+about: 业务系统编程代理向 FyraBase / FyraX-Web（原 FyraBox）/ FyraHarness 发起的标准化跨仓协同工单（禁止跨仓直接写源码）
 labels: agent-handoff, integration
 ---
 

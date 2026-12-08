@@ -1,6 +1,6 @@
 ---
 name: Agent 跨仓交付回执 (Agent Integration Receipt)
-about: FyraBase / FyraX-Web / FyraHarness 底座侧编程代理完成接入支持并跑通全部门禁后的标准化交付回执
+about: 底座侧编程代理完成接入支持并跑通全部门禁后的标准化交付回执
 labels: agent-handoff, ready-for-consumer
 ---
 

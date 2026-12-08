@@ -73,6 +73,8 @@ export interface CreateQrChallengeInput {
   codeChallenge?: string;
   code_challenge_method?: "S256";
   codeChallengeMethod?: "S256";
+  requires_confirm_code?: boolean;
+  requiresConfirmCode?: boolean;
 }
 
 export interface QrChallengeCreateResponse {
@@ -147,6 +149,8 @@ export interface QrChallengeExchangeResponse {
   refreshToken?: string;
   token_type?: string;
   tokenType?: string;
+  session_id?: string;
+  sessionId?: string;
   expires_at?: string;
   expiresAt?: string;
   session?: DesktopSessionItem;
@@ -276,6 +280,7 @@ export function buildCreateQrChallengePayload(input: CreateQrChallengeInput): {
   device_name: string;
   code_challenge: string;
   code_challenge_method: "S256";
+  requires_confirm_code?: boolean;
 } {
   const client_id = assertNonEmptyId(input.client_id ?? input.clientId ?? "", "client_id");
   const client_type = input.client_type ?? input.clientType;
@@ -291,12 +296,14 @@ export function buildCreateQrChallengePayload(input: CreateQrChallengeInput): {
   if (method !== "S256") {
     throw new Error('code_challenge_method must be "S256".');
   }
+  const requiresConfirmCode = input.requires_confirm_code ?? input.requiresConfirmCode;
   return {
     client_id,
     client_type,
     device_name,
     code_challenge,
     code_challenge_method: "S256",
+    ...(requiresConfirmCode !== undefined ? { requires_confirm_code: requiresConfirmCode } : {}),
   };
 }
 

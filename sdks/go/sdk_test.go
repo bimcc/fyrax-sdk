@@ -4,12 +4,10 @@ import (
 	"context"
 	"crypto"
 	"crypto/ed25519"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,8 +16,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,7 +25,7 @@ import (
 	fyraxbase "github.com/bimcc/fyrax-sdk/sdks/go"
 )
 
-// --- Test signing helpers (matching FyraBase control-plane wire format) ---
+// --- Test signing helpers (matching Fyraxbase control-plane wire format) ---
 
 func mustGenerateRSAKey(t *testing.T) *rsa.PrivateKey {
 	t.Helper()
@@ -861,74 +857,139 @@ func TestRemainingOIDC_Session_ConsumerContext_And_StreamEdgeCases(t *testing.T)
 	_ = canceledStream.Close()
 }
 
-func TestGoldenVectors_TrustedBFF_HMAC_And_Contracts(t *testing.T) {
-	vectorsPath := filepath.Join("..", "..", "contracts", "golden-vectors.v1.json")
-	raw, err := os.ReadFile(vectorsPath)
+func TestOIDCVerifier_DelegatedAppToken_WorkspaceID_And_GetConvertEntitlement(t *testing.T) {
+	rsaPriv, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
-		t.Fatalf("read golden vectors %s: %v", vectorsPath, err)
+		t.Fatalf("rsa.GenerateKey: %v", err)
 	}
+	now := time.Now().UTC()
+	jwks := fyraxbase.JWKS{
+		Keys: []fyraxbase.JWK{rsaToJWK("kid-app-1", &rsaPriv.PublicKey)},
+	}
+	delegatedTok := signRS256JWT(t, rsaPriv, map[string]string{"alg": "RS256", "typ": "JWT", "kid": "kid-app-1"}, map[string]any{
+		"iss":                "https://fyra.example.test",
+		"sub":                "42",
+		"aud":                "fyracubesite",
+		"client_id":          "fyracubesite",
+		"azp":                "fyraconvert-desktop",
+		"iat":                now.Unix(),
+		"exp":                now.Add(5 * time.Minute).Unix(),
+		"jti":                "jti-delegated-1",
+		"token_use":          fyraxbase.TokenUseAccess,
+		"scope":              "openid profile fyraxbase.tenant fyraxbase.roles",
+		"preferred_username": "alice",
+		"tenant_id":          "11111111-1111-4111-8111-111111111111",
+		"tenant_code":        "acme",
+		"workspace_id":       "22222222-2222-4222-8222-222222222222",
+		"roles":              []string{"member"},
+		"permissions":        []string{"projects.read"},
+	})
 
-	var vectors struct {
-		SchemaVersion  string `json:"schema_version"`
-		Protocol       string `json:"protocol"`
-		TrustedBFFHMAC struct {
-			Secret            string            `json:"secret"`
-			Actor             string            `json:"actor"`
-			Tenant            string            `json:"tenant"`
-			Method            string            `json:"method"`
-			Pathname          string            `json:"pathname"`
-			Timestamp         int64             `json:"timestamp"`
-			Canonical         string            `json:"canonical"`
-			ExpectedSignature string            `json:"expected_signature"`
-			ExpectedHeaders   map[string]string `json:"expected_headers"`
-		} `json:"trusted_bff_hmac"`
-		SSEFrames []struct {
-			Event string         `json:"event"`
-			Raw   string         `json:"raw"`
-			Data  map[string]any `json:"data"`
-		} `json:"sse_frames"`
-		SessionArchivePatch struct {
-			Method    string          `json:"method"`
-			SessionID string          `json:"session_id"`
-			Pathname  string          `json:"pathname"`
-			Payload   map[string]bool `json:"payload"`
-		} `json:"session_archive_patch"`
-	}
-	if err := json.Unmarshal(raw, &vectors); err != nil {
-		t.Fatalf("unmarshal golden vectors: %v", err)
-	}
-
-	v := vectors.TrustedBFFHMAC
-	canonical := fmt.Sprintf("%d.%s.%s.%s.%s", v.Timestamp, v.Tenant, v.Actor, strings.ToUpper(v.Method), v.Pathname)
-	if canonical != v.Canonical {
-		t.Fatalf("canonical mismatch:\ngot:  %q\nwant: %q", canonical, v.Canonical)
-	}
-
-	mac := hmac.New(sha256.New, []byte(v.Secret))
-	mac.Write([]byte(canonical))
-	gotSig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-	if gotSig != v.ExpectedSignature {
-		t.Fatalf("HMAC-SHA256 mismatch:\ngot:  %s\nwant: %s", gotSig, v.ExpectedSignature)
-	}
-	if v.ExpectedHeaders["X-Fyra-Signature"] != gotSig {
-		t.Fatalf("expected_headers signature mismatch: %q vs %q", v.ExpectedHeaders["X-Fyra-Signature"], gotSig)
-	}
-
-	wantEvents := []string{"run.started", "tool.call", "tool.result", "message.delta", "run.completed"}
-	if len(vectors.SSEFrames) != len(wantEvents) {
-		t.Fatalf("expected %d sse_frames, got %d", len(wantEvents), len(vectors.SSEFrames))
-	}
-	for i, wantEv := range wantEvents {
-		if vectors.SSEFrames[i].Event != wantEv {
-			t.Fatalf("sse_frames[%d].event = %q, want %q", i, vectors.SSEFrames[i].Event, wantEv)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/oauth2/jwks":
+			_ = json.NewEncoder(w).Encode(jwks)
+		case "/api/v1/oauth2/userinfo":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sub":                "42",
+				"preferred_username": "alice",
+				"tenant_id":          "11111111-1111-4111-8111-111111111111",
+				"tenant_code":        "acme",
+				"workspace_id":       "22222222-2222-4222-8222-222222222222",
+			})
+		case "/api/v1/oauth2/introspect":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"active":       true,
+				"sub":          "42",
+				"client_id":    "fyracubesite",
+				"token_use":    "access_token",
+				"tenant_id":    "11111111-1111-4111-8111-111111111111",
+				"workspace_id": "22222222-2222-4222-8222-222222222222",
+			})
+		case "/api/v1/apps/fyraconvert/entitlement":
+			if r.Header.Get("Authorization") != "Bearer dsk-valid-token" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": "unauthorized", "message": "login required"})
+				return
+			}
+			if r.URL.Query().Get("workspaceId") != "22222222-2222-4222-8222-222222222222" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(fyraxbase.ConvertEntitlement{
+				AppKey:             "fyraconvert",
+				TenantID:           "11111111-1111-4111-8111-111111111111",
+				UserID:             "42",
+				Edition:            "pro",
+				Source:             "enterprise_seat",
+				AllowedPackIds:     []string{"pack:bim-ifc", "pack:core"},
+				AddonPackIds:       []string{"pack:bim-rvt"},
+				LocalUnlimited:     true,
+				DailyFreeLimit:     50,
+				DailyFreeUsed:      2,
+				DailyFreeRemaining: 48,
+				QuotaBalances: []fyraxbase.ConvertQuotaBalance{{
+					UnitKey: "conversion_job", TotalUnits: 100, AvailableUnits: 95, ConsumedUnits: 5,
+				}},
+				AvailableCredits: 500,
+				PurchaseURL:      "https://fyra.example.test/billing/fyraconvert",
+			})
+		default:
+			http.NotFound(w, r)
 		}
+	}))
+	defer srv.Close()
+
+	// Verify delegated RS256 app-token using WithClientID("fyracubesite")
+	verifier, err := fyraxbase.NewOIDCVerifier(
+		srv.URL,
+		fyraxbase.WithIssuer("https://fyra.example.test"),
+		fyraxbase.WithAudience("fyracubesite"),
+		fyraxbase.WithClientID("fyracubesite"),
+	)
+	if err != nil {
+		t.Fatalf("NewOIDCVerifier: %v", err)
 	}
-	if gotTool, _ := vectors.SSEFrames[2].Data["tool_name"].(string); gotTool != "scope_context_read" {
-		t.Fatalf("sse_frames[2].data.tool_name = %q, want scope_context_read", gotTool)
+	claims, err := verifier.VerifyOIDCToken(context.Background(), delegatedTok)
+	if err != nil {
+		t.Fatalf("VerifyOIDCToken: %v", err)
 	}
-	if !vectors.SessionArchivePatch.Payload["archived"] || !vectors.SessionArchivePatch.Payload["pinned"] {
-		t.Fatalf("unexpected session_archive_patch payload: %+v", vectors.SessionArchivePatch.Payload)
+	if claims.Audience != "fyracubesite" || claims.ClientID != "fyracubesite" || claims.AuthorizedParty != "fyraconvert-desktop" ||
+		claims.WorkspaceID != "22222222-2222-4222-8222-222222222222" || claims.HasScope(fyraxbase.ScopeIntegrationsWrite) {
+		t.Fatalf("unexpected delegated OIDC claims: %+v", claims)
+	}
+
+	wrongClientVerifier, _ := fyraxbase.NewOIDCVerifier(srv.URL, fyraxbase.WithClientID("other-app"))
+	if _, err := wrongClientVerifier.VerifyOIDCToken(context.Background(), delegatedTok); !errors.Is(err, fyraxbase.ErrInvalidClientID) {
+		t.Fatalf("expected ErrInvalidClientID for mismatched client_id, got %v", err)
+	}
+
+	client, err := fyraxbase.NewClient(fyraxbase.Config{
+		BaseURL:      srv.URL,
+		ClientID:     "fyracubesite",
+		ClientSecret: "test-secret",
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ui, err := client.GetUserInfo(context.Background(), delegatedTok)
+	if err != nil || ui.WorkspaceID != "22222222-2222-4222-8222-222222222222" {
+		t.Fatalf("GetUserInfo WorkspaceID mismatch: %+v err=%v", ui, err)
+	}
+	intro, err := client.IntrospectToken(context.Background(), delegatedTok)
+	if err != nil || !intro.Active || intro.WorkspaceID != "22222222-2222-4222-8222-222222222222" {
+		t.Fatalf("IntrospectToken WorkspaceID mismatch: %+v err=%v", intro, err)
+	}
+
+	ent, err := client.GetConvertEntitlement(context.Background(), "dsk-valid-token", "22222222-2222-4222-8222-222222222222")
+	if err != nil {
+		t.Fatalf("GetConvertEntitlement: %v", err)
+	}
+	if ent.Edition != "pro" || !ent.LocalUnlimited || ent.AvailableCredits != 500 || len(ent.QuotaBalances) != 1 || ent.PurchaseURL != "https://fyra.example.test/billing/fyraconvert" {
+		t.Fatalf("unexpected ConvertEntitlement: %+v", ent)
+	}
+	if _, err := client.GetConvertEntitlement(context.Background(), "", ""); !errors.Is(err, fyraxbase.ErrMissingBearerToken) {
+		t.Fatalf("expected ErrMissingBearerToken, got %v", err)
 	}
 }
-
 

@@ -14,6 +14,8 @@ export type {
   PKCEPair,
 } from "./external-app.js";
 export { parseAIStream } from "./ai-stream.js";
+export { buildPersonalPurchaseUrl, isPersonalPurchaseHash, parsePersonalPurchaseHash } from "./personal-purchase.js";
+export type { PersonalPurchaseTarget } from "./personal-purchase.js";
 export { FyraxbaseApiError } from "./types.js";
 export type * from "./types.js";
 export { createFyraEmbedBridge, isEmbeddedInFyraBox, FYRA_MFE_PROTOCOL } from "./embed.js";

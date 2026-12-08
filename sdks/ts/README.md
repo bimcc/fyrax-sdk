@@ -1,6 +1,6 @@
-# `@fyraopen/fyrax-sdk` (compat alias `@fyraxbase/sdk`)
+# `@fyraxbase/sdk`
 
-Zero-runtime-dependency TypeScript / ESM isomorphic SDK for **FyraBase v2 Core** & **FyraX-Web** (**Browser & Node.js >= 20**).
+Zero-runtime-dependency TypeScript / ESM isomorphic SDK for **Fyraxbase v2 Core** (**Browser & Node.js >= 20**).
 
 - **Isomorphic (Browser + Node.js Server/BFF)** (`fetch`, `ReadableStream`, `AsyncGenerator`, Web Crypto `crypto.subtle`)
 - **Zero runtime dependencies** (`dependencies: {}`)
@@ -32,6 +32,20 @@ npm install @fyraxbase/sdk@2.0.0
 ```
 
 ## Quick Start
+
+### Personal subscriptions from an application
+
+Use the configured console URL and the signed-in application's verified tenant and user IDs. FileBox also requires the workspace receiving the quota.
+
+```ts
+import { buildPersonalPurchaseUrl } from "@fyraxbase/sdk";
+
+link.href = buildPersonalPurchaseUrl(consoleUrl, { appKey: "fyrafilebox", tenantId, userId, workspaceId });
+link.target = "_blank";
+link.rel = "noopener noreferrer";
+```
+
+Use `fyrachron` or `fyraxcode` with just the tenant and user IDs for a personal seat. The buyer reviews the terms and confirms in the console. When the user returns, read their current entitlement before the next business action.
 
 ### 1. Control Plane & AI Gateway (`createFyraxbaseClient`, Browser & Node.js)
 
@@ -81,10 +95,10 @@ const integration = createFyraxbaseExternalAppClient({
   redirectUri: "https://erp.example.com/auth/callback",
 });
 
-// Verify a 30s single-use FyraX-Web / FyraXCode Studio iframe ticket
+// Verify a 30s single-use FyraBox / Studio iframe ticket
 const identity = await integration.verifyEmbedTicket(ticketFromIframe);
 
-// Sync secondary modules displayed in FyraX-Web portal (filtered by RBAC)
+// Sync secondary modules displayed in FyraBox portal (filtered by RBAC)
 await integration.syncModules([
   {
     moduleKey: "chat",
@@ -95,7 +109,7 @@ await integration.syncModules([
   },
 ]);
 
-// Push an idempotent notification to the FyraX-Web top-bar bell
+// Push an idempotent notification to the FyraBox top-bar bell
 await integration.pushNotification({
   tenantId: identity.tenantId,
   targetUsername: identity.username,

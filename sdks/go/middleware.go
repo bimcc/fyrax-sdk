@@ -140,7 +140,7 @@ func writeDefaultMiddlewareError(w http.ResponseWriter, _ *http.Request, status 
 }
 
 // RequireAuth returns standard net/http middleware (compatible with chi, gorilla/mux, stdlib mux)
-// that verifies a FyraBase OIDC RS256 JWT locally and injects *OIDCClaims into r.Context().
+// that verifies a Fyraxbase OIDC RS256 JWT locally and injects *OIDCClaims into r.Context().
 func RequireAuth(verifier *Verifier, opts ...MiddlewareOption) func(http.Handler) http.Handler {
 	cfg := defaultMiddlewareConfig(opts)
 	return func(next http.Handler) http.Handler {
@@ -164,7 +164,7 @@ func RequireAuth(verifier *Verifier, opts ...MiddlewareOption) func(http.Handler
 	}
 }
 
-// RequireConsumerContext verifies a FyraBase Consumer Context EdDSA JWT (exact version 1, 2, or 3)
+// RequireConsumerContext verifies a Fyraxbase Consumer Context EdDSA JWT (exact version 1, 2, or 3)
 // and injects *ConsumerContextClaims into r.Context().
 func RequireConsumerContext(verifier *Verifier, expectedVersion int, opts ...MiddlewareOption) func(http.Handler) http.Handler {
 	cfg := defaultMiddlewareConfig(opts)

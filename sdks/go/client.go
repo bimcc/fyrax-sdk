@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// Version is the semantic release version of the FyraBase Go Backend Integration SDK.
+// Version is the semantic release version of the Fyraxbase Go Backend Integration SDK.
 const Version = "1.0.0"
 
 const (
@@ -25,9 +25,9 @@ const (
 	clientTokenSafetySkew = 30 * time.Second
 )
 
-// Config configures a FyraBase Go Integration Client.
+// Config configures a Fyraxbase Go Integration Client.
 type Config struct {
-	// BaseURL is the FyraBase control-plane base URL (e.g. "https://fyra.example.com"). Required.
+	// BaseURL is the Fyraxbase control-plane base URL (e.g. "https://fyra.example.com"). Required.
 	BaseURL string
 	// ClientID is the OAuth2 / Consumer Context client identifier (optional for public/session-only calls).
 	ClientID string
@@ -51,7 +51,7 @@ type cachedMachineToken struct {
 	expiresAt time.Time
 }
 
-// Client is a concurrency-safe, zero-dependency Go integration client for FyraBase v2 Core.
+// Client is a concurrency-safe, zero-dependency Go integration client for Fyraxbase v2 Core.
 type Client struct {
 	baseURL          string
 	clientID         string
@@ -66,7 +66,7 @@ type Client struct {
 	clientTokens map[string]cachedMachineToken
 }
 
-// NewClient validates cfg and creates a new FyraBase integration Client.
+// NewClient validates cfg and creates a new Fyraxbase integration Client.
 func NewClient(cfg Config) (*Client, error) {
 	baseURL := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if baseURL == "" {
@@ -111,7 +111,7 @@ func NewClient(cfg Config) (*Client, error) {
 	}, nil
 }
 
-// BaseURL returns the normalized FyraBase control-plane base URL.
+// BaseURL returns the normalized Fyraxbase control-plane base URL.
 func (c *Client) BaseURL() string {
 	return c.baseURL
 }
@@ -205,6 +205,31 @@ func parseAPIError(statusCode int, statusText string, raw []byte) *APIError {
 		apiErr.Details = payload
 	}
 	return apiErr
+}
+
+// GetConvertEntitlement fetches the caller's live FyraConvert commercial entitlement
+// via GET /api/v1/apps/fyraconvert/entitlement using either a live dsk_ session token
+// or an RS256 OIDC access_token for a fyraconvert client. Pass an empty workspaceID
+// when querying tenant-wide entitlement.
+func (c *Client) GetConvertEntitlement(ctx context.Context, bearerToken, workspaceID string) (*ConvertEntitlement, error) {
+	token := strings.TrimSpace(bearerToken)
+	if token == "" {
+		return nil, ErrMissingBearerToken
+	}
+	path := "/api/v1/apps/fyraconvert/entitlement"
+	if ws := strings.TrimSpace(workspaceID); ws != "" {
+		path += "?workspaceId=" + url.QueryEscape(ws)
+	}
+	req, err := c.newRequest(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	var out ConvertEntitlement
+	if err := c.doJSON(req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 func generateUUIDv4() (string, error) {

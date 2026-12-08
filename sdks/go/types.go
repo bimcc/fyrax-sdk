@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	// OIDC / OAuth2 token_use values issued by FyraBase v2 Core.
+	// OIDC / OAuth2 token_use values issued by Fyraxbase v2 Core.
 	TokenUseAccess            = "access_token"
 	TokenUseID                = "id_token"
 	TokenUseClientCredentials = "client_credentials"
@@ -70,7 +70,7 @@ type JWKS struct {
 	Keys []JWK `json:"keys"`
 }
 
-// OIDCClaims represents the verified claims inside a FyraBase OIDC / OAuth2 JWT.
+// OIDCClaims represents the verified claims inside a Fyraxbase OIDC / OAuth2 JWT.
 type OIDCClaims struct {
 	Issuer            string   `json:"iss"`
 	Subject           string   `json:"sub"`
@@ -88,6 +88,7 @@ type OIDCClaims struct {
 	Email             string   `json:"email,omitempty"`
 	TenantID          string   `json:"tenant_id,omitempty"`
 	TenantCode        string   `json:"tenant_code,omitempty"`
+	WorkspaceID       string   `json:"workspace_id,omitempty"`
 	ClientID          string   `json:"client_id,omitempty"`
 	Roles             []string `json:"roles,omitempty"`
 	Permissions       []string `json:"permissions,omitempty"`
@@ -164,6 +165,7 @@ type UserInfo struct {
 	Email             string   `json:"email,omitempty"`
 	TenantID          string   `json:"tenant_id,omitempty"`
 	TenantCode        string   `json:"tenant_code,omitempty"`
+	WorkspaceID       string   `json:"workspace_id,omitempty"`
 	Roles             []string `json:"roles,omitempty"`
 	Permissions       []string `json:"permissions,omitempty"`
 	Scope             string   `json:"scope,omitempty"`
@@ -184,11 +186,12 @@ type IntrospectResult struct {
 	Email       string   `json:"email,omitempty"`
 	TenantID    string   `json:"tenant_id,omitempty"`
 	TenantCode  string   `json:"tenant_code,omitempty"`
+	WorkspaceID string   `json:"workspace_id,omitempty"`
 	Roles       []string `json:"roles,omitempty"`
 	Permissions []string `json:"permissions,omitempty"`
 }
 
-// ExternalModule declares one secondary navigation module displayed in FyraX-Web
+// ExternalModule declares one secondary navigation module displayed in FyraBox
 // and filtered by each user's RBAC permissions.
 type ExternalModule struct {
 	ModuleKey          string `json:"moduleKey"`
@@ -226,7 +229,7 @@ type EmbedTicketVerifyResult struct {
 }
 
 // PushNotificationInput pushes a business reminder, @mention, or approval to-do
-// into FyraX-Web's notification bell via POST /api/v1/integrations/notifications.
+// into FyraBox's notification bell via POST /api/v1/integrations/notifications.
 type PushNotificationInput struct {
 	TenantID       string     `json:"tenantId,omitempty"`
 	WorkspaceID    string     `json:"workspaceId,omitempty"`
@@ -339,7 +342,7 @@ type ConsumerContextTokenResponse struct {
 	ExpiresAt   string `json:"expiresAt"`
 }
 
-// ConsumerContextClaims represents verified claims inside a FyraBase Consumer Context JWT
+// ConsumerContextClaims represents verified claims inside a Fyraxbase Consumer Context JWT
 // (v1, v2, or v3 signed with Ed25519 / EdDSA).
 type ConsumerContextClaims struct {
 	Issuer            string          `json:"iss"`
@@ -554,4 +557,33 @@ type AIStreamEvent struct {
 	ReplayTruncated    bool                   `json:"replayTruncated,omitempty"`
 	Code               string                 `json:"code,omitempty"`
 	Message            string                 `json:"message,omitempty"`
+}
+
+// ConvertQuotaBalance represents aggregated active quota pack balance for one metering unit.
+type ConvertQuotaBalance struct {
+	UnitKey        string     `json:"unitKey"`
+	TotalUnits     int64      `json:"totalUnits"`
+	HeldUnits      int64      `json:"heldUnits"`
+	ConsumedUnits  int64      `json:"consumedUnits"`
+	AvailableUnits int64      `json:"availableUnits"`
+	EarliestExpiry *time.Time `json:"earliestExpiry,omitempty"`
+}
+
+// ConvertEntitlement is returned by GET /api/v1/apps/fyraconvert/entitlement.
+type ConvertEntitlement struct {
+	AppKey             string                `json:"appKey"`
+	TenantID           string                `json:"tenantId"`
+	UserID             string                `json:"userId"`
+	Edition            string                `json:"edition"`
+	Source             string                `json:"source"`
+	AllowedPackIds     []string              `json:"allowedPackIds"`
+	AddonPackIds       []string              `json:"addonPackIds"`
+	LocalUnlimited     bool                  `json:"localUnlimited"`
+	DailyFreeLimit     int64                 `json:"dailyFreeLimit"`
+	DailyFreeUsed      int64                 `json:"dailyFreeUsed"`
+	DailyFreeRemaining int64                 `json:"dailyFreeRemaining"`
+	QuotaBalances      []ConvertQuotaBalance `json:"quotaBalances"`
+	AvailableCredits   int64                 `json:"availableCredits"`
+	EffectiveEndsAt    *time.Time            `json:"effectiveEndsAt,omitempty"`
+	PurchaseURL        string                `json:"purchaseUrl"`
 }

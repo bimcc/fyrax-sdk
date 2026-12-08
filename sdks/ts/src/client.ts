@@ -26,8 +26,29 @@ import {
   type VerifyTotpEnrollmentInput,
   type VerifyTotpInput,
 } from "./auth-qr-totp.js";
+import type { OpenAPISchemas } from "./generated-schema.js";
 import {
   FyraxbaseApiError,
+  type FileBoxCapacityDeliveryInput,
+  type FileBoxCapacityGrant,
+  type FileBoxCapacityGrantLookup,
+  type FileBoxCapacityOverview,
+  type EditorSeatDeliveryInput,
+  type EditorSeatGrant,
+  type EditorSeatInstallationReceipt,
+  type EditorSeatPool,
+  type PlatformEditorSeatPool,
+  type EditorSeatDecision,
+  type SeatCandidatePage,
+  type SeatCandidateQuery,
+  type SeatPoolOptions,
+  type XCodeSeatDeliveryInput,
+  type XCodeSeatGrant,
+  type XCodeSeatInstallationReceipt,
+  type XCodeSeatAssignmentInput,
+  type XCodeSeatPool,
+  type PlatformXCodeSeatPool,
+  type XCodeSeatDecision,
   type AccessibleWorkspacesOverview,
   type AddOrgUnitMemberInput,
   type AddWorkspaceTeamMemberInput,
@@ -69,15 +90,40 @@ import {
   type CreateWorkspaceRoleInput,
   type CreateWorkspaceScopedInvitationInput,
   type CreateWorkspaceScopedInvitationResult,
+  type ColleagueDirectoryResponse,
+  type ConvertEntitlement,
+  type ConvertEntitlementLeaseEnvelope,
+  type ConvertEntitlementLeaseInput,
+  type ConvertEntitlementQuery,
+  type ConvertLicenseGrant,
+  type ConvertLicenseGrantInput,
+  type ConvertMeteringCaptureInput,
+  type ConvertMeteringHold,
+  type ConvertMeteringHoldInput,
+  type ConvertMeteringLedgerPage,
+  type ConvertMeteringLedgerQuery,
+  type ConvertMeteringQuote,
+  type ConvertMeteringQuoteInput,
+  type ConvertMeteringRefundInput,
+  type ConvertPlatformLicensePool,
+  type ConvertQuotaPack,
+  type ConvertQuotaPackGrantInput,
+  type ConvertQuotaPackList,
+  type ConvertSeatAssignmentDetail,
+  type ConvertSeatAssignmentInput,
+  type ConvertSeatPool,
   type CurrentTenantResponse,
   type DeleteAppAdminResult,
   type DeleteAppAdminRoleResult,
+  type DesktopAppTokenInput,
+  type DesktopAppTokenResponse,
   type DesktopAuthorizeInput,
   type DesktopAuthorizeResult,
   type DesktopSessionItem,
   type DesktopTokenExchangeInput,
   type DesktopTokenExchangeResponse,
   type DiscoverableExternalWorkspace,
+  type EntitlementLeaseJWKS,
   type ExternalModule,
   type ExternalNotificationItem,
   type ExternalOrg,
@@ -91,6 +137,8 @@ import {
   type InvitationCreateResponse,
   type InvitationPublicPreview,
   type InvitationRecord,
+  type InvitationWorkspacesResponse,
+  type InvitationRoleOptionsResponse,
   type ListResponse,
   type LoginInput,
   type LoginResponse,
@@ -134,8 +182,18 @@ import {
   type EnterpriseOrgRule,
   type EnterpriseOrgRuleInput,
   type EnterpriseOrgRulesResponse,
+  type WeComDirectorySyncPlan,
+  type WeComDirectorySyncRequest,
+  type WeComDirectorySyncResult,
   type PersonalEmailChangeOptions,
   type PersonalIdentitiesResponse,
+  type PersonalTokenPackOffer,
+  type PersonalChronOffer,
+  type PersonalConvertOffer,
+  type PersonalConvertOfferList,
+  type PersonalConvertOfferRegistration,
+  type PersonalXCodeOffer,
+  type PersonalFileBoxOffer,
   type PersonalPhoneChangeOptions,
   type RegistrationPolicy,
   type RegistrationPolicyUpsertInput,
@@ -152,6 +210,7 @@ import {
   type SendRegistrationEmailCodeResponse,
   type SetAppAdminMemberRolesResult,
   type SmsCodeAcceptedResponse,
+  type SwitchTenantInput,
   type SwitchTenantResponse,
   type Tenant,
   type TenantAppPublishingQuery,
@@ -159,6 +218,7 @@ import {
   type TenantAppResourceGovernanceSnapshot,
   type TenantAppResourceManagementSummary,
   type TenantCapabilityGrant,
+  type TenantCapabilityGrantList,
   type TenantGovernanceProfile,
   type TenantGuestMembersResponse,
   type UpdateAppAdminRoleInput,
@@ -181,19 +241,51 @@ import {
   type UpdateWorkspaceHierarchyInput,
   type UpdateWorkspaceInput,
   type UsageReport,
+  type AICreditBalance,
+  type AIMonthlyStatement,
+  type AICreditCharge,
+  type AICreditChargeList,
+  type UsageWindow,
   type UserTenantMembershipsResponse,
   type Workspace,
   type WorkspaceAppPublishingEntry,
   type WorkspaceExternalLink,
   type WorkspaceExternalOrgBindingResult,
+  type WorkspaceListQuery,
+  type WorkspaceListResponse,
   type WorkspaceMember,
   type WorkspacePermissionDefinition,
   type WorkspaceResourceBinding,
+  type WorkspaceResourceDeclarationList,
   type WorkspaceRole,
   type WorkspaceScopedInvitation,
+  type WorkspaceTokenPackOffer,
   type WorkspaceTeam,
   type WorkspaceTeamMember,
 } from "./types.js";
+
+function usageWindowQuery(window?: UsageWindow): string {
+  if (!window) return "";
+  const query = new URLSearchParams({ periodStart: window.periodStart, periodEnd: window.periodEnd });
+  return `?${query}`;
+}
+
+function seatCandidateQuery(search?: SeatCandidateQuery): string {
+  const params = new URLSearchParams();
+  if (search?.q !== undefined) params.set("q", search.q);
+  if (search?.limit !== undefined) params.set("limit", String(search.limit));
+  if (search?.offset !== undefined) params.set("offset", String(search.offset));
+  return params.size ? `?${params}` : "";
+}
+
+function seatPoolQuery(options?: SeatPoolOptions): string {
+  return options?.includeCandidates === false ? "?includeCandidates=false" : "";
+}
+
+function withProviderBindingIds(grant: TenantCapabilityGrant): TenantCapabilityGrant {
+  if (!Array.isArray(grant.providerBindings)) return grant;
+  return { ...grant, providerBindingIds: grant.providerBindings.map((binding) => binding.bindingId) };
+}
 
 export function toAuthContextPortV1(
   current: CurrentTenantResponse,
@@ -282,7 +374,7 @@ export function toRafterConsumerContextV3(
 /**
  * Builds `{ fetchCatalog, streamInference }` ready to pass directly into
  * `rafter-pro-ai`'s `createFyraxbaseGovernedModelAdapter` (`rafter.ai.model-route.v1`).
- * Projects messages & tools strictly onto FyraBase v2 Core's closed wire schema.
+ * Projects messages & tools strictly onto Fyraxbase v2 Core's closed wire schema.
  */
 export function createRafterGovernedModelBridge(
   client: FyraxbaseClient,
@@ -409,7 +501,7 @@ export class FyraxbaseClient {
       tenantCode: string,
       userId: string
     ) => Promise<UserSessionRevocationResult>;
-    listTenantGrants: (tenantCode: string) => Promise<ListResponse<TenantCapabilityGrant>>;
+    listTenantGrants: (tenantCode: string, page?: { limit?: number; offset?: number }) => Promise<TenantCapabilityGrantList>;
     replaceTenantGrant: (
       tenantCode: string,
       capabilityKey: string,
@@ -441,7 +533,7 @@ export class FyraxbaseClient {
     deleteRole: (roleId: string) => Promise<{ status: string }>;
     updateRolePermissions: (roleId: string, permissions: string[]) => Promise<RoleSummary>;
     listPermissions: () => Promise<ListResponse<{ key: string; description?: string }>>;
-    listWorkspaces: () => Promise<ListResponse<Workspace>>;
+    listWorkspaces: (query?: WorkspaceListQuery) => Promise<WorkspaceListResponse>;
     createWorkspace: (input: CreateWorkspaceInput) => Promise<Workspace>;
     updateWorkspace: (workspaceId: string, input: UpdateWorkspaceInput) => Promise<Workspace>;
     updateWorkspaceHierarchy: (
@@ -524,8 +616,32 @@ export class FyraxbaseClient {
     revokeOtherPersonalSessions: (currentPassword: string) => Promise<Record<string, unknown>>;
     authorizeDesktopPKCE: (input: DesktopAuthorizeInput) => Promise<DesktopAuthorizeResult>;
     exchangeDesktopPKCEToken: (input: DesktopTokenExchangeInput) => Promise<DesktopTokenExchangeResponse>;
+    exchangeDesktopAppToken: (input: DesktopAppTokenInput) => Promise<DesktopAppTokenResponse>;
     listDesktopSessions: () => Promise<ListResponse<DesktopSessionItem>>;
     revokeDesktopSession: (sessionId: string) => Promise<{ revoked: boolean; sessionId: string }>;
+    createQrChallenge: (input: CreateQrChallengeInput) => Promise<QrChallengeCreateResponse>;
+    pollQrChallengeStatus: (challengeId: string) => Promise<QrChallengeStatusResponse>;
+    scanQrChallenge: (challengeId: string) => Promise<QrChallengeScanResponse>;
+    scanQrChallengeByCode: (userCode: string) => Promise<QrChallengeScanResponse>;
+    getQrChallengeByCode: (userCode: string) => Promise<QrChallengeScanResponse>;
+    approveQrChallenge: (
+      challengeId: string,
+      input?: ApproveQrChallengeInput
+    ) => Promise<QrChallengeApproveResponse>;
+    rejectQrChallenge: (
+      challengeId: string,
+      input?: RejectQrChallengeInput
+    ) => Promise<QrChallengeRejectResponse>;
+    exchangeQrChallenge: (
+      challengeId: string,
+      input: ExchangeQrChallengeInput
+    ) => Promise<QrChallengeExchangeResponse>;
+    getTotpStatus: () => Promise<TotpStatusResponse>;
+    enrollTotp: () => Promise<TotpEnrollResponse>;
+    verifyTotpEnrollment: (input: VerifyTotpEnrollmentInput | string) => Promise<TotpVerifyEnrollmentResponse>;
+    verifyTotp: (input: VerifyTotpInput) => Promise<TotpVerifyResponse>;
+    disableTotp: (input: DisableTotpInput) => Promise<TotpDisableResponse>;
+    getDirectoryColleagues: () => Promise<ColleagueDirectoryResponse>;
     getAuthOptions: (params?: { clientId?: string; appKey?: string }) => Promise<AuthOptionsResponse>;
     sendRegistrationEmailCode: (
       input: SendRegistrationEmailCodeInput
@@ -537,7 +653,8 @@ export class FyraxbaseClient {
       input?: InvitationAcceptInput
     ) => Promise<InvitationAcceptResponse>;
     listMyTenants: () => Promise<UserTenantMembershipsResponse>;
-    switchTenant: (tenantId: string) => Promise<SwitchTenantResponse>;
+    switchTenant: (tenantIdOrInput: string | SwitchTenantInput) => Promise<SwitchTenantResponse>;
+    switchDesktopTenant: (input: SwitchTenantInput) => Promise<SwitchTenantResponse>;
     getRegistrationPolicies: () => Promise<PlatformRegistrationPoliciesResponse>;
     upsertRegistrationPolicy: (
       input: RegistrationPolicyUpsertInput
@@ -564,6 +681,12 @@ export class FyraxbaseClient {
       input: EnterpriseOrgRuleInput
     ) => Promise<EnterpriseOrgRule>;
     deleteEnterpriseOrgRule: (ruleId: string) => Promise<void>;
+    previewWeComDirectorySync: (
+      input: WeComDirectorySyncRequest
+    ) => Promise<WeComDirectorySyncPlan>;
+    executeWeComDirectorySync: (
+      input: WeComDirectorySyncRequest
+    ) => Promise<WeComDirectorySyncResult>;
     listRegistrationRequests: (
       status?: string,
       tenantId?: string
@@ -573,35 +696,17 @@ export class FyraxbaseClient {
       input: ReviewRegistrationRequestInput
     ) => Promise<RegistrationRequestRecord>;
     listInvitations: (tenantId?: string) => Promise<ListResponse<InvitationRecord>>;
+    listInvitationWorkspaces: (
+      tenantId?: string,
+      query?: { limit?: number; offset?: number }
+    ) => Promise<InvitationWorkspacesResponse>;
+    listInvitationRoleOptions: (tenantId?: string, workspaceId?: string) => Promise<InvitationRoleOptionsResponse>;
     createInvitation: (input: InvitationCreateInput) => Promise<InvitationCreateResponse>;
     revokeInvitation: (id: string) => Promise<InvitationRecord>;
     listGuestMembers: (tenantId?: string) => Promise<TenantGuestMembersResponse>;
     revokeGuestMember: (userId: number | string, tenantId?: string) => Promise<void>;
     sendSmsLoginCode: (phone: string) => Promise<SmsCodeAcceptedResponse>;
     loginWithSmsCode: (input: { phone: string; code: string }) => Promise<LoginResponse>;
-    createQrChallenge: (input: CreateQrChallengeInput) => Promise<QrChallengeCreateResponse>;
-    pollQrChallengeStatus: (challengeId: string) => Promise<QrChallengeStatusResponse>;
-    exchangeQrChallenge: (
-      challengeId: string,
-      input: ExchangeQrChallengeInput
-    ) => Promise<QrChallengeExchangeResponse>;
-    scanQrChallenge: (challengeId: string) => Promise<QrChallengeScanResponse>;
-    getQrChallengeByCode: (userCode: string) => Promise<QrChallengeScanResponse>;
-    approveQrChallenge: (
-      challengeId: string,
-      input?: ApproveQrChallengeInput
-    ) => Promise<QrChallengeApproveResponse>;
-    rejectQrChallenge: (
-      challengeId: string,
-      input?: RejectQrChallengeInput
-    ) => Promise<QrChallengeRejectResponse>;
-    getTotpStatus: () => Promise<TotpStatusResponse>;
-    enrollTotp: () => Promise<TotpEnrollResponse>;
-    verifyTotpEnrollment: (
-      input: VerifyTotpEnrollmentInput | string
-    ) => Promise<TotpVerifyEnrollmentResponse>;
-    verifyTotp: (input: VerifyTotpInput) => Promise<TotpVerifyResponse>;
-    disableTotp: (input: DisableTotpInput) => Promise<TotpDisableResponse>;
     sendSmsPasswordResetCode: (input: { phone: string; username?: string }) => Promise<SmsCodeAcceptedResponse>;
     confirmSmsPasswordReset: (input: {
       phone: string;
@@ -688,12 +793,27 @@ export class FyraxbaseClient {
       ListResponse<ManagedWorkspaceSummary> & { isTenantAdmin?: boolean }
     >;
     listMyAccessibleWorkspaces: () => Promise<AccessibleWorkspacesOverview>;
+    listAccessibleWorkspaces: (query?: { tenantId?: string }) => Promise<AccessibleWorkspacesOverview>;
     listWorkspaceExternalLinks: () => Promise<ListResponse<WorkspaceExternalLink>>;
     discoverExternalWorkspaces: () => Promise<ListResponse<DiscoverableExternalWorkspace>>;
     createWorkspaceExternalLink: (
       input: UpsertWorkspaceExternalLinkInput
     ) => Promise<WorkspaceExternalLink>;
     deleteWorkspaceExternalLink: (id: string) => Promise<{ deleted: boolean; id: string }>;
+    listWorkspaceTokenPackOffers: (workspaceId: string) => Promise<{ items: WorkspaceTokenPackOffer[] }>;
+    acceptWorkspaceTokenPackOffer: (workspaceId: string, offerId: string) => Promise<WorkspaceTokenPackOffer>;
+    listPersonalTokenPackOffers: () => Promise<{ items: PersonalTokenPackOffer[] }>;
+    acceptPersonalTokenPackOffer: (offerId: string) => Promise<PersonalTokenPackOffer>;
+    listPersonalChronOffers: () => Promise<{ items: PersonalChronOffer[] }>;
+    acceptPersonalChronOffer: (offerId: string) => Promise<PersonalChronOffer>;
+    listPersonalXCodeOffers: () => Promise<{ items: PersonalXCodeOffer[] }>;
+    acceptPersonalXCodeOffer: (offerId: string) => Promise<PersonalXCodeOffer>;
+    listPersonalFileBoxOffers: () => Promise<{ items: PersonalFileBoxOffer[] }>;
+    acceptPersonalFileBoxOffer: (offerId: string) => Promise<PersonalFileBoxOffer>;
+    listPersonalConvertOffers: () => Promise<PersonalConvertOfferList>;
+    acceptPersonalConvertOffer: (offerId: string) => Promise<PersonalConvertOffer>;
+    listMyConvertOffers: () => Promise<PersonalConvertOfferList>;
+    acceptMyConvertOffer: (offerId: string) => Promise<PersonalConvertOffer>;
     listWorkspaceScopedInvitations: (
       workspaceId: string
     ) => Promise<ListResponse<WorkspaceScopedInvitation> & { workspaceId?: string }>;
@@ -769,6 +889,55 @@ export class FyraxbaseClient {
     markAllNotificationsRead: () => Promise<{ updated: number }>;
   };
 
+  readonly convert: {
+    getConvertEntitlement: (query?: ConvertEntitlementQuery) => Promise<ConvertEntitlement>;
+    issueConvertEntitlementLease: (
+      input?: ConvertEntitlementLeaseInput
+    ) => Promise<ConvertEntitlementLeaseEnvelope>;
+    getEntitlementLeaseJwks: () => Promise<EntitlementLeaseJWKS>;
+    quoteConvertMetering: (input: ConvertMeteringQuoteInput) => Promise<ConvertMeteringQuote>;
+    createConvertMeteringHold: (input: ConvertMeteringHoldInput) => Promise<ConvertMeteringHold>;
+    captureConvertMeteringHold: (
+      holdId: string,
+      input?: ConvertMeteringCaptureInput
+    ) => Promise<ConvertMeteringHold>;
+    refundConvertMeteringHold: (
+      holdId: string,
+      input?: ConvertMeteringRefundInput
+    ) => Promise<ConvertMeteringHold>;
+    listConvertMeteringLedger: (
+      query?: ConvertMeteringLedgerQuery
+    ) => Promise<ConvertMeteringLedgerPage>;
+    getPlatformConvertLicenses: (tenantId: string) => Promise<ConvertPlatformLicensePool>;
+    grantPlatformConvertLicense: (
+      tenantId: string,
+      input: ConvertLicenseGrantInput
+    ) => Promise<ConvertLicenseGrant>;
+    revokePlatformConvertLicenseGrant: (
+      tenantId: string,
+      grantId: string
+    ) => Promise<ConvertLicenseGrant>;
+    listPlatformConvertQuotaPacks: (tenantId: string) => Promise<ConvertQuotaPackList>;
+    grantPlatformConvertQuotaPack: (
+      tenantId: string,
+      input: ConvertQuotaPackGrantInput
+    ) => Promise<ConvertQuotaPack>;
+    getTenantConvertSeats: (options?: SeatPoolOptions) => Promise<ConvertSeatPool>;
+    listTenantConvertSeatCandidates: (query?: SeatCandidateQuery) => Promise<SeatCandidatePage>;
+    getTenantConvertSeatAssignment: (userId: string) => Promise<ConvertSeatAssignmentDetail>;
+    setTenantConvertSeatAssignment: (
+      userId: string,
+      input: ConvertSeatAssignmentInput,
+      options?: SeatPoolOptions
+    ) => Promise<ConvertSeatPool>;
+    createPersonalConvertOffer: (
+      tenantId: string,
+      input: PersonalConvertOfferRegistration
+    ) => Promise<PersonalConvertOffer>;
+    listMyConvertOffers: () => Promise<PersonalConvertOfferList>;
+    acceptMyConvertOffer: (offerId: string) => Promise<PersonalConvertOffer>;
+  };
+
   readonly apps: {
     listCurrentApps: () => Promise<ListResponse<ApplicationSummary>>;
     listRuntimeManifests: () => Promise<ListResponse<Record<string, unknown>>>;
@@ -788,6 +957,100 @@ export class FyraxbaseClient {
     explainAuthorization: (
       input: AuthorizationDiagnosticRequest
     ) => Promise<AuthorizationDiagnosticResponse>;
+    getConvertEntitlement: (query?: ConvertEntitlementQuery) => Promise<ConvertEntitlement>;
+    issueConvertEntitlementLease: (
+      input?: ConvertEntitlementLeaseInput
+    ) => Promise<ConvertEntitlementLeaseEnvelope>;
+    getEntitlementLeaseJwks: () => Promise<EntitlementLeaseJWKS>;
+    quoteConvertMetering: (input: ConvertMeteringQuoteInput) => Promise<ConvertMeteringQuote>;
+    createConvertMeteringHold: (input: ConvertMeteringHoldInput) => Promise<ConvertMeteringHold>;
+    captureConvertMeteringHold: (
+      holdId: string,
+      input?: ConvertMeteringCaptureInput
+    ) => Promise<ConvertMeteringHold>;
+    refundConvertMeteringHold: (
+      holdId: string,
+      input?: ConvertMeteringRefundInput
+    ) => Promise<ConvertMeteringHold>;
+    listConvertMeteringLedger: (
+      query?: ConvertMeteringLedgerQuery
+    ) => Promise<ConvertMeteringLedgerPage>;
+    getPlatformConvertLicenses: (tenantId: string) => Promise<ConvertPlatformLicensePool>;
+    grantPlatformConvertLicense: (
+      tenantId: string,
+      input: ConvertLicenseGrantInput
+    ) => Promise<ConvertLicenseGrant>;
+    revokePlatformConvertLicenseGrant: (
+      tenantId: string,
+      grantId: string
+    ) => Promise<ConvertLicenseGrant>;
+    listPlatformConvertQuotaPacks: (tenantId: string) => Promise<ConvertQuotaPackList>;
+    grantPlatformConvertQuotaPack: (
+      tenantId: string,
+      input: ConvertQuotaPackGrantInput
+    ) => Promise<ConvertQuotaPack>;
+    getTenantConvertSeats: (options?: SeatPoolOptions) => Promise<ConvertSeatPool>;
+    listTenantConvertSeatCandidates: (query?: SeatCandidateQuery) => Promise<SeatCandidatePage>;
+    getTenantConvertSeatAssignment: (userId: string) => Promise<ConvertSeatAssignmentDetail>;
+    setTenantConvertSeatAssignment: (
+      userId: string,
+      input: ConvertSeatAssignmentInput,
+      options?: SeatPoolOptions
+    ) => Promise<ConvertSeatPool>;
+    createPersonalConvertOffer: (
+      tenantId: string,
+      input: PersonalConvertOfferRegistration
+    ) => Promise<PersonalConvertOffer>;
+    listMyConvertOffers: () => Promise<PersonalConvertOfferList>;
+    acceptMyConvertOffer: (offerId: string) => Promise<PersonalConvertOffer>;
+  };
+
+  readonly licenses: {
+    getPlatformFileBoxCapacity: (tenantId: string, workspaceId: string) => Promise<FileBoxCapacityOverview>;
+    lookupPlatformFileBoxCapacityGrant: (tenantId: string, workspaceId: string, input: FileBoxCapacityGrantLookup) => Promise<FileBoxCapacityGrant>;
+    deliverFileBoxCapacity: (tenantId: string, workspaceId: string, input: FileBoxCapacityDeliveryInput) => Promise<FileBoxCapacityGrant>;
+    getPlatformEditorSeatPool: (tenantId: string, appKey: string) => Promise<PlatformEditorSeatPool>;
+    activateEditorSeatInstallation: (tenantId: string, appKey: string) => Promise<EditorSeatInstallationReceipt>;
+    deliverEditorSeats: (tenantId: string, appKey: string, input: EditorSeatDeliveryInput) => Promise<EditorSeatGrant>;
+    revokeEditorSeatGrant: (tenantId: string, appKey: string, grantId: string) => Promise<EditorSeatGrant>;
+    getEditorSeatPool: (appKey: string, options?: SeatPoolOptions) => Promise<EditorSeatPool>;
+    listEditorSeatCandidates: (appKey: string, search?: SeatCandidateQuery) => Promise<SeatCandidatePage>;
+    setEditorSeatAssignment: (appKey: string, userId: string, assigned: boolean, options?: SeatPoolOptions) => Promise<EditorSeatPool>;
+    checkMyEditorSeat: (appKey: string) => Promise<EditorSeatDecision>;
+    getPlatformXCodeSeatPool: (tenantId: string) => Promise<PlatformXCodeSeatPool>;
+    deliverXCodeSeats: (tenantId: string, input: XCodeSeatDeliveryInput) => Promise<XCodeSeatGrant>;
+    revokeXCodeSeatGrant: (tenantId: string, grantId: string) => Promise<XCodeSeatGrant>;
+    activateXCodeSeatInstallation: (tenantId: string) => Promise<XCodeSeatInstallationReceipt>;
+    getXCodeSeatPool: (options?: SeatPoolOptions) => Promise<XCodeSeatPool>;
+    listXCodeSeatCandidates: (search?: SeatCandidateQuery) => Promise<SeatCandidatePage>;
+    setXCodeSeatAssignment: (userId: string, input: XCodeSeatAssignmentInput, options?: SeatPoolOptions) => Promise<XCodeSeatPool>;
+    checkMyXCodeSeat: () => Promise<XCodeSeatDecision>;
+    getPlatformConvertLicenses: (tenantId: string) => Promise<ConvertPlatformLicensePool>;
+    grantPlatformConvertLicense: (
+      tenantId: string,
+      input: ConvertLicenseGrantInput
+    ) => Promise<ConvertLicenseGrant>;
+    revokePlatformConvertLicenseGrant: (
+      tenantId: string,
+      grantId: string
+    ) => Promise<ConvertLicenseGrant>;
+    listPlatformConvertQuotaPacks: (tenantId: string) => Promise<ConvertQuotaPackList>;
+    grantPlatformConvertQuotaPack: (
+      tenantId: string,
+      input: ConvertQuotaPackGrantInput
+    ) => Promise<ConvertQuotaPack>;
+    getTenantConvertSeats: (options?: SeatPoolOptions) => Promise<ConvertSeatPool>;
+    listTenantConvertSeatCandidates: (query?: SeatCandidateQuery) => Promise<SeatCandidatePage>;
+    getTenantConvertSeatAssignment: (userId: string) => Promise<ConvertSeatAssignmentDetail>;
+    setTenantConvertSeatAssignment: (
+      userId: string,
+      input: ConvertSeatAssignmentInput,
+      options?: SeatPoolOptions
+    ) => Promise<ConvertSeatPool>;
+    createPersonalConvertOffer: (
+      tenantId: string,
+      input: PersonalConvertOfferRegistration
+    ) => Promise<PersonalConvertOffer>;
   };
 
   readonly appAdmin: {
@@ -860,6 +1123,10 @@ export class FyraxbaseClient {
       input: UpdateProviderBindingInput
     ) => Promise<ProviderBindingItem>;
     deleteProviderBinding: (id: string, expectedVersion?: number) => Promise<void>;
+    listWorkspaceResourceDeclarations: (
+      workspaceId: string,
+      appKey: string
+    ) => Promise<WorkspaceResourceDeclarationList>;
     getWorkspaceResourceBinding: (
       workspaceId: string,
       appKey: string,
@@ -892,8 +1159,12 @@ export class FyraxbaseClient {
       workspace?: string;
       declarationKey?: string;
     }) => Promise<AIModelRoutePortV1[]>;
-    getPlatformUsage: () => Promise<UsageReport>;
-    getTenantUsage: (tenantCode?: string) => Promise<UsageReport>;
+    getPlatformUsage: (window?: UsageWindow) => Promise<UsageReport>;
+    getCreditBalance: (tenantId: string, appKey?: string) => Promise<AICreditBalance>;
+    getMonthlyStatement: (tenantId: string, month: string, page?: { limit?: number; offset?: number }) => Promise<AIMonthlyStatement>;
+    listCreditCharges: (tenantId: string, appKey?: string) => Promise<AICreditChargeList>;
+    getCreditCharge: (tenantId: string, journalId: string) => Promise<AICreditCharge>;
+    getTenantUsage: (tenantCode?: string, window?: UsageWindow) => Promise<UsageReport>;
     streamInference: (
       input: AIInferenceRequest,
       signal?: AbortSignal
@@ -948,16 +1219,17 @@ export class FyraxbaseClient {
         const suffix = qs.toString() ? `?${qs.toString()}` : "";
         return this.requestJson<ListResponse<Tenant>>("GET", `/api/v1/platform/tenants${suffix}`);
       },
-      createTenant: (input) => {
+      createTenant: async (input) => {
         const { idempotencyKey, ...body } = input;
         const idem =
           idempotencyKey ||
           (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
             ? crypto.randomUUID()
             : `tenant-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
-        return this.requestJson<Tenant>("POST", "/api/v1/platform/tenants", body, false, {
-          "Idempotency-Key": idem,
-        });
+        const result = await this.requestJson<OpenAPISchemas.CreatePlatformTenantResponse | Tenant>(
+          "POST", "/api/v1/platform/tenants", body, false, { "Idempotency-Key": idem }
+        );
+        return "tenant" in result ? result.tenant : result;
       },
       createTeamTenant: (input) =>
         this.requestJson<CreateTeamTenantResult>("POST", "/api/v1/tenant/create-team", input),
@@ -1018,17 +1290,29 @@ export class FyraxbaseClient {
           "POST",
           `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/users/${encodeURIComponent(userId)}/revoke-sessions`
         ),
-      listTenantGrants: (tenantCode) =>
-        this.requestJson<ListResponse<TenantCapabilityGrant>>(
+      listTenantGrants: async (tenantCode, pagination = {}) => {
+        const query = new URLSearchParams();
+        if (pagination.limit !== undefined) query.set("limit", String(pagination.limit));
+        if (pagination.offset !== undefined) query.set("offset", String(pagination.offset));
+        const page = await this.requestJson<TenantCapabilityGrantList & { grants?: TenantCapabilityGrant[] }>(
           "GET",
-          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/grants`
-        ),
-      replaceTenantGrant: (tenantCode, capabilityKey, input) =>
-        this.requestJson<TenantCapabilityGrant>(
+          `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/grants${query.size ? `?${query}` : ""}`
+        );
+        if (Array.isArray(page.items)) return { ...page, items: page.items.map(withProviderBindingIds) };
+        if (Array.isArray(page.grants)) {
+          const items = page.grants.map(withProviderBindingIds);
+          return { ...page, grants: items, items };
+        }
+        return page;
+      },
+      replaceTenantGrant: async (tenantCode, capabilityKey, input) => {
+        const updated = await this.requestJson<TenantCapabilityGrant>(
           "PUT",
           `/api/v1/platform/tenants/${encodeURIComponent(tenantCode)}/grants/${encodeURIComponent(capabilityKey)}`,
           input
-        ),
+        );
+        return withProviderBindingIds(updated);
+      },
       listPlatformAccounts: () =>
         this.requestJson<ListResponse<IdentityUser>>("GET", "/api/v1/platform/accounts"),
       createPlatformAccount: (input) =>
@@ -1127,7 +1411,14 @@ export class FyraxbaseClient {
           "GET",
           "/api/v1/identity/permissions"
         ),
-      listWorkspaces: () => this.requestJson<ListResponse<Workspace>>("GET", "/api/v1/workspaces"),
+      listWorkspaces: (query) => {
+        const params = new URLSearchParams();
+        if (query?.limit !== undefined) params.set("limit", String(query.limit));
+        if (query?.offset !== undefined) params.set("offset", String(query.offset));
+        const search = params.toString();
+        const path = "/api/v1/workspaces";
+        return this.requestJson<WorkspaceListResponse>("GET", search ? `${path}?${search}` : path);
+      },
       createWorkspace: (input) =>
         this.requestJson<Workspace>("POST", "/api/v1/workspaces", input),
       updateWorkspace: (workspaceId, input) =>
@@ -1362,6 +1653,13 @@ export class FyraxbaseClient {
         this.requestJson<DesktopAuthorizeResult>("POST", "/api/v1/auth/desktop/authorize", input),
       exchangeDesktopPKCEToken: (input) =>
         this.requestJson<DesktopTokenExchangeResponse>("POST", "/api/v1/auth/desktop/token", input),
+      exchangeDesktopAppToken: (input) =>
+        this.requestJson<DesktopAppTokenResponse>(
+          "POST",
+          "/api/v1/auth/desktop/app-token",
+          input,
+          true
+        ),
       listDesktopSessions: () =>
         this.requestJson<ListResponse<DesktopSessionItem>>("GET", "/api/v1/auth/desktop/sessions"),
       revokeDesktopSession: (sessionId) =>
@@ -1369,6 +1667,99 @@ export class FyraxbaseClient {
           "POST",
           `/api/v1/auth/desktop/sessions/${encodeURIComponent(sessionId)}:revoke`
         ),
+      createQrChallenge: (input) =>
+        this.requestJson<QrChallengeCreateResponse>(
+          "POST",
+          "/api/v1/auth/qr/challenges",
+          buildCreateQrChallengePayload(input),
+          true,
+          undefined,
+          false
+        ),
+      pollQrChallengeStatus: (challengeId) =>
+        this.requestJson<QrChallengeStatusResponse>(
+          "GET",
+          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/status`,
+          undefined,
+          true,
+          undefined,
+          false
+        ),
+      scanQrChallenge: (challengeId) =>
+        this.requestJson<QrChallengeScanResponse>(
+          "POST",
+          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/scan`,
+          {},
+          true
+        ),
+      scanQrChallengeByCode: (userCode) =>
+        this.requestJson<QrChallengeScanResponse>(
+          "GET",
+          `/api/v1/auth/qr/challenges/by-code/${encodeURIComponent(userCode)}`,
+          undefined,
+          true
+        ),
+      getQrChallengeByCode: (userCode) =>
+        this.requestJson<QrChallengeScanResponse>(
+          "GET",
+          `/api/v1/auth/qr/challenges/by-code/${encodeURIComponent(normalizeQrUserCode(userCode))}`,
+          undefined,
+          true
+        ),
+      approveQrChallenge: (challengeId, input) =>
+        this.requestJson<QrChallengeApproveResponse>(
+          "POST",
+          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/approve`,
+          buildApproveQrChallengePayload(input),
+          true
+        ),
+      rejectQrChallenge: (challengeId, input) =>
+        this.requestJson<QrChallengeRejectResponse>(
+          "POST",
+          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/reject`,
+          input?.reason?.trim() ? { reason: input.reason.trim() } : {},
+          true
+        ),
+      exchangeQrChallenge: (challengeId, input) =>
+        this.requestJson<QrChallengeExchangeResponse>(
+          "POST",
+          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/exchange`,
+          buildExchangeQrChallengePayload(input),
+          true,
+          undefined,
+          false
+        ),
+      getTotpStatus: () =>
+        this.requestJson<TotpStatusResponse>("GET", "/api/v1/auth/mfa/totp/status", undefined, true),
+      enrollTotp: () =>
+        this.requestJson<TotpEnrollResponse>("POST", "/api/v1/auth/mfa/totp/enroll", {}, true),
+      verifyTotpEnrollment: (input) =>
+        this.requestJson<TotpVerifyEnrollmentResponse>(
+          "POST",
+          "/api/v1/auth/mfa/totp/verify-enrollment",
+          buildVerifyTotpEnrollmentPayload(input),
+          true
+        ),
+      verifyTotp: (input) => {
+        const { body, mfaChallengeToken } = buildVerifyTotpRequest(input);
+        return this.requestJson<TotpVerifyResponse>(
+          "POST",
+          "/api/v1/auth/mfa/totp/verify",
+          body,
+          true,
+          mfaChallengeToken ? { Authorization: `Bearer ${mfaChallengeToken}` } : undefined,
+          !mfaChallengeToken
+        );
+      },
+      disableTotp: (input) =>
+        this.requestJson<TotpDisableResponse>(
+          "DELETE",
+          "/api/v1/auth/mfa/totp",
+          buildDisableTotpPayload(input),
+          true
+        ),
+      getDirectoryColleagues: () =>
+        this.requestJson<ColleagueDirectoryResponse>("GET", "/api/v1/directory/colleagues"),
       getAuthOptions: (params) => {
         const queryParts = [
           "capabilities=email-recovery,login-methods,phone-entry,native-sms,registration",
@@ -1421,13 +1812,26 @@ export class FyraxbaseClient {
           undefined,
           true
         ),
-      switchTenant: (tenantId) =>
-        this.requestJson<SwitchTenantResponse>(
+      switchTenant: (tenantIdOrInput) => {
+        const body: SwitchTenantInput =
+          typeof tenantIdOrInput === "string"
+            ? { tenantId: tenantIdOrInput }
+            : {
+                ...(tenantIdOrInput.tenantId?.trim()
+                  ? { tenantId: tenantIdOrInput.tenantId.trim() }
+                  : {}),
+                ...(tenantIdOrInput.tenantCode?.trim()
+                  ? { tenantCode: tenantIdOrInput.tenantCode.trim() }
+                  : {}),
+              };
+        return this.requestJson<SwitchTenantResponse>(
           "POST",
           "/api/v1/auth/switch-tenant",
-          { tenantId },
+          body,
           true
-        ),
+        );
+      },
+      switchDesktopTenant: (input) => this.iam.switchTenant(input),
       getRegistrationPolicies: () =>
         this.requestJson<PlatformRegistrationPoliciesResponse>(
           "GET",
@@ -1517,6 +1921,18 @@ export class FyraxbaseClient {
           true
         );
       },
+      previewWeComDirectorySync: (input) =>
+        this.requestJson<WeComDirectorySyncPlan>(
+          "POST",
+          "/api/v1/admin/enterprise-auth/wecom/sync/preview",
+          input
+        ),
+      executeWeComDirectorySync: (input) =>
+        this.requestJson<WeComDirectorySyncResult>(
+          "POST",
+          "/api/v1/admin/enterprise-auth/wecom/sync/execute",
+          input
+        ),
       listRegistrationRequests: (status, tenantId) => {
         const params = new URLSearchParams();
         if (status && status.trim()) params.set("status", status.trim());
@@ -1541,6 +1957,27 @@ export class FyraxbaseClient {
         return this.requestJson<ListResponse<InvitationRecord>>(
           "GET",
           `/api/v1/iam/invitations${qs}`
+        );
+      },
+      listInvitationWorkspaces: (tenantId, query) => {
+        const params = new URLSearchParams();
+        if (tenantId?.trim()) params.set("tenantId", tenantId.trim());
+        if (query?.limit !== undefined) params.set("limit", String(query.limit));
+        if (query?.offset !== undefined) params.set("offset", String(query.offset));
+        const qs = params.toString();
+        return this.requestJson<InvitationWorkspacesResponse>(
+          "GET",
+          qs ? `/api/v1/iam/invitations/workspaces?${qs}` : "/api/v1/iam/invitations/workspaces"
+        );
+      },
+      listInvitationRoleOptions: (tenantId, workspaceId) => {
+        const params = new URLSearchParams();
+        if (tenantId?.trim()) params.set("tenantId", tenantId.trim());
+        if (workspaceId?.trim()) params.set("workspaceId", workspaceId.trim());
+        const qs = params.toString();
+        return this.requestJson<InvitationRoleOptionsResponse>(
+          "GET",
+          qs ? `/api/v1/iam/invitations/roles?${qs}` : "/api/v1/iam/invitations/roles"
         );
       },
       createInvitation: (input) =>
@@ -1586,100 +2023,6 @@ export class FyraxbaseClient {
           "POST",
           "/api/v1/auth/sms/login",
           input,
-          true
-        ),
-      createQrChallenge: (input) =>
-        this.requestJson<QrChallengeCreateResponse>(
-          "POST",
-          "/api/v1/auth/qr/challenges",
-          buildCreateQrChallengePayload(input),
-          true,
-          undefined,
-          false
-        ),
-      pollQrChallengeStatus: (challengeId) =>
-        this.requestJson<QrChallengeStatusResponse>(
-          "GET",
-          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/status`,
-          undefined,
-          true,
-          undefined,
-          false
-        ),
-      exchangeQrChallenge: (challengeId, input) =>
-        this.requestJson<QrChallengeExchangeResponse>(
-          "POST",
-          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/exchange`,
-          buildExchangeQrChallengePayload(input),
-          true,
-          undefined,
-          false
-        ),
-      scanQrChallenge: (challengeId) =>
-        this.requestJson<QrChallengeScanResponse>(
-          "POST",
-          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/scan`,
-          {},
-          true
-        ),
-      getQrChallengeByCode: (userCode) =>
-        this.requestJson<QrChallengeScanResponse>(
-          "GET",
-          `/api/v1/auth/qr/challenges/by-code/${encodeURIComponent(normalizeQrUserCode(userCode))}`,
-          undefined,
-          true
-        ),
-      approveQrChallenge: (challengeId, input) =>
-        this.requestJson<QrChallengeApproveResponse>(
-          "POST",
-          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/approve`,
-          buildApproveQrChallengePayload(input),
-          true
-        ),
-      rejectQrChallenge: (challengeId, input) =>
-        this.requestJson<QrChallengeRejectResponse>(
-          "POST",
-          `/api/v1/auth/qr/challenges/${encodeURIComponent(challengeId.trim())}/reject`,
-          input?.reason?.trim() ? { reason: input.reason.trim() } : {},
-          true
-        ),
-      getTotpStatus: () =>
-        this.requestJson<TotpStatusResponse>(
-          "GET",
-          "/api/v1/auth/mfa/totp/status",
-          undefined,
-          true
-        ),
-      enrollTotp: () =>
-        this.requestJson<TotpEnrollResponse>(
-          "POST",
-          "/api/v1/auth/mfa/totp/enroll",
-          {},
-          true
-        ),
-      verifyTotpEnrollment: (input) =>
-        this.requestJson<TotpVerifyEnrollmentResponse>(
-          "POST",
-          "/api/v1/auth/mfa/totp/verify-enrollment",
-          buildVerifyTotpEnrollmentPayload(input),
-          true
-        ),
-      verifyTotp: (input) => {
-        const { body, mfaChallengeToken } = buildVerifyTotpRequest(input);
-        return this.requestJson<TotpVerifyResponse>(
-          "POST",
-          "/api/v1/auth/mfa/totp/verify",
-          body,
-          true,
-          mfaChallengeToken ? { Authorization: `Bearer ${mfaChallengeToken}` } : undefined,
-          false
-        );
-      },
-      disableTotp: (input) =>
-        this.requestJson<TotpDisableResponse>(
-          "DELETE",
-          "/api/v1/auth/mfa/totp",
-          buildDisableTotpPayload(input),
           true
         ),
       sendSmsPasswordResetCode: (input) =>
@@ -1877,6 +2220,16 @@ export class FyraxbaseClient {
           "GET",
           "/api/v1/workspace-admin/my-accessible-workspaces"
         ),
+      listAccessibleWorkspaces: (query) => {
+        const qs =
+          query?.tenantId && query.tenantId.trim()
+            ? `?tenantId=${encodeURIComponent(query.tenantId.trim())}`
+            : "";
+        return this.requestJson<AccessibleWorkspacesOverview>(
+          "GET",
+          `/api/v1/workspace-admin/my-accessible-workspaces${qs}`
+        );
+      },
       listWorkspaceExternalLinks: () =>
         this.requestJson<ListResponse<WorkspaceExternalLink>>(
           "GET",
@@ -1897,6 +2250,65 @@ export class FyraxbaseClient {
         this.requestJson<{ deleted: boolean; id: string }>(
           "DELETE",
           `/api/v1/tenant/workspace-external-links/${encodeURIComponent(id)}`
+        ),
+      listWorkspaceTokenPackOffers: (workspaceId) =>
+        this.requestJson<{ items: WorkspaceTokenPackOffer[] }>(
+          "GET",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/token-pack-offers`
+        ),
+      acceptWorkspaceTokenPackOffer: (workspaceId, offerId) =>
+        this.requestJson<WorkspaceTokenPackOffer>(
+          "POST",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/token-pack-offers/${encodeURIComponent(offerId)}/accept`
+        ),
+      listPersonalTokenPackOffers: () =>
+        this.requestJson<{ items: PersonalTokenPackOffer[] }>(
+          "GET",
+          "/api/v1/me/token-pack-offers",
+          undefined,
+          true
+        ),
+      listPersonalChronOffers: () =>
+        this.requestJson<{ items: PersonalChronOffer[] }>("GET", "/api/v1/me/apps/fyrachron/editor-seat-offers", undefined, true),
+      acceptPersonalChronOffer: (offerId) =>
+        this.requestJson<PersonalChronOffer>(
+          "POST",
+          `/api/v1/me/apps/fyrachron/editor-seat-offers/${encodeURIComponent(offerId)}/accept`,
+          undefined,
+          true
+        ),
+      listPersonalXCodeOffers: () =>
+        this.requestJson<{ items: PersonalXCodeOffer[] }>("GET", "/api/v1/me/apps/fyraxcode/studio-seat-offers", undefined, true),
+      acceptPersonalXCodeOffer: (offerId) =>
+        this.requestJson<PersonalXCodeOffer>("POST", `/api/v1/me/apps/fyraxcode/studio-seat-offers/${encodeURIComponent(offerId)}/accept`, undefined, true),
+      listPersonalFileBoxOffers: () =>
+        this.requestJson<{ items: PersonalFileBoxOffer[] }>("GET", "/api/v1/me/apps/fyrafilebox/capacity-offers", undefined, true),
+      acceptPersonalFileBoxOffer: (offerId) =>
+        this.requestJson<PersonalFileBoxOffer>("POST", `/api/v1/me/apps/fyrafilebox/capacity-offers/${encodeURIComponent(offerId)}/accept`, undefined, true),
+      listPersonalConvertOffers: () =>
+        this.requestJson<PersonalConvertOfferList>("GET", "/api/v1/me/apps/fyraconvert/offers", undefined, true),
+      acceptPersonalConvertOffer: (offerId) =>
+        this.requestJson<PersonalConvertOffer>(
+          "POST",
+          `/api/v1/me/apps/fyraconvert/offers/${encodeURIComponent(offerId)}/accept`,
+          undefined,
+          true
+        ),
+      listMyConvertOffers: () =>
+        this.requestJson<PersonalConvertOfferList>("GET", "/api/v1/me/apps/fyraconvert/offers", undefined, true),
+      acceptMyConvertOffer: (offerId) =>
+        this.requestJson<PersonalConvertOffer>(
+          "POST",
+          `/api/v1/me/apps/fyraconvert/offers/${encodeURIComponent(offerId)}/accept`,
+          undefined,
+          true
+        ),
+      acceptPersonalTokenPackOffer: (offerId) =>
+        this.requestJson<PersonalTokenPackOffer>(
+          "POST",
+          `/api/v1/me/token-pack-offers/${encodeURIComponent(offerId)}/accept`,
+          undefined,
+          true
         ),
       listWorkspaceScopedInvitations: (workspaceId) =>
         this.requestJson<ListResponse<WorkspaceScopedInvitation> & { workspaceId?: string }>(
@@ -2051,6 +2463,168 @@ export class FyraxbaseClient {
         ),
     };
 
+    const platformConvertBase = (tenantId: string) =>
+      `/api/v1/platform/tenants/${encodeURIComponent(tenantId)}/apps/fyraconvert`;
+    const tenantConvertSeats = "/api/v1/tenant/apps/fyraconvert/seats";
+
+    this.convert = {
+      getConvertEntitlement: (query) => {
+        const params = new URLSearchParams();
+        if (query?.tenantId?.trim()) params.set("tenantId", query.tenantId.trim());
+        if (query?.workspaceId?.trim()) params.set("workspaceId", query.workspaceId.trim());
+        const qs = params.toString();
+        return this.requestJson<ConvertEntitlement>(
+          "GET",
+          qs ? `/api/v1/apps/fyraconvert/entitlement?${qs}` : "/api/v1/apps/fyraconvert/entitlement",
+          undefined,
+          true
+        );
+      },
+      issueConvertEntitlementLease: (input) =>
+        this.requestJson<ConvertEntitlementLeaseEnvelope>(
+          "POST",
+          "/api/v1/apps/fyraconvert/entitlement-lease",
+          input ?? {},
+          true
+        ),
+      getEntitlementLeaseJwks: () =>
+        this.requestJson<EntitlementLeaseJWKS>(
+          "GET",
+          "/api/v1/auth/entitlement-lease/jwks",
+          undefined,
+          true
+        ),
+      quoteConvertMetering: (input) =>
+        this.requestJson<ConvertMeteringQuote>(
+          "POST",
+          "/api/v1/apps/fyraconvert/metering/quote",
+          input,
+          true
+        ),
+      createConvertMeteringHold: (input) =>
+        this.requestJson<ConvertMeteringHold>(
+          "POST",
+          "/api/v1/apps/fyraconvert/metering/holds",
+          input,
+          true
+        ),
+      captureConvertMeteringHold: (holdId, input) =>
+        this.requestJson<ConvertMeteringHold>(
+          "POST",
+          `/api/v1/apps/fyraconvert/metering/holds/${encodeURIComponent(holdId)}:capture`,
+          input ?? {},
+          true
+        ),
+      refundConvertMeteringHold: (holdId, input) =>
+        this.requestJson<ConvertMeteringHold>(
+          "POST",
+          `/api/v1/apps/fyraconvert/metering/holds/${encodeURIComponent(holdId)}:refund`,
+          input ?? {},
+          true
+        ),
+      listConvertMeteringLedger: (query) => {
+        const params = new URLSearchParams();
+        if (query?.limit !== undefined) params.set("limit", String(query.limit));
+        if (query?.offset !== undefined) params.set("offset", String(query.offset));
+        if (query?.status) params.set("status", query.status);
+        if (query?.workspaceId?.trim()) params.set("workspaceId", query.workspaceId.trim());
+        if (query?.tenantId?.trim()) params.set("tenantId", query.tenantId.trim());
+        const qs = params.toString();
+        return this.requestJson<ConvertMeteringLedgerPage>(
+          "GET",
+          qs
+            ? `/api/v1/apps/fyraconvert/metering/ledger?${qs}`
+            : "/api/v1/apps/fyraconvert/metering/ledger",
+          undefined,
+          true
+        );
+      },
+      getPlatformConvertLicenses: (tenantId) =>
+        this.requestJson<ConvertPlatformLicensePool>(
+          "GET",
+          `${platformConvertBase(tenantId)}/licenses`,
+          undefined,
+          true
+        ),
+      grantPlatformConvertLicense: (tenantId, input) =>
+        this.requestJson<ConvertLicenseGrant>(
+          "POST",
+          `${platformConvertBase(tenantId)}/licenses/grants`,
+          input,
+          true
+        ),
+      revokePlatformConvertLicenseGrant: (tenantId, grantId) =>
+        this.requestJson<ConvertLicenseGrant>(
+          "POST",
+          `${platformConvertBase(tenantId)}/licenses/grants/${encodeURIComponent(grantId)}/revoke`,
+          undefined,
+          true
+        ),
+      listPlatformConvertQuotaPacks: (tenantId) =>
+        this.requestJson<ConvertQuotaPackList>(
+          "GET",
+          `${platformConvertBase(tenantId)}/quota-packs`,
+          undefined,
+          true
+        ),
+      grantPlatformConvertQuotaPack: (tenantId, input) =>
+        this.requestJson<ConvertQuotaPack>(
+          "POST",
+          `${platformConvertBase(tenantId)}/quota-packs/grants`,
+          input,
+          true
+        ),
+      getTenantConvertSeats: (options) =>
+        this.requestJson<ConvertSeatPool>(
+          "GET",
+          `${tenantConvertSeats}${seatPoolQuery(options)}`,
+          undefined,
+          true
+        ),
+      listTenantConvertSeatCandidates: (query) =>
+        this.requestJson<SeatCandidatePage>(
+          "GET",
+          `${tenantConvertSeats}/candidates${seatCandidateQuery(query)}`,
+          undefined,
+          true
+        ),
+      getTenantConvertSeatAssignment: (userId) =>
+        this.requestJson<ConvertSeatAssignmentDetail>(
+          "GET",
+          `${tenantConvertSeats}/assignments/${encodeURIComponent(userId)}`,
+          undefined,
+          true
+        ),
+      setTenantConvertSeatAssignment: (userId, input, options) =>
+        this.requestJson<ConvertSeatPool>(
+          "PUT",
+          `${tenantConvertSeats}/assignments/${encodeURIComponent(userId)}${seatPoolQuery(options)}`,
+          input,
+          true
+        ),
+      createPersonalConvertOffer: (tenantId, input) =>
+        this.requestJson<PersonalConvertOffer>(
+          "POST",
+          `${platformConvertBase(tenantId)}/offers`,
+          input,
+          true
+        ),
+      listMyConvertOffers: () =>
+        this.requestJson<PersonalConvertOfferList>(
+          "GET",
+          "/api/v1/me/apps/fyraconvert/offers",
+          undefined,
+          true
+        ),
+      acceptMyConvertOffer: (offerId) =>
+        this.requestJson<PersonalConvertOffer>(
+          "POST",
+          `/api/v1/me/apps/fyraconvert/offers/${encodeURIComponent(offerId)}/accept`,
+          undefined,
+          true
+        ),
+    };
+
     this.apps = {
       listCurrentApps: async () => {
         const res = await this.requestJson<ListResponse<ApplicationSummary>>(
@@ -2129,14 +2703,14 @@ export class FyraxbaseClient {
           `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/apps/${encodeURIComponent(appKey)}`
         ),
       getModuleConfiguration: (appKey, workspaceId) =>
-        this.requestJson<ModuleConfiguration>(
+        this.requestModuleConfiguration(
           "GET",
           workspaceId
             ? `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/apps/${encodeURIComponent(appKey)}/module-configuration`
             : `/api/v1/apps/${encodeURIComponent(appKey)}/module-configuration`
         ),
       updateModuleConfiguration: (appKey, input, workspaceId) =>
-        this.requestJson<ModuleConfiguration>(
+        this.requestModuleConfiguration(
           "PUT",
           workspaceId
             ? `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/apps/${encodeURIComponent(appKey)}/module-configuration`
@@ -2161,6 +2735,62 @@ export class FyraxbaseClient {
           reason: res.reason ?? res.message ?? res.reasonCode ?? (res.allowed ? "allowed" : "denied"),
         };
       },
+      ...this.convert,
+    };
+
+    const platformEditorSeats = (tenantId: string, appKey: string) =>
+      `/api/v1/platform/tenants/${encodeURIComponent(tenantId)}/apps/${encodeURIComponent(appKey)}/editor-seats`;
+    const tenantEditorSeats = (appKey: string) => `/api/v1/tenant/apps/${encodeURIComponent(appKey)}/editor-seats`;
+    const platformStudioSeats = (tenantId: string) => `/api/v1/platform/tenants/${encodeURIComponent(tenantId)}/apps/fyraxcode/studio-seats`;
+    const tenantStudioSeats = "/api/v1/tenant/apps/fyraxcode/studio-seats";
+    const fileBoxCapacity = (tenantId: string, workspaceId: string) =>
+      `/api/v1/platform/tenants/${encodeURIComponent(tenantId)}/workspaces/${encodeURIComponent(workspaceId)}/apps/fyrafilebox/capacity`;
+    this.licenses = {
+      getPlatformFileBoxCapacity: (tenantId, workspaceId) =>
+        this.requestJson("GET", fileBoxCapacity(tenantId, workspaceId), undefined, true),
+      lookupPlatformFileBoxCapacityGrant: (tenantId, workspaceId, input) =>
+        this.requestJson("POST", fileBoxCapacity(tenantId, workspaceId) + "/grants/lookup", input, true),
+      deliverFileBoxCapacity: (tenantId, workspaceId, input) =>
+        this.requestJson("POST", fileBoxCapacity(tenantId, workspaceId) + "/grants", input, true),
+      getPlatformEditorSeatPool: (tenantId, appKey) =>
+        this.requestJson("GET", platformEditorSeats(tenantId, appKey), undefined, true),
+      activateEditorSeatInstallation: (tenantId, appKey) =>
+        this.requestJson("POST", platformEditorSeats(tenantId, appKey) + "/installation/activate", undefined, true),
+      deliverEditorSeats: (tenantId, appKey, input) =>
+        this.requestJson("POST", platformEditorSeats(tenantId, appKey) + "/grants", input, true),
+      revokeEditorSeatGrant: (tenantId, appKey, grantId) =>
+        this.requestJson("POST", platformEditorSeats(tenantId, appKey) + "/grants/" + encodeURIComponent(grantId) + "/revoke", undefined, true),
+      getEditorSeatPool: (appKey, options) => this.requestJson("GET", tenantEditorSeats(appKey) + seatPoolQuery(options), undefined, true),
+      listEditorSeatCandidates: (appKey, search) =>
+        this.requestJson("GET", tenantEditorSeats(appKey) + "/candidates" + seatCandidateQuery(search), undefined, true),
+      setEditorSeatAssignment: (appKey, userId, assigned, options) =>
+        this.requestJson("PUT", tenantEditorSeats(appKey) + "/assignments/" + encodeURIComponent(userId) + seatPoolQuery(options), { assigned }, true),
+      checkMyEditorSeat: (appKey) =>
+        this.requestJson("GET", `/api/v1/apps/${encodeURIComponent(appKey)}/editor-seat`, undefined, true),
+      getPlatformXCodeSeatPool: (tenantId) =>
+        this.requestJson("GET", platformStudioSeats(tenantId), undefined, true),
+      deliverXCodeSeats: (tenantId, input) =>
+        this.requestJson("POST", platformStudioSeats(tenantId) + "/grants", input, true),
+      revokeXCodeSeatGrant: (tenantId, grantId) =>
+        this.requestJson("POST", platformStudioSeats(tenantId) + "/grants/" + encodeURIComponent(grantId) + "/revoke", undefined, true),
+      activateXCodeSeatInstallation: (tenantId) =>
+        this.requestJson("POST", platformStudioSeats(tenantId) + "/installation/activate", undefined, true),
+      getXCodeSeatPool: (options) => this.requestJson("GET", tenantStudioSeats + seatPoolQuery(options), undefined, true),
+      listXCodeSeatCandidates: (search) =>
+        this.requestJson("GET", tenantStudioSeats + "/candidates" + seatCandidateQuery(search), undefined, true),
+      setXCodeSeatAssignment: (userId, input, options) =>
+        this.requestJson("PUT", tenantStudioSeats + "/assignments/" + encodeURIComponent(userId) + seatPoolQuery(options), input, true),
+      checkMyXCodeSeat: () => this.requestJson("GET", "/api/v1/apps/fyraxcode/studio-seat", undefined, true),
+      getPlatformConvertLicenses: (tenantId) => this.convert.getPlatformConvertLicenses(tenantId),
+      grantPlatformConvertLicense: (tenantId, input) => this.convert.grantPlatformConvertLicense(tenantId, input),
+      revokePlatformConvertLicenseGrant: (tenantId, grantId) => this.convert.revokePlatformConvertLicenseGrant(tenantId, grantId),
+      listPlatformConvertQuotaPacks: (tenantId) => this.convert.listPlatformConvertQuotaPacks(tenantId),
+      grantPlatformConvertQuotaPack: (tenantId, input) => this.convert.grantPlatformConvertQuotaPack(tenantId, input),
+      getTenantConvertSeats: (options) => this.convert.getTenantConvertSeats(options),
+      listTenantConvertSeatCandidates: (query) => this.convert.listTenantConvertSeatCandidates(query),
+      getTenantConvertSeatAssignment: (userId) => this.convert.getTenantConvertSeatAssignment(userId),
+      setTenantConvertSeatAssignment: (userId, input, options) => this.convert.setTenantConvertSeatAssignment(userId, input, options),
+      createPersonalConvertOffer: (tenantId, input) => this.convert.createPersonalConvertOffer(tenantId, input),
     };
 
     this.appAdmin = {
@@ -2347,6 +2977,11 @@ export class FyraxbaseClient {
           { expectedVersion }
         );
       },
+      listWorkspaceResourceDeclarations: (workspaceId, appKey) =>
+        this.requestJson<WorkspaceResourceDeclarationList>(
+          "GET",
+          `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/apps/${encodeURIComponent(appKey)}/resources`
+        ),
       getWorkspaceResourceBinding: (workspaceId, appKey, declarationKey) =>
         this.requestJson<WorkspaceResourceBinding>(
           "GET",
@@ -2405,15 +3040,28 @@ export class FyraxbaseClient {
           })
         );
       },
-      getPlatformUsage: () => this.requestJson<UsageReport>("GET", "/api/v1/platform/usage"),
-      getTenantUsage: (tenantCode) => {
+      getPlatformUsage: (window) =>
+        this.requestJson<UsageReport>("GET", `/api/v1/platform/usage${usageWindowQuery(window)}`),
+      getCreditBalance: (tenantId, appKey) =>
+        this.requestJson<AICreditBalance>("GET", `/api/v1/platform/tenants/${encodeURIComponent(tenantId)}/ai-credits/balance${appKey ? `?appKey=${encodeURIComponent(appKey)}` : ""}`),
+      getMonthlyStatement: (tenantId, month, page = {}) => {
+        const query = new URLSearchParams({ month });
+        if (page.limit !== undefined) query.set("limit", String(page.limit));
+        if (page.offset !== undefined) query.set("offset", String(page.offset));
+        return this.requestJson<AIMonthlyStatement>("GET", `/api/v1/platform/tenants/${encodeURIComponent(tenantId)}/ai-credits/monthly-statement?${query}`);
+      },
+      listCreditCharges: (tenantId, appKey) =>
+        this.requestJson<AICreditChargeList>("GET", `/api/v1/platform/tenants/${encodeURIComponent(tenantId)}/ai-credits/charges${appKey ? `?appKey=${encodeURIComponent(appKey)}` : ""}`),
+      getCreditCharge: (tenantId, journalId) =>
+        this.requestJson<AICreditCharge>("GET", `/api/v1/platform/tenants/${encodeURIComponent(tenantId)}/ai-credits/charges/${encodeURIComponent(journalId)}`),
+      getTenantUsage: (tenantCode, window) => {
         const code = tenantCode ?? this.tenantCode;
         if (!code) {
           throw new Error("tenantCode is required for getTenantUsage");
         }
         return this.requestJson<UsageReport>(
           "GET",
-          `/api/v1/platform/tenants/${encodeURIComponent(code)}/usage`
+          `/api/v1/platform/tenants/${encodeURIComponent(code)}/usage${usageWindowQuery(window)}`
         );
       },
       streamInference: (input, signal) => this.streamInferenceInternal(input, signal),
@@ -2480,10 +3128,7 @@ export class FyraxbaseClient {
     return (
       pathname === "/api/v1/auth/login" ||
       pathname === "/api/v1/auth/refresh" ||
-      pathname === "/api/v1/auth/logout" ||
-      pathname === "/api/v1/auth/qr/challenges" ||
-      pathname === "/api/v1/auth/mfa/totp/verify" ||
-      /^\/api\/v1\/auth\/qr\/challenges\/[^/]+\/(?:status|exchange)$/.test(pathname)
+      pathname === "/api/v1/auth/logout"
     );
   }
 
@@ -2545,13 +3190,22 @@ export class FyraxbaseClient {
     return refreshPromise;
   }
 
+  private async requestModuleConfiguration(method: string, path: string, body?: unknown): Promise<ModuleConfiguration> {
+    let reductionOnly = false;
+    const config = await this.requestJson<ModuleConfiguration>(method, path, body, false, undefined, true, (headers) => {
+      reductionOnly = headers.get("X-Fyraxbase-Module-Configuration-Mode") === "retained-reduction-only";
+    });
+    return reductionOnly ? { ...config, reductionOnly: true } : config;
+  }
+
   private async requestJson<T>(
     method: string,
     path: string,
     body?: unknown,
     omitWorkloadAuthorityHeaders = false,
     extraHeaders?: Record<string, string>,
-    allowRefresh = true
+    allowRefresh = true,
+    onHeaders?: (headers: Headers) => void
   ): Promise<T> {
     const preserveSessionScope = !path.startsWith("/api/v1/resources/");
     const headers = await this.buildHeaders(
@@ -2587,7 +3241,8 @@ export class FyraxbaseClient {
           body,
           omitWorkloadAuthorityHeaders,
           extraHeaders,
-          false
+          false,
+          onHeaders
         );
       }
     }
@@ -2596,6 +3251,7 @@ export class FyraxbaseClient {
       throw await this.toApiError(response);
     }
 
+    onHeaders?.(response.headers);
     if (response.status === 204) {
       return undefined as T;
     }

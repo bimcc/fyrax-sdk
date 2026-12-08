@@ -1,0 +1,15 @@
+{
+  "providerInstanceId": "10000000-0000-4000-8000-000000000001",
+  "success": true,
+  "startedAt": "2026-07-10T00:00:00Z",
+  "completedAt": "2026-07-10T00:00:00.042Z",
+  "health": {
+    "providerInstanceId": "10000000-0000-4000-8000-000000000001",
+    "status": "healthy",
+    "checkedAt": "2026-07-10T00:00:00.042Z",
+    "latencyMs": 42,
+    "diagnostics": []
+  },
+  "diagnostics": [],
+  "correlationId": "provider-test-demo"
+}
