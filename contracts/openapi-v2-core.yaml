@@ -5697,6 +5697,155 @@ paths:
               schema:
                 $ref: "#/components/schemas/OrgUnitAppPublishingEntry"
 
+  /api/v1/platform/system-config:
+    get:
+      tags: [IAM Core]
+      operationId: getPlatformSystemConfig
+      summary: Read platform runtime system configuration, L0 bootstrap summary, effective feature flags, portal catalog, Harness runtime policy, and TOTP step-up status
+      responses:
+        "200":
+          description: Current platform system configuration snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformSystemConfigResponse"
+        "401": { description: Login required }
+        "403": { description: Platform scope or system configuration read permission required }
+    put:
+      tags: [IAM Core]
+      operationId: updatePlatformSystemConfig
+      summary: Update platform runtime system configuration with CAS optimistic concurrency and optional TOTP step-up verification
+      parameters:
+        - name: X-Fyra-StepUp-TOTP
+          in: header
+          required: false
+          description: Optional 6-digit TOTP step-up code when platform administrator has 2FA enrolled
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlatformSystemConfigUpdateRequest"
+      responses:
+        "200":
+          description: Updated platform system configuration snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformSystemConfigResponse"
+        "400": { description: Invalid system configuration, unsafe URL, or forbidden secret material }
+        "401": { description: Login required }
+        "403": { description: Host configuration locked, untrusted origin, permission denied, or TOTP step-up required }
+        "409": { description: Optimistic concurrency version conflict }
+        "429": { description: TOTP verification temporarily locked out }
+
+  /api/v1/platform/system-config/revisions:
+    get:
+      tags: [IAM Core]
+      operationId: listPlatformSystemConfigRevisions
+      summary: List immutable append-only platform system configuration revision history
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        "200":
+          description: Paginated platform system configuration revisions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformSystemConfigRevisionPage"
+        "400": { description: Invalid pagination query }
+        "401": { description: Login required }
+        "403": { description: Platform scope or system configuration read permission required }
+
+  /api/v1/platform/system-config/rollback:
+    post:
+      tags: [IAM Core]
+      operationId: rollbackPlatformSystemConfig
+      summary: Roll back platform runtime system configuration to an earlier immutable revision version
+      parameters:
+        - name: X-Fyra-StepUp-TOTP
+          in: header
+          required: false
+          description: Optional 6-digit TOTP step-up code when platform administrator has 2FA enrolled
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PlatformSystemConfigRollbackRequest"
+      responses:
+        "200":
+          description: Rolled back platform system configuration snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformSystemConfigResponse"
+        "400": { description: Invalid rollback request payload }
+        "401": { description: Login required }
+        "403": { description: Host configuration locked, untrusted origin, permission denied, or TOTP step-up required }
+        "404": { description: Target configuration revision not found }
+        "409": { description: Optimistic concurrency version conflict }
+        "429": { description: TOTP verification temporarily locked out }
+
+  /api/v1/platform/system-config/health-topology:
+    get:
+      tags: [IAM Core]
+      operationId: getPlatformSystemConfigHealthTopology
+      summary: Probe sanitized availability and latency of allowlisted local loopback ecosystem services
+      responses:
+        "200":
+          description: Ecosystem service health topology snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EcosystemHealthTopologyResponse"
+        "401": { description: Login required }
+        "403": { description: Platform scope or system configuration read permission required }
+
+  /api/v1/public/portal-catalog:
+    get:
+      tags: [App & Action Registry]
+      operationId: getPublicPortalCatalog
+      summary: Public dynamic portal catalog, brand metadata, redirect allowlist, and announcements with ETag support
+      security: []
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: Public portal catalog configuration (or enabled=false fallback indicator)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PublicPortalCatalogResponse"
+        "304": { description: Not Modified (ETag matched) }
+
+  /api/v1/internal/harness/runtime-policy:
+    get:
+      tags: [Resource & AI Gateway]
+      operationId: getInternalHarnessRuntimePolicy
+      summary: Direct loopback-only internal endpoint returning non-secret FyraHarness runtime guardrails
+      security: []
+      responses:
+        "200":
+          description: Effective FyraHarness runtime policy snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InternalHarnessRuntimePolicyResponse"
+        "403": { description: Restricted to direct loopback callers }
+
 components:
   parameters:
     SeatPoolIncludeCandidates:
@@ -9938,3 +10087,258 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/PersonalConvertOffer" }
+    RuntimeFeatureFlags:
+      type: object
+      additionalProperties: false
+      properties:
+        personalChronSubscriptionsEnabled: { type: [boolean, "null"] }
+        personalXCodeSubscriptionsEnabled: { type: [boolean, "null"] }
+        personalFileBoxSubscriptionsEnabled: { type: [boolean, "null"] }
+        personalConvertSubscriptionsEnabled: { type: [boolean, "null"] }
+        personalTokenPurchasesEnabled: { type: [boolean, "null"] }
+    EffectiveFeatureFlags:
+      type: object
+      required:
+        - personalChronSubscriptionsEnabled
+        - personalXCodeSubscriptionsEnabled
+        - personalFileBoxSubscriptionsEnabled
+        - personalConvertSubscriptionsEnabled
+        - personalTokenPurchasesEnabled
+      properties:
+        personalChronSubscriptionsEnabled: { type: boolean }
+        personalXCodeSubscriptionsEnabled: { type: boolean }
+        personalFileBoxSubscriptionsEnabled: { type: boolean }
+        personalConvertSubscriptionsEnabled: { type: boolean }
+        personalTokenPurchasesEnabled: { type: boolean }
+    PortalAnnouncement:
+      type: object
+      additionalProperties: false
+      required: [id, level, title, body]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 64 }
+        level: { type: string, enum: [info, warning, critical, success] }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, maxLength: 2000 }
+    PortalCatalogApp:
+      type: object
+      additionalProperties: false
+      required: [appKey, name, launchUrl]
+      properties:
+        appKey: { type: string, minLength: 1, maxLength: 64 }
+        name: { type: string, minLength: 1, maxLength: 128 }
+        subtitle: { type: string, maxLength: 256 }
+        category: { type: string, maxLength: 64 }
+        categoryLabel: { type: string, maxLength: 64 }
+        launchUrl: { type: string, maxLength: 1024 }
+        oidcClientId: { type: string, maxLength: 128 }
+        embedMode: { type: string, enum: ["", iframe, redirect, external, desktop, new_tab] }
+        icon: { type: string, maxLength: 128 }
+        accent: { type: string, maxLength: 64 }
+        passWorkspaceParam: { type: boolean }
+        tags:
+          type: array
+          maxItems: 16
+          items: { type: string, maxLength: 48 }
+        desktopDownloadUrl: { type: string, maxLength: 1024 }
+        desktopProtocolUrl: { type: string, maxLength: 512 }
+        personalPurchaseAppKey: { type: string, maxLength: 64 }
+    PortalCatalogConfig:
+      type: object
+      additionalProperties: false
+      required: [enabled, brandName, brandTagline, allowedRedirectOrigins, announcements, apps]
+      properties:
+        enabled: { type: boolean }
+        brandName: { type: string, maxLength: 128 }
+        brandTagline: { type: string, maxLength: 256 }
+        desktopDownloadUrl: { type: string, maxLength: 1024 }
+        allowedRedirectOrigins:
+          type: array
+          maxItems: 64
+          items: { type: string, maxLength: 1024 }
+        announcements:
+          type: array
+          maxItems: 16
+          items: { $ref: "#/components/schemas/PortalAnnouncement" }
+        apps:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/PortalCatalogApp" }
+    HarnessRuntimePolicy:
+      type: object
+      additionalProperties: false
+      required:
+        - agentRuntimeEnabled
+        - agentTeamEnabled
+        - maxPoolWorkers
+        - maxActiveSubagents
+        - rateLimitPerMin
+        - maxConcurrentRuns
+        - allowedMcpEndpoints
+      properties:
+        agentRuntimeEnabled: { type: boolean }
+        agentTeamEnabled: { type: boolean }
+        maxPoolWorkers: { type: integer, minimum: 1, maximum: 32 }
+        maxActiveSubagents: { type: integer, minimum: 1, maximum: 3 }
+        rateLimitPerMin: { type: integer, minimum: 10, maximum: 6000 }
+        maxConcurrentRuns: { type: integer, minimum: 1, maximum: 256 }
+        allowedMcpEndpoints:
+          type: array
+          maxItems: 32
+          items: { type: string, maxLength: 1024 }
+    SystemConfigBootstrapSummary:
+      type: object
+      required:
+        - environment
+        - profile
+        - tenantModel
+        - controlPlaneTopology
+        - defaultTenantCode
+        - consoleBaseUrl
+        - cookieDomain
+        - jwtIssuer
+        - lockRuntimeSettings
+      properties:
+        environment: { type: string }
+        profile: { type: string }
+        tenantModel: { type: string }
+        controlPlaneTopology: { type: string }
+        defaultTenantCode: { type: string }
+        consoleBaseUrl: { type: string }
+        cookieDomain: { type: string }
+        jwtIssuer: { type: string }
+        lockRuntimeSettings: { type: boolean }
+    SystemConfigStepUpStatus:
+      type: object
+      required: [totpEnrolled, stepUpVerified]
+      properties:
+        totpEnrolled: { type: boolean }
+        stepUpVerified: { type: boolean }
+        stepUpExpiresAt: { type: string, format: date-time }
+    PlatformSystemConfigResponse:
+      type: object
+      required:
+        - version
+        - lockedByHostConfig
+        - updatedAt
+        - updatedUsername
+        - updatedReason
+        - bootstrapSummary
+        - staticDefaults
+        - featureFlags
+        - effectiveFeatureFlags
+        - portalCatalog
+        - harnessPolicy
+        - stepUpStatus
+      properties:
+        version: { type: integer, format: int64, minimum: 1 }
+        lockedByHostConfig: { type: boolean }
+        updatedAt: { type: string, format: date-time }
+        updatedBy: { type: integer, format: int64 }
+        updatedUsername: { type: string }
+        updatedReason: { type: string }
+        bootstrapSummary: { $ref: "#/components/schemas/SystemConfigBootstrapSummary" }
+        staticDefaults: { $ref: "#/components/schemas/EffectiveFeatureFlags" }
+        featureFlags: { $ref: "#/components/schemas/RuntimeFeatureFlags" }
+        effectiveFeatureFlags: { $ref: "#/components/schemas/EffectiveFeatureFlags" }
+        portalCatalog: { $ref: "#/components/schemas/PortalCatalogConfig" }
+        harnessPolicy: { $ref: "#/components/schemas/HarnessRuntimePolicy" }
+        stepUpStatus: { $ref: "#/components/schemas/SystemConfigStepUpStatus" }
+    PlatformSystemConfigUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion]
+      properties:
+        expectedVersion: { type: integer, format: int64, minimum: 1 }
+        featureFlags: { $ref: "#/components/schemas/RuntimeFeatureFlags" }
+        portalCatalog: { $ref: "#/components/schemas/PortalCatalogConfig" }
+        harnessPolicy: { $ref: "#/components/schemas/HarnessRuntimePolicy" }
+        reason: { type: string, maxLength: 512 }
+        totpCode: { type: string }
+    PlatformSystemConfigRevision:
+      type: object
+      required:
+        - id
+        - version
+        - featureFlags
+        - portalCatalog
+        - harnessPolicy
+        - actorUsername
+        - reason
+        - createdAt
+      properties:
+        id: { type: integer, format: int64 }
+        version: { type: integer, format: int64, minimum: 1 }
+        featureFlags: { $ref: "#/components/schemas/RuntimeFeatureFlags" }
+        portalCatalog: { $ref: "#/components/schemas/PortalCatalogConfig" }
+        harnessPolicy: { $ref: "#/components/schemas/HarnessRuntimePolicy" }
+        actorId: { type: integer, format: int64 }
+        actorUsername: { type: string }
+        reason: { type: string }
+        rolledBackFromVersion: { type: integer, format: int64 }
+        createdAt: { type: string, format: date-time }
+    PlatformSystemConfigRevisionPage:
+      type: object
+      required: [items, total, limit, offset, hasMore]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/PlatformSystemConfigRevision" }
+        total: { type: integer, minimum: 0 }
+        limit: { type: integer, minimum: 1 }
+        offset: { type: integer, minimum: 0 }
+        hasMore: { type: boolean }
+    PlatformSystemConfigRollbackRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion, targetVersion]
+      properties:
+        expectedVersion: { type: integer, format: int64, minimum: 1 }
+        targetVersion: { type: integer, format: int64, minimum: 1 }
+        reason: { type: string, maxLength: 512 }
+        totpCode: { type: string }
+    EcosystemServiceHealth:
+      type: object
+      required: [key, name, status, latencyMs]
+      properties:
+        key: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [healthy, degraded, unreachable] }
+        latencyMs: { type: integer, format: int64, minimum: 0 }
+        version: { type: string }
+        configSource: { type: string }
+        summary: { type: string }
+    EcosystemHealthTopologyResponse:
+      type: object
+      required: [checkedAt, services]
+      properties:
+        checkedAt: { type: string, format: date-time }
+        services:
+          type: array
+          items: { $ref: "#/components/schemas/EcosystemServiceHealth" }
+    PublicPortalCatalogResponse:
+      type: object
+      required: [enabled, version]
+      properties:
+        enabled: { type: boolean }
+        version: { type: integer, format: int64, minimum: 1 }
+        updatedAt: { type: string, format: date-time }
+        brandName: { type: string }
+        brandTagline: { type: string }
+        desktopDownloadUrl: { type: string }
+        allowedRedirectOrigins:
+          type: array
+          items: { type: string }
+        announcements:
+          type: array
+          items: { $ref: "#/components/schemas/PortalAnnouncement" }
+        apps:
+          type: array
+          items: { $ref: "#/components/schemas/PortalCatalogApp" }
+    InternalHarnessRuntimePolicyResponse:
+      type: object
+      required: [version, updatedAt, lockedByHostConfig, harnessPolicy]
+      properties:
+        version: { type: integer, format: int64, minimum: 1 }
+        updatedAt: { type: string, format: date-time }
+        lockedByHostConfig: { type: boolean }
+        harnessPolicy: { $ref: "#/components/schemas/HarnessRuntimePolicy" }

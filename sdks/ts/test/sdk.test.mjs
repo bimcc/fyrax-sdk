@@ -4835,3 +4835,260 @@ test("HANDOFF-005 & HANDOFF-006: multi-tenant desktop switching, app-token excha
   assert.equal(calls[22].body, undefined);
   assert.equal(calls[23].body, undefined);
 });
+
+test("System Config SDK covers all 6 endpoints, step-up TOTP header/body, CAS 409, and 403 step-up errors", async () => {
+  assert.ok(OPENAPI_V2_CORE_PATH_COUNT >= 270);
+
+  const calls = [];
+  const sampleConfig = {
+    version: 3,
+    lockedByHostConfig: false,
+    updatedAt: "2026-12-08T10:00:00Z",
+    updatedBy: 1,
+    updatedUsername: "admin",
+    updatedReason: "wave 104 rollout",
+    bootstrapSummary: {
+      environment: "production",
+      profile: "enterprise",
+      tenantModel: "saas_multi_tenant",
+      controlPlaneTopology: "single_node",
+      defaultTenantCode: "default",
+      consoleBaseUrl: "https://fyra.example.test/admin/",
+      cookieDomain: ".example.test",
+      jwtIssuer: "fyraxbase-control-plane",
+      lockRuntimeSettings: false,
+    },
+    staticDefaults: {
+      personalChronSubscriptionsEnabled: false,
+      personalXCodeSubscriptionsEnabled: false,
+      personalFileBoxSubscriptionsEnabled: false,
+      personalConvertSubscriptionsEnabled: false,
+      personalTokenPurchasesEnabled: false,
+    },
+    featureFlags: {
+      personalChronSubscriptionsEnabled: true,
+    },
+    effectiveFeatureFlags: {
+      personalChronSubscriptionsEnabled: true,
+      personalXCodeSubscriptionsEnabled: false,
+      personalFileBoxSubscriptionsEnabled: false,
+      personalConvertSubscriptionsEnabled: false,
+      personalTokenPurchasesEnabled: false,
+    },
+    portalCatalog: {
+      enabled: true,
+      brandName: "FyraBox",
+      brandTagline: "Unified Cloud Workspace",
+      desktopDownloadUrl: "https://downloads.example.test/fyrax",
+      allowedRedirectOrigins: ["https://app.example.test"],
+      announcements: [
+        { id: "ann-1", level: "info", title: "Maintenance", body: "Scheduled window." },
+      ],
+      apps: [
+        {
+          appKey: "fyrachron",
+          name: "FyraChron",
+          subtitle: "Schedule Workbench",
+          category: "productivity",
+          categoryLabel: "效率协同",
+          launchUrl: "https://app.example.test/chron",
+          oidcClientId: "fyrachron-web",
+          embedMode: "iframe",
+          icon: "chron",
+          accent: "indigo",
+          passWorkspaceParam: true,
+          tags: ["schedule"],
+        },
+      ],
+    },
+    harnessPolicy: {
+      agentRuntimeEnabled: true,
+      agentTeamEnabled: false,
+      maxPoolWorkers: 8,
+      maxActiveSubagents: 3,
+      rateLimitPerMin: 120,
+      maxConcurrentRuns: 32,
+      allowedMcpEndpoints: ["https://mcp.example.test/sse"],
+    },
+    stepUpStatus: {
+      totpEnrolled: true,
+      stepUpVerified: false,
+    },
+  };
+
+  const client = createFyraxbaseClient({
+    baseUrl: "https://control.test",
+    tenantId: "ambient-tenant",
+    workspaceId: "ambient-workspace",
+    headers: { "X-Fyraxbase-Session-Scope": "platform" },
+    fetch: async (url, init) => {
+      const parsed = new URL(url);
+      const body = init.body ? JSON.parse(init.body) : undefined;
+      calls.push({
+        method: init.method,
+        path: parsed.pathname + parsed.search,
+        headers: init.headers,
+        body,
+      });
+      if (parsed.pathname === "/api/v1/platform/system-config" && init.method === "GET") {
+        return jsonResponse(sampleConfig);
+      }
+      if (parsed.pathname === "/api/v1/platform/system-config" && init.method === "PUT") {
+        if (body.expectedVersion === 99) {
+          return jsonResponse(
+            {
+              code: "version_conflict",
+              message: "system configuration was modified concurrently; reload and retry",
+            },
+            409
+          );
+        }
+        if (!body.totpCode && !init.headers["X-Fyra-StepUp-TOTP"]) {
+          return jsonResponse(
+            {
+              code: "step_up_totp_required",
+              message: "TOTP step-up verification is required",
+              details: { totpEnrolled: true, stepUpRequired: true },
+            },
+            403
+          );
+        }
+        return jsonResponse({ ...sampleConfig, version: body.expectedVersion + 1 });
+      }
+      if (parsed.pathname === "/api/v1/platform/system-config/revisions") {
+        return jsonResponse({
+          items: [
+            {
+              id: 12,
+              version: 3,
+              featureFlags: sampleConfig.featureFlags,
+              portalCatalog: sampleConfig.portalCatalog,
+              harnessPolicy: sampleConfig.harnessPolicy,
+              actorId: 1,
+              actorUsername: "admin",
+              reason: "wave 104 rollout",
+              createdAt: "2026-12-08T10:00:00Z",
+            },
+          ],
+          total: 3,
+          limit: 10,
+          offset: 5,
+          hasMore: false,
+        });
+      }
+      if (parsed.pathname === "/api/v1/platform/system-config/rollback") {
+        return jsonResponse({ ...sampleConfig, version: 5, updatedReason: body.reason || "rollback" });
+      }
+      if (parsed.pathname === "/api/v1/platform/system-config/health-topology") {
+        return jsonResponse({
+          checkedAt: "2026-12-08T10:05:00Z",
+          services: [
+            {
+              key: "fyraxbase",
+              name: "FyraBase Control Plane",
+              status: "healthy",
+              latencyMs: 3,
+              version: "config-v3",
+              configSource: "runtime_db",
+              summary: "control plane ready",
+            },
+          ],
+        });
+      }
+      if (parsed.pathname === "/api/v1/public/portal-catalog") {
+        return jsonResponse({
+          enabled: true,
+          version: 3,
+          updatedAt: "2026-12-08T10:00:00Z",
+          brandName: "FyraBox",
+          brandTagline: "Unified Cloud Workspace",
+          allowedRedirectOrigins: ["https://app.example.test"],
+          announcements: [],
+          apps: sampleConfig.portalCatalog.apps,
+        });
+      }
+      return jsonResponse({ code: "not_found", message: "unexpected" }, 404);
+    },
+  });
+
+  const current = await client.systemConfig.getSystemConfig();
+  assert.equal(current.version, 3);
+  assert.equal(current.effectiveFeatureFlags.personalChronSubscriptionsEnabled, true);
+
+  const updatedViaBody = await client.systemConfig.updateSystemConfig({
+    expectedVersion: 3,
+    featureFlags: { personalChronSubscriptionsEnabled: true },
+    reason: "enable chron",
+    totpCode: "112233",
+  });
+  assert.equal(updatedViaBody.version, 4);
+
+  const updatedViaHeader = await client.systemConfig.updateSystemConfig({
+    expectedVersion: 4,
+    reason: "header step-up",
+    stepUpTotpHeader: "445566",
+  });
+  assert.equal(updatedViaHeader.version, 5);
+
+  const revisions = await client.systemConfig.listSystemConfigRevisions({ limit: 10, offset: 5 });
+  assert.equal(revisions.items.length, 1);
+  assert.equal(revisions.total, 3);
+
+  const rolledBack = await client.systemConfig.rollbackSystemConfig(
+    { expectedVersion: 4, targetVersion: 2, reason: "revert regression" },
+    { stepUpTotpHeader: "778899" }
+  );
+  assert.equal(rolledBack.version, 5);
+
+  const topology = await client.systemConfig.getEcosystemHealthTopology();
+  assert.equal(topology.services.length, 1);
+  assert.equal(topology.services[0].status, "healthy");
+
+  const publicCatalog = await client.systemConfig.getPublicPortalCatalog({
+    ifNoneMatch: 'W/"portal-catalog-v2"',
+  });
+  assert.equal(publicCatalog.enabled, true);
+  assert.equal(publicCatalog.apps?.length, 1);
+
+  await assert.rejects(
+    () => client.systemConfig.updateSystemConfig({ expectedVersion: 99, reason: "stale" }),
+    (err) =>
+      err instanceof FyraxbaseApiError &&
+      err.status === 409 &&
+      err.code === "version_conflict"
+  );
+
+  await assert.rejects(
+    () => client.systemConfig.updateSystemConfig({ expectedVersion: 3, reason: "missing totp" }),
+    (err) =>
+      err instanceof FyraxbaseApiError &&
+      err.status === 403 &&
+      err.code === "step_up_totp_required" &&
+      err.details?.stepUpRequired === true
+  );
+
+  assert.deepEqual(
+    calls.slice(0, 7).map((c) => `${c.method} ${c.path}`),
+    [
+      "GET /api/v1/platform/system-config",
+      "PUT /api/v1/platform/system-config",
+      "PUT /api/v1/platform/system-config",
+      "GET /api/v1/platform/system-config/revisions?limit=10&offset=5",
+      "POST /api/v1/platform/system-config/rollback",
+      "GET /api/v1/platform/system-config/health-topology",
+      "GET /api/v1/public/portal-catalog",
+    ]
+  );
+
+  // Ambient workload headers stripped, platform session scope preserved
+  assert.equal(calls[0].headers["X-Tenant-Id"], undefined);
+  assert.equal(calls[0].headers["X-Workspace-Id"], undefined);
+  assert.equal(calls[0].headers["X-Fyraxbase-Session-Scope"], "platform");
+
+  // stepUpTotpHeader sent as HTTP header and stripped from strict JSON payload
+  assert.equal(calls[2].headers["X-Fyra-StepUp-TOTP"], "445566");
+  assert.equal("stepUpTotpHeader" in calls[2].body, false);
+  assert.equal(calls[4].headers["X-Fyra-StepUp-TOTP"], "778899");
+  assert.equal("stepUpTotpHeader" in calls[4].body, false);
+  assert.equal(calls[6].headers["If-None-Match"], 'W/"portal-catalog-v2"');
+});

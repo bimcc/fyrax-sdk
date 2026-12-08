@@ -262,6 +262,14 @@ import {
   type WorkspaceTokenPackOffer,
   type WorkspaceTeam,
   type WorkspaceTeamMember,
+  type EcosystemHealthTopologyResponse,
+  type PlatformSystemConfigResponse,
+  type PlatformSystemConfigRevisionPage,
+  type PlatformSystemConfigRevisionQuery,
+  type PlatformSystemConfigRollbackInput,
+  type PlatformSystemConfigUpdateInput,
+  type PublicPortalCatalogResponse,
+  type SystemConfigStepUpOptions,
 } from "./types.js";
 
 function usageWindowQuery(window?: UsageWindow): string {
@@ -1169,6 +1177,25 @@ export class FyraxbaseClient {
       input: AIInferenceRequest,
       signal?: AbortSignal
     ) => AsyncGenerator<AIStreamEvent, void, unknown>;
+  };
+
+  readonly systemConfig: {
+    getSystemConfig: () => Promise<PlatformSystemConfigResponse>;
+    updateSystemConfig: (
+      input: PlatformSystemConfigUpdateInput,
+      options?: SystemConfigStepUpOptions
+    ) => Promise<PlatformSystemConfigResponse>;
+    listSystemConfigRevisions: (
+      query?: PlatformSystemConfigRevisionQuery
+    ) => Promise<PlatformSystemConfigRevisionPage>;
+    rollbackSystemConfig: (
+      input: PlatformSystemConfigRollbackInput,
+      options?: SystemConfigStepUpOptions
+    ) => Promise<PlatformSystemConfigResponse>;
+    getEcosystemHealthTopology: () => Promise<EcosystemHealthTopologyResponse>;
+    getPublicPortalCatalog: (options?: {
+      ifNoneMatch?: string;
+    }) => Promise<PublicPortalCatalogResponse>;
   };
 
   constructor(options: FyraxbaseClientOptions) {
@@ -3065,6 +3092,71 @@ export class FyraxbaseClient {
         );
       },
       streamInference: (input, signal) => this.streamInferenceInternal(input, signal),
+    };
+
+    this.systemConfig = {
+      getSystemConfig: () =>
+        this.requestJson<PlatformSystemConfigResponse>(
+          "GET",
+          "/api/v1/platform/system-config",
+          undefined,
+          true
+        ),
+      updateSystemConfig: (input, options) => {
+        const { stepUpTotpHeader, ...body } = input;
+        const headerCode = (options?.stepUpTotpHeader ?? stepUpTotpHeader)?.trim();
+        const extraHeaders = headerCode ? { "X-Fyra-StepUp-TOTP": headerCode } : undefined;
+        return this.requestJson<PlatformSystemConfigResponse>(
+          "PUT",
+          "/api/v1/platform/system-config",
+          body,
+          true,
+          extraHeaders
+        );
+      },
+      listSystemConfigRevisions: (query) => {
+        const params = new URLSearchParams();
+        if (query?.limit !== undefined) params.set("limit", String(query.limit));
+        if (query?.offset !== undefined) params.set("offset", String(query.offset));
+        const qs = params.size ? `?${params.toString()}` : "";
+        return this.requestJson<PlatformSystemConfigRevisionPage>(
+          "GET",
+          `/api/v1/platform/system-config/revisions${qs}`,
+          undefined,
+          true
+        );
+      },
+      rollbackSystemConfig: (input, options) => {
+        const { stepUpTotpHeader, ...body } = input;
+        const headerCode = (options?.stepUpTotpHeader ?? stepUpTotpHeader)?.trim();
+        const extraHeaders = headerCode ? { "X-Fyra-StepUp-TOTP": headerCode } : undefined;
+        return this.requestJson<PlatformSystemConfigResponse>(
+          "POST",
+          "/api/v1/platform/system-config/rollback",
+          body,
+          true,
+          extraHeaders
+        );
+      },
+      getEcosystemHealthTopology: () =>
+        this.requestJson<EcosystemHealthTopologyResponse>(
+          "GET",
+          "/api/v1/platform/system-config/health-topology",
+          undefined,
+          true
+        ),
+      getPublicPortalCatalog: (options) => {
+        const extraHeaders = options?.ifNoneMatch
+          ? { "If-None-Match": options.ifNoneMatch }
+          : undefined;
+        return this.requestJson<PublicPortalCatalogResponse>(
+          "GET",
+          "/api/v1/public/portal-catalog",
+          undefined,
+          true,
+          extraHeaders
+        );
+      },
     };
   }
 

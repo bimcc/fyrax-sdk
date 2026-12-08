@@ -2547,3 +2547,40 @@ export type ConvertSeatPool = OpenAPISchemas.ConvertSeatPool;
 export type PersonalConvertOfferRegistration = OpenAPISchemas.PersonalConvertOfferRegistration;
 export type PersonalConvertOffer = OpenAPISchemas.PersonalConvertOffer;
 export type PersonalConvertOfferList = OpenAPISchemas.PersonalConvertOfferList;
+
+// --- Platform Runtime System Configuration, Portal Catalog & Ecosystem Health Topology ---
+
+export type RuntimeFeatureFlags = OpenAPISchemas.RuntimeFeatureFlags;
+export type EffectiveFeatureFlags = OpenAPISchemas.EffectiveFeatureFlags;
+export type PortalAnnouncement = OpenAPISchemas.PortalAnnouncement;
+export type PortalCatalogApp = OpenAPISchemas.PortalCatalogApp;
+export type PortalCatalogConfig = OpenAPISchemas.PortalCatalogConfig;
+export type HarnessRuntimePolicy = OpenAPISchemas.HarnessRuntimePolicy;
+export type SystemConfigBootstrapSummary = OpenAPISchemas.SystemConfigBootstrapSummary;
+export type SystemConfigStepUpStatus = OpenAPISchemas.SystemConfigStepUpStatus;
+export type PlatformSystemConfigResponse = OpenAPISchemas.PlatformSystemConfigResponse;
+export type PlatformSystemConfigRevision = OpenAPISchemas.PlatformSystemConfigRevision;
+export type PlatformSystemConfigRevisionPage = OpenAPISchemas.PlatformSystemConfigRevisionPage;
+export type EcosystemServiceHealth = OpenAPISchemas.EcosystemServiceHealth;
+export type EcosystemHealthTopologyResponse = OpenAPISchemas.EcosystemHealthTopologyResponse;
+export type PublicPortalCatalogResponse = OpenAPISchemas.PublicPortalCatalogResponse;
+export type InternalHarnessRuntimePolicyResponse = OpenAPISchemas.InternalHarnessRuntimePolicyResponse;
+
+export interface SystemConfigStepUpOptions {
+  stepUpTotpHeader?: string;
+}
+
+export interface PlatformSystemConfigUpdateInput
+  extends OpenAPISchemas.PlatformSystemConfigUpdateRequest {
+  stepUpTotpHeader?: string;
+}
+
+export interface PlatformSystemConfigRollbackInput
+  extends OpenAPISchemas.PlatformSystemConfigRollbackRequest {
+  stepUpTotpHeader?: string;
+}
+
+export interface PlatformSystemConfigRevisionQuery {
+  limit?: number;
+  offset?: number;
+}
