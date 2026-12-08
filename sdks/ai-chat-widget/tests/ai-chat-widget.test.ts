@@ -380,4 +380,159 @@ describe('@fyraopen/ai-chat-widget (<fyra-ai-chat>)', () => {
       el.remove();
     }
   });
+
+  it('8. Wave 103 <fyra-ai-chat> forwards multi-session & dual-track props and dispatches all 6 composed CustomEvents', async () => {
+    registerFyraAiChatElement();
+    const postedBodies: Array<{ url: string; body: Record<string, unknown> }> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+      postedBodies.push({ url, body });
+
+      if (url.includes('/sessions?')) {
+        return new Response(
+          JSON.stringify({
+            sessions: [
+              { session_id: 'sess-w103-main', title: '主会话', turn_count: 1, message_count: 2 },
+              { session_id: 'sess-w103-ref', title: '引用会话', turn_count: 1, message_count: 2 },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/sessions/sess-w103-main/fork')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            session_id: 'sess-w103-fork',
+            forked_from: 'sess-w103-main',
+            title: '主会话（分支）',
+            copied_messages: 2,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/sessions/sess-w103-fork')) {
+        return new Response(
+          JSON.stringify({
+            session: {
+              session_id: 'sess-w103-fork',
+              title: '主会话（分支）',
+              forked_from: 'sess-w103-main',
+              turn_count: 1,
+              messages: [],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/chat')) {
+        return new Response(
+          createSseStream([
+            'event: run.started\ndata: {"run_id":"run-w103-1","session_id":"sess-w103-main"}\n\n',
+            'event: subagent.started\ndata: {"run_id":"run-w103-1","subagent_id":"sub-w1","role":"代码审查员","task":"检查组件事件"}\n\n',
+            'event: team.task.updated\ndata: {"run_id":"run-w103-1","task_id":"task-w1","title":"校验自定义事件","assignee":"代码审查员","status":"in_progress","progress":50}\n\n',
+            'event: approval.required\ndata: {"run_id":"run-w103-1","approval_id":"appr-w1","tool_name":"shell_exec","summary":"执行校验"}\n\n',
+            'event: question.required\ndata: {"run_id":"run-w103-1","request_id":"qreq-w1","title":"确认目标","questions":[{"id":"q1","prompt":"选择环境","options":[{"label":"Staging","value":"staging"}]}]}\n\n',
+            'event: subagent.finished\ndata: {"run_id":"run-w103-1","subagent_id":"sub-w1","status":"completed","summary":"已通过"}\n\n',
+            'event: delta\ndata: {"delta":"Wave 103 Widget 协作事件流已完成。"}\n\n',
+            'event: run.completed\ndata: {"run_id":"run-w103-1","session_id":"sess-w103-main"}\n\n',
+          ]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const el = document.createElement('fyra-ai-chat') as FyraAiChatCustomElement & {
+      client?: unknown;
+    };
+    el.setAttribute('mode', 'inline');
+    el.setAttribute('app-id', 'fyrax-web');
+    el.setAttribute('session-id', 'sess-w103-main');
+    el.setAttribute('show-session-sidebar', 'true');
+    el.setAttribute('allow-copy-session-id', 'true');
+    el.setAttribute('allow-fork-session', 'true');
+    el.setAttribute('allow-session-references', 'true');
+    el.setAttribute('show-runtime-controls', 'true');
+    el.setAttribute('execution-mode', 'agent_runtime');
+    el.setAttribute('agent-team-enabled', 'true');
+    el.client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    const received = {
+      copySessionId: [] as Array<{ detail: unknown; composed: boolean }>,
+      forkSession: [] as Array<{ detail: unknown; composed: boolean }>,
+      approvalRequired: [] as Array<{ detail: unknown; composed: boolean }>,
+      questionRequired: [] as Array<{ detail: unknown; composed: boolean }>,
+      subagentEvent: [] as Array<{ detail: unknown; composed: boolean }>,
+      teamTaskUpdated: [] as Array<{ detail: unknown; composed: boolean }>,
+    };
+
+    const listeners: Array<[string, (e: Event) => void]> = [
+      ['fyra-chat:copy-session-id', (e) => received.copySessionId.push({ detail: (e as CustomEvent).detail, composed: e.composed })],
+      ['fyra-chat:fork-session', (e) => received.forkSession.push({ detail: (e as CustomEvent).detail, composed: e.composed })],
+      ['fyra-chat:approval-required', (e) => received.approvalRequired.push({ detail: (e as CustomEvent).detail, composed: e.composed })],
+      ['fyra-chat:question-required', (e) => received.questionRequired.push({ detail: (e as CustomEvent).detail, composed: e.composed })],
+      ['fyra-chat:subagent-event', (e) => received.subagentEvent.push({ detail: (e as CustomEvent).detail, composed: e.composed })],
+      ['fyra-chat:team-task-updated', (e) => received.teamTaskUpdated.push({ detail: (e as CustomEvent).detail, composed: e.composed })],
+    ];
+    for (const [name, fn] of listeners) {
+      document.body.addEventListener(name, fn);
+    }
+    document.body.appendChild(el);
+
+    try {
+      await flush(10);
+      const shadow = el.shadowRoot;
+      expect(shadow?.querySelector('[data-chatbox-runtime-controls="true"]')).not.toBeNull();
+      expect(shadow?.querySelector('[data-chatbox-ref-trigger="true"]')).not.toBeNull();
+
+      // 1. Click header copy session ID -> dispatches composed fyra-chat:copy-session-id
+      const copyBtn = shadow?.querySelector(
+        '[data-chatbox-header-copy-session-id="sess-w103-main"]',
+      ) as HTMLButtonElement | null;
+      expect(copyBtn).not.toBeNull();
+      copyBtn?.click();
+      await flush();
+      expect(received.copySessionId).toEqual([
+        { detail: { sessionId: 'sess-w103-main' }, composed: true },
+      ]);
+
+      // 2. Send prompt -> forwards execution_mode & agent_team_enabled and dispatches 4 dual-track CustomEvents
+      await el.sendPrompt('触发双轨协作事件流');
+      await flush(12);
+      const chatPost = postedBodies.find((r) => r.url.endsWith('/chat'));
+      expect(chatPost?.body?.execution_mode).toBe('agent_runtime');
+      expect(chatPost?.body?.agent_team_enabled).toBe(true);
+      expect(received.approvalRequired).toHaveLength(1);
+      expect(received.approvalRequired[0]?.composed).toBe(true);
+      expect(received.questionRequired).toHaveLength(1);
+      expect(received.questionRequired[0]?.composed).toBe(true);
+      expect(received.subagentEvent).toHaveLength(2);
+      expect(received.subagentEvent[0]?.composed).toBe(true);
+      expect(received.teamTaskUpdated).toHaveLength(1);
+      expect(received.teamTaskUpdated[0]?.composed).toBe(true);
+
+      // 3. Click header fork button -> dispatches composed fyra-chat:fork-session
+      const forkBtn = shadow?.querySelector(
+        '[data-chatbox-header-fork-session="true"]',
+      ) as HTMLButtonElement | null;
+      expect(forkBtn).not.toBeNull();
+      forkBtn?.click();
+      await flush(10);
+      expect(received.forkSession).toEqual([
+        { detail: { sessionId: 'sess-w103-main' }, composed: true },
+      ]);
+      expect(el.getSessionId()).toBe('sess-w103-fork');
+    } finally {
+      for (const [name, fn] of listeners) {
+        document.body.removeEventListener(name, fn);
+      }
+      el.remove();
+    }
+  });
 });

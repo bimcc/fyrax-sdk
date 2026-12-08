@@ -1,4 +1,5 @@
 import type {
+  HarnessApprovalRequiredPayload,
   HarnessAuthHeadersProvider,
   HarnessClientToolDefinition,
   HarnessClientToolExecutor,
@@ -6,6 +7,10 @@ import type {
   HarnessClientToolPolicy,
   HarnessClientToolRequiredPayload,
   HarnessCustomTransport,
+  HarnessExecutionMode,
+  HarnessQuestionRequiredPayload,
+  HarnessSubagentEventPayload,
+  HarnessTeamTaskUpdatedPayload,
 } from '@fyraopen/ai-chat-vue';
 
 export interface WidgetAttachment {
@@ -62,6 +67,23 @@ export interface WidgetClientLike {
     request: Record<string, unknown>,
     options?: Record<string, unknown>,
   ): AsyncGenerator<unknown>;
+  forkSession?(
+    id: string,
+    options?: Record<string, unknown>,
+    requestOptions?: Record<string, unknown>,
+  ): Promise<unknown>;
+  respondToApproval?(
+    runId: string,
+    approvalId: string,
+    input: Record<string, unknown>,
+    requestOptions?: Record<string, unknown>,
+  ): Promise<unknown>;
+  respondToQuestion?(
+    runId: string,
+    requestId: string,
+    input: Record<string, unknown>,
+    requestOptions?: Record<string, unknown>,
+  ): Promise<unknown>;
   cancelRun(runId: string, reason?: string, options?: Record<string, unknown>): Promise<unknown>;
 }
 
@@ -72,6 +94,11 @@ export type WidgetClientToolPolicy = HarnessClientToolPolicy;
 export type WidgetClientToolExecutor = HarnessClientToolExecutor;
 export type WidgetClientToolOutput = HarnessClientToolOutput;
 export type WidgetClientToolRequiredEvent = HarnessClientToolRequiredPayload;
+export type WidgetExecutionMode = HarnessExecutionMode;
+export type WidgetApprovalRequiredEvent = HarnessApprovalRequiredPayload;
+export type WidgetQuestionRequiredEvent = HarnessQuestionRequiredPayload;
+export type WidgetSubagentEvent = HarnessSubagentEventPayload;
+export type WidgetTeamTaskUpdatedEvent = HarnessTeamTaskUpdatedPayload;
 
 export interface WidgetImperativeApi {
   openDrawer: () => void;

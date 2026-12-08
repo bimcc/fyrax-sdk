@@ -702,5 +702,333 @@
         }
       }
     }
+  },
+  "multi_session_collab_vectors": {
+    "session_reference_chat_request": {
+      "id": "session_reference_chat_request",
+      "protocol": "rafter.dsh.sse.v1",
+      "description": "Cross-session read-only reference forwarding referenced_session_ids (<=4 unique safe IDs) and observing session_reference_read tool trace over SSE.",
+      "request": {
+        "method": "POST",
+        "path": "/api/dsh/v1/sessions/sess_collab_main/chat",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Fyra-App-Id": "fyrax-web"
+        },
+        "body": {
+          "prompt": "综合引用会话里的预算评审与结构柱碰撞记录，给出最终决策摘要。",
+          "stream": true,
+          "app_id": "fyrax-web",
+          "referenced_session_ids": ["sess_ref_budget_01", "sess_ref_clash_02"],
+          "execution_mode": "auto"
+        }
+      },
+      "sse_expected_frames": [
+        {
+          "event": "run.started",
+          "raw": "event: run.started\ndata: {\"run_id\":\"run_ref_gv_01\",\"session_id\":\"sess_collab_main\",\"app_id\":\"fyrax-web\",\"engine\":\"deepseek-agent\",\"model\":\"deepseek-chat\"}\n\n",
+          "data": {
+            "run_id": "run_ref_gv_01",
+            "session_id": "sess_collab_main",
+            "app_id": "fyrax-web",
+            "engine": "deepseek-agent",
+            "model": "deepseek-chat"
+          }
+        },
+        {
+          "event": "tool.call",
+          "raw": "event: tool.call\ndata: {\"tool_name\":\"session_reference_read\",\"call_id\":\"call_ref_01\",\"summary\":\"读取 2 个跨会话上下文摘要\",\"read_only\":true}\n\n",
+          "data": {
+            "tool_name": "session_reference_read",
+            "call_id": "call_ref_01",
+            "summary": "读取 2 个跨会话上下文摘要",
+            "read_only": true
+          }
+        },
+        {
+          "event": "tool.result",
+          "raw": "event: tool.result\ndata: {\"run_id\":\"run_ref_gv_01\",\"tool_name\":\"session_reference_read\",\"call_id\":\"call_ref_01\",\"ok\":true,\"read_only\":true,\"summary\":\"已注入 2 个引用会话摘要\",\"data\":{\"referenced_session_ids\":[\"sess_ref_budget_01\",\"sess_ref_clash_02\"],\"resolved_count\":2}}\n\n",
+          "data": {
+            "run_id": "run_ref_gv_01",
+            "tool_name": "session_reference_read",
+            "call_id": "call_ref_01",
+            "ok": true,
+            "read_only": true,
+            "summary": "已注入 2 个引用会话摘要",
+            "data": {
+              "referenced_session_ids": ["sess_ref_budget_01", "sess_ref_clash_02"],
+              "resolved_count": 2
+            }
+          }
+        },
+        {
+          "event": "message.delta",
+          "raw": "event: message.delta\ndata: {\"delta\":\"已结合预算评审与结构柱碰撞记录完成综合决策摘要。\"}\n\n",
+          "data": {
+            "delta": "已结合预算评审与结构柱碰撞记录完成综合决策摘要。"
+          }
+        },
+        {
+          "event": "run.completed",
+          "raw": "event: run.completed\ndata: {\"run_id\":\"run_ref_gv_01\",\"session_id\":\"sess_collab_main\",\"reply\":\"已结合预算评审与结构柱碰撞记录完成综合决策摘要。\",\"confirmed\":true}\n\n",
+          "data": {
+            "run_id": "run_ref_gv_01",
+            "session_id": "sess_collab_main",
+            "reply": "已结合预算评审与结构柱碰撞记录完成综合决策摘要。",
+            "confirmed": true
+          }
+        }
+      ]
+    },
+    "session_fork_exchange": {
+      "id": "session_fork_exchange",
+      "protocol": "rafter.dsh.sse.v1",
+      "description": "POST /api/dsh/v1/sessions/:id/fork clones an existing session into a new branched session carrying forked_from lineage.",
+      "request": {
+        "method": "POST",
+        "path": "/api/dsh/v1/sessions/sess_collab_main/fork",
+        "headers": {
+          "Content-Type": "application/json",
+          "X-Fyra-App-Id": "fyrax-web"
+        },
+        "body": {
+          "title": "方案 B 分支推演",
+          "up_to_message_id": "msg_04",
+          "copy_memory_summary": true
+        }
+      },
+      "expected_response": {
+        "http_status": 200,
+        "body": {
+          "ok": true,
+          "session_id": "sess_collab_fork_01",
+          "forked_from": "sess_collab_main",
+          "title": "方案 B 分支推演",
+          "copied_messages": 4,
+          "summary": {
+            "session_id": "sess_collab_fork_01",
+            "page_id": "page_collab",
+            "app_id": "fyrax-web",
+            "title": "方案 B 分支推演",
+            "forked_from": "sess_collab_main",
+            "pinned": false,
+            "turn_count": 2,
+            "message_count": 4,
+            "preview": "已结合预算评审与结构柱碰撞记录完成综合决策摘要。",
+            "created_at": "2026-12-08T09:00:00.000Z",
+            "updated_at": "2026-12-08T09:00:00.000Z"
+          }
+        }
+      }
+    },
+    "dual_track_approval_required": {
+      "id": "dual_track_approval_required",
+      "protocol": "rafter.dsh.sse.v1",
+      "description": "Dual-track agent_runtime emits approval.required over SSE and resumes after POST /api/dsh/v1/runs/:runId/approvals/:approvalId.",
+      "chat_request": {
+        "method": "POST",
+        "path": "/api/dsh/v1/sessions/sess_dt_01/chat",
+        "body": {
+          "prompt": "运行构建脚本并校验打包产物",
+          "stream": true,
+          "execution_mode": "agent_runtime"
+        }
+      },
+      "sse_frame": {
+        "event": "approval.required",
+        "raw": "event: approval.required\ndata: {\"run_id\":\"run_dt_gv_01\",\"session_id\":\"sess_dt_01\",\"approval_id\":\"appr_gv_01\",\"tool_name\":\"workspace_shell_exec\",\"summary\":\"执行 pnpm run build 验证打包产物\",\"risk_level\":\"medium\",\"arguments\":{\"command\":\"pnpm run build\"},\"expires_at\":\"2026-12-08T09:15:00.000Z\",\"respond_endpoint\":\"/api/dsh/v1/runs/run_dt_gv_01/approvals/appr_gv_01\"}\n\n",
+        "data": {
+          "run_id": "run_dt_gv_01",
+          "session_id": "sess_dt_01",
+          "approval_id": "appr_gv_01",
+          "tool_name": "workspace_shell_exec",
+          "summary": "执行 pnpm run build 验证打包产物",
+          "risk_level": "medium",
+          "arguments": {
+            "command": "pnpm run build"
+          },
+          "expires_at": "2026-12-08T09:15:00.000Z",
+          "respond_endpoint": "/api/dsh/v1/runs/run_dt_gv_01/approvals/appr_gv_01"
+        }
+      },
+      "decision_request": {
+        "method": "POST",
+        "path": "/api/dsh/v1/runs/run_dt_gv_01/approvals/appr_gv_01",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "outcome": "allow_once",
+          "reason": "已确认仅执行本地构建校验",
+          "session_id": "sess_dt_01"
+        }
+      },
+      "decision_expected_response": {
+        "http_status": 200,
+        "body": {
+          "ok": true,
+          "run_id": "run_dt_gv_01",
+          "approval_id": "appr_gv_01",
+          "outcome": "allow_once",
+          "status": "resolved"
+        }
+      }
+    },
+    "dual_track_question_required": {
+      "id": "dual_track_question_required",
+      "protocol": "rafter.dsh.sse.v1",
+      "description": "Dual-track agent_runtime emits question.required over SSE and resumes after POST /api/dsh/v1/runs/:runId/questions/:requestId.",
+      "sse_frame": {
+        "event": "question.required",
+        "raw": "event: question.required\ndata: {\"run_id\":\"run_dt_gv_02\",\"session_id\":\"sess_dt_02\",\"request_id\":\"qreq_gv_01\",\"title\":\"补充部署目标参数\",\"description\":\"请选择需要核查的目标环境\",\"questions\":[{\"id\":\"q_env\",\"prompt\":\"选择目标环境\",\"header\":\"环境\",\"multi_select\":false,\"allow_free_text\":false,\"options\":[{\"id\":\"staging\",\"label\":\"预发环境\",\"value\":\"staging\"},{\"id\":\"prod\",\"label\":\"生产环境\",\"value\":\"prod\"}]}],\"expires_at\":\"2026-12-08T09:20:00.000Z\",\"respond_endpoint\":\"/api/dsh/v1/runs/run_dt_gv_02/questions/qreq_gv_01\"}\n\n",
+        "data": {
+          "run_id": "run_dt_gv_02",
+          "session_id": "sess_dt_02",
+          "request_id": "qreq_gv_01",
+          "title": "补充部署目标参数",
+          "description": "请选择需要核查的目标环境",
+          "questions": [
+            {
+              "id": "q_env",
+              "prompt": "选择目标环境",
+              "header": "环境",
+              "multi_select": false,
+              "allow_free_text": false,
+              "options": [
+                { "id": "staging", "label": "预发环境", "value": "staging" },
+                { "id": "prod", "label": "生产环境", "value": "prod" }
+              ]
+            }
+          ],
+          "expires_at": "2026-12-08T09:20:00.000Z",
+          "respond_endpoint": "/api/dsh/v1/runs/run_dt_gv_02/questions/qreq_gv_01"
+        }
+      },
+      "answer_request": {
+        "method": "POST",
+        "path": "/api/dsh/v1/runs/run_dt_gv_02/questions/qreq_gv_01",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "answers": {
+            "q_env": "staging"
+          },
+          "cancelled": false,
+          "session_id": "sess_dt_02"
+        }
+      },
+      "answer_expected_response": {
+        "http_status": 200,
+        "body": {
+          "ok": true,
+          "run_id": "run_dt_gv_02",
+          "request_id": "qreq_gv_01",
+          "status": "answered"
+        }
+      }
+    },
+    "dual_track_subagent_and_team": {
+      "id": "dual_track_subagent_and_team",
+      "protocol": "rafter.dsh.sse.v1",
+      "description": "Dual-track agent_runtime with agent_team_enabled=true emits subagent.started, team.task.updated, and subagent.finished frames.",
+      "chat_request": {
+        "method": "POST",
+        "path": "/api/dsh/v1/sessions/sess_dt_03/chat",
+        "body": {
+          "prompt": "组织多智能体并行复核机电与结构模型规范",
+          "stream": true,
+          "execution_mode": "agent_runtime",
+          "agent_team_enabled": true
+        }
+      },
+      "sse_expected_frames": [
+        {
+          "event": "run.started",
+          "raw": "event: run.started\ndata: {\"run_id\":\"run_dt_gv_03\",\"session_id\":\"sess_dt_03\",\"engine\":\"dsh-agent-runtime\",\"model\":\"deepseek-reasoner\"}\n\n",
+          "data": {
+            "run_id": "run_dt_gv_03",
+            "session_id": "sess_dt_03",
+            "engine": "dsh-agent-runtime",
+            "model": "deepseek-reasoner"
+          }
+        },
+        {
+          "event": "subagent.started",
+          "raw": "event: subagent.started\ndata: {\"run_id\":\"run_dt_gv_03\",\"session_id\":\"sess_dt_03\",\"subagent_id\":\"sub_mep_01\",\"role\":\"机电规范审查员\",\"title\":\"机电管综核查\",\"task\":\"复核二层风管净高与消防喷淋间距\",\"started_at\":\"2026-12-08T09:25:00.000Z\"}\n\n",
+          "data": {
+            "run_id": "run_dt_gv_03",
+            "session_id": "sess_dt_03",
+            "subagent_id": "sub_mep_01",
+            "role": "机电规范审查员",
+            "title": "机电管综核查",
+            "task": "复核二层风管净高与消防喷淋间距",
+            "started_at": "2026-12-08T09:25:00.000Z"
+          }
+        },
+        {
+          "event": "team.task.updated",
+          "raw": "event: team.task.updated\ndata: {\"run_id\":\"run_dt_gv_03\",\"session_id\":\"sess_dt_03\",\"team_id\":\"team_bim_01\",\"task_id\":\"task_mep_01\",\"title\":\"核查二层机电净高\",\"assignee\":\"机电规范审查员\",\"status\":\"in_progress\",\"progress\":50,\"updated_at\":\"2026-12-08T09:25:05.000Z\"}\n\n",
+          "data": {
+            "run_id": "run_dt_gv_03",
+            "session_id": "sess_dt_03",
+            "team_id": "team_bim_01",
+            "task_id": "task_mep_01",
+            "title": "核查二层机电净高",
+            "assignee": "机电规范审查员",
+            "status": "in_progress",
+            "progress": 50,
+            "updated_at": "2026-12-08T09:25:05.000Z"
+          }
+        },
+        {
+          "event": "team.task.updated",
+          "raw": "event: team.task.updated\ndata: {\"run_id\":\"run_dt_gv_03\",\"session_id\":\"sess_dt_03\",\"team_id\":\"team_bim_01\",\"task_id\":\"task_mep_01\",\"title\":\"核查二层机电净高\",\"assignee\":\"机电规范审查员\",\"status\":\"completed\",\"summary\":\"二层风管净高全部达标\",\"progress\":100,\"updated_at\":\"2026-12-08T09:25:12.000Z\"}\n\n",
+          "data": {
+            "run_id": "run_dt_gv_03",
+            "session_id": "sess_dt_03",
+            "team_id": "team_bim_01",
+            "task_id": "task_mep_01",
+            "title": "核查二层机电净高",
+            "assignee": "机电规范审查员",
+            "status": "completed",
+            "summary": "二层风管净高全部达标",
+            "progress": 100,
+            "updated_at": "2026-12-08T09:25:12.000Z"
+          }
+        },
+        {
+          "event": "subagent.finished",
+          "raw": "event: subagent.finished\ndata: {\"run_id\":\"run_dt_gv_03\",\"session_id\":\"sess_dt_03\",\"subagent_id\":\"sub_mep_01\",\"role\":\"机电规范审查员\",\"status\":\"completed\",\"summary\":\"机电核查通过，0 项强制性条文冲突\",\"duration_ms\":12400,\"finished_at\":\"2026-12-08T09:25:12.400Z\"}\n\n",
+          "data": {
+            "run_id": "run_dt_gv_03",
+            "session_id": "sess_dt_03",
+            "subagent_id": "sub_mep_01",
+            "role": "机电规范审查员",
+            "status": "completed",
+            "summary": "机电核查通过，0 项强制性条文冲突",
+            "duration_ms": 12400,
+            "finished_at": "2026-12-08T09:25:12.400Z"
+          }
+        },
+        {
+          "event": "message.delta",
+          "raw": "event: message.delta\ndata: {\"delta\":\"多智能体协作复核已完成：二层机电净高与规范项全部通过。\"}\n\n",
+          "data": {
+            "delta": "多智能体协作复核已完成：二层机电净高与规范项全部通过。"
+          }
+        },
+        {
+          "event": "run.completed",
+          "raw": "event: run.completed\ndata: {\"run_id\":\"run_dt_gv_03\",\"session_id\":\"sess_dt_03\",\"reply\":\"多智能体协作复核已完成：二层机电净高与规范项全部通过。\",\"confirmed\":true}\n\n",
+          "data": {
+            "run_id": "run_dt_gv_03",
+            "session_id": "sess_dt_03",
+            "reply": "多智能体协作复核已完成：二层机电净高与规范项全部通过。",
+            "confirmed": true
+          }
+        }
+      ]
+    }
   }
 }

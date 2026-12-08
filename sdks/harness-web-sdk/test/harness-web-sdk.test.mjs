@@ -830,3 +830,334 @@ test('11. HarnessSessionController retains activeRunId while awaiting client too
   assert.equal(controller.getState().activeRunId, null)
   assert.equal(controller.getState().pendingClientTools, null)
 })
+
+test('12. Wave 103 multi-session collaboration: forkSession, referenced_session_ids validation, execution_mode & agent_team_enabled', async () => {
+  const requests = []
+  const client = createHarnessWebClient({
+    baseUrl: '/api/dsh/v1',
+    appId: 'fyrax-web',
+    fetchImpl: async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+      requests.push({ url, method: init?.method ?? 'GET', body })
+      if (url === '/api/dsh/v1/sessions/sess-main/fork' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            session_id: 'sess-branch-1',
+            forked_from: 'sess-main',
+            title: body?.title ?? '分支对话',
+            copied_messages: 3,
+            summary: {
+              session_id: 'sess-branch-1',
+              page_id: 'p1',
+              title: body?.title ?? '分支对话',
+              forked_from: 'sess-main',
+              turn_count: 1,
+              message_count: 3,
+              preview: '分支摘要',
+              created_at: null,
+              updated_at: null,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url === '/api/dsh/v1/sessions/sess-branch-1/chat' || url === '/api/dsh/v1/runs') {
+        return makeTextSseResponse([
+          'event: run.started\ndata: {"run_id":"run-collab-1","session_id":"sess-branch-1"}\n\n',
+          'event: message.delta\ndata: {"delta":"已完成跨会话综合推理。"}\n\n',
+          'event: run.completed\ndata: {"run_id":"run-collab-1","session_id":"sess-branch-1"}\n\n',
+        ])
+      }
+      return new Response('{}', { status: 404 })
+    },
+  })
+
+  // Preflight guards: >4 unique referencedSessionIds, invalid ID, invalid executionMode
+  await assert.rejects(
+    () => client.streamChat({
+      sessionId: 'sess-branch-1',
+      prompt: 'hi',
+      referencedSessionIds: ['s1', 's2', 's3', 's4', 's5'],
+    }),
+    /referenced_sessions_limit_exceeded/,
+  )
+  await assert.rejects(
+    () => client.streamChat({
+      sessionId: 'sess-branch-1',
+      prompt: 'hi',
+      referencedSessionIds: ['../escape'],
+    }),
+    /invalid_referenced_session_id/,
+  )
+  await assert.rejects(
+    () => client.streamChat({
+      sessionId: 'sess-branch-1',
+      prompt: 'hi',
+      executionMode: 'invalid_mode',
+    }),
+    /invalid_execution_mode/,
+  )
+  assert.equal(requests.length, 0)
+
+  const forked = await client.forkSession('sess-main', {
+    title: '分支探索 A',
+    upToMessageId: 'msg-3',
+    copyMemorySummary: true,
+  })
+  assert.equal(forked.ok, true)
+  assert.equal(forked.session_id, 'sess-branch-1')
+  assert.equal(forked.sessionId, 'sess-branch-1')
+  assert.equal(forked.forked_from, 'sess-main')
+  assert.equal(forked.forkedFrom, 'sess-main')
+  assert.equal(forked.copied_messages, 3)
+  assert.equal(forked.summary?.forked_from, 'sess-main')
+  assert.deepEqual(requests[0].body, {
+    title: '分支探索 A',
+    up_to_message_id: 'msg-3',
+    copy_memory_summary: true,
+    app_id: 'fyrax-web',
+  })
+
+  const chatRes = await client.streamChat({
+    sessionId: 'sess-branch-1',
+    prompt: '结合两个会话分析',
+    referencedSessionIds: ['sess-ref-1', 'sess-ref-2', 'sess-ref-1'],
+    executionMode: 'agent_runtime',
+    agentTeamEnabled: true,
+  })
+  assert.equal(chatRes.ok, true)
+  assert.deepEqual(requests[1].body.referenced_session_ids, ['sess-ref-1', 'sess-ref-2'])
+  assert.equal(requests[1].body.execution_mode, 'agent_runtime')
+  assert.equal(requests[1].body.agent_team_enabled, true)
+  assert.equal(chatRes.dualTrack?.executionMode, 'agent_runtime')
+  assert.equal(chatRes.dualTrack?.agentTeamEnabled, true)
+
+  const runRes = await client.streamRun({
+    sessionId: 'sess-branch-1',
+    pageId: 'page-1',
+    prompt: '快速校验提案',
+    referencedSessionIds: ['sess-ref-1'],
+    executionMode: 'fast',
+    agentTeamEnabled: false,
+  })
+  assert.equal(runRes.ok, true)
+  assert.deepEqual(requests[2].body.referenced_session_ids, ['sess-ref-1'])
+  assert.equal(requests[2].body.execution_mode, 'fast')
+  assert.equal(requests[2].body.agent_team_enabled, false)
+})
+
+test('13. Wave 103 dual-track SSE events & HITL responses: approval.required, question.required, subagent.* & team.task.updated', async () => {
+  const posted = []
+  const client = createHarnessWebClient({
+    baseUrl: '/api/dsh/v1',
+    fetchImpl: async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+      posted.push({ url, method: init?.method ?? 'GET', body })
+
+      if (url === '/api/dsh/v1/sessions/sess-dt/chat') {
+        return makeTextSseResponse([
+          'event: run.started\ndata: {"run_id":"run-dt-9","session_id":"sess-dt","engine":"dsh-agent-runtime"}\n\n',
+          'event: approval.required\ndata: {"run_id":"run-dt-9","session_id":"sess-dt","approval_id":"appr-9","tool_name":"shell_exec","summary":"执行测试脚本","risk_level":"medium","arguments":{"cmd":"pnpm test"}}\n\n',
+          'event: question.required\ndata: {"run_id":"run-dt-9","session_id":"sess-dt","request_id":"qreq-9","title":"确认范围","questions":[{"id":"q1","prompt":"选择模块","options":[{"id":"sdk","label":"SDK"},{"id":"web","label":"Web"}]}]}\n\n',
+          'event: subagent.started\ndata: {"run_id":"run-dt-9","session_id":"sess-dt","subagent_id":"sub-1","role":"安全审计员","task":"检查边界条件"}\n\n',
+          'event: team.task.updated\ndata: {"run_id":"run-dt-9","session_id":"sess-dt","team_id":"team-1","task_id":"task-1","title":"边界审计","assignee":"安全审计员","status":"in_progress","progress":60}\n\n',
+          'event: team.task.updated\ndata: {"run_id":"run-dt-9","session_id":"sess-dt","team_id":"team-1","task_id":"task-1","title":"边界审计","assignee":"安全审计员","status":"completed","progress":100}\n\n',
+          'event: subagent.finished\ndata: {"run_id":"run-dt-9","session_id":"sess-dt","subagent_id":"sub-1","role":"安全审计员","status":"completed","summary":"审计通过","duration_ms":850}\n\n',
+          'event: message.delta\ndata: {"delta":"双轨智能体任务已全部完成。"}\n\n',
+          'event: run.completed\ndata: {"run_id":"run-dt-9","session_id":"sess-dt"}\n\n',
+        ])
+      }
+      if (url === '/api/dsh/v1/runs/run-dt-9/approvals/appr-9') {
+        return new Response(
+          JSON.stringify({ ok: true, run_id: 'run-dt-9', approval_id: 'appr-9', outcome: body?.outcome, status: 'resolved' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url === '/api/dsh/v1/runs/run-dt-9/questions/qreq-9') {
+        return new Response(
+          JSON.stringify({ ok: true, run_id: 'run-dt-9', request_id: 'qreq-9', status: 'answered' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response('{}', { status: 404 })
+    },
+  })
+
+  const approvals = []
+  const questions = []
+  const subStarts = []
+  const subFinishes = []
+  const teamUpdates = []
+
+  const res = await client.streamChat({
+    sessionId: 'sess-dt',
+    prompt: '执行多智能体审计',
+    executionMode: 'agent_runtime',
+    agentTeamEnabled: true,
+    onApprovalRequired: p => approvals.push(p),
+    onQuestionRequired: q => questions.push(q),
+    onSubagentStarted: s => subStarts.push(s),
+    onSubagentFinished: s => subFinishes.push(s),
+    onTeamTaskUpdated: t => teamUpdates.push(t),
+  })
+
+  assert.equal(res.ok, true)
+  assert.equal(approvals.length, 1)
+  assert.equal(approvals[0].approvalId, 'appr-9')
+  assert.equal(approvals[0].toolName, 'shell_exec')
+  assert.equal(questions.length, 1)
+  assert.equal(questions[0].requestId, 'qreq-9')
+  assert.equal(questions[0].questions[0].options?.length, 2)
+  assert.equal(subStarts.length, 1)
+  assert.equal(subStarts[0].status, 'running')
+  assert.equal(subFinishes.length, 1)
+  assert.equal(subFinishes[0].status, 'completed')
+  assert.equal(subFinishes[0].durationMs, 850)
+  assert.equal(teamUpdates.length, 2)
+  assert.equal(teamUpdates[1].status, 'completed')
+  assert.equal(res.dualTrack?.approvalRequests.length, 1)
+  assert.equal(res.dualTrack?.questionRequests.length, 1)
+  assert.equal(res.dualTrack?.subagents.length, 2)
+  assert.equal(res.dualTrack?.teamTasks.length, 2)
+
+  const apprRes = await client.respondToApproval('run-dt-9', 'appr-9', {
+    outcome: 'allow_once',
+    reason: '已核对命令',
+    sessionId: 'sess-dt',
+  })
+  assert.equal(apprRes.ok, true)
+  assert.equal(apprRes.outcome, 'allow_once')
+  assert.deepEqual(posted[1].body, { outcome: 'allow_once', reason: '已核对命令', session_id: 'sess-dt' })
+
+  const qRes = await client.respondToQuestion('run-dt-9', 'qreq-9', {
+    answers: { q1: 'sdk' },
+    cancelled: false,
+    sessionId: 'sess-dt',
+  })
+  assert.equal(qRes.ok, true)
+  assert.equal(qRes.status, 'answered')
+  assert.deepEqual(posted[2].body, { answers: { q1: 'sdk' }, cancelled: false, session_id: 'sess-dt' })
+})
+
+test('14. Wave 103 Golden Contract Vectors (contracts/golden-vectors.v1.json multi_session_collab_vectors) replay cleanly', async () => {
+  const vectorsPath = resolve(PKG_ROOT, '..', '..', 'contracts', 'golden-vectors.v1.json')
+  const vectors = JSON.parse(readFileSync(vectorsPath, 'utf8'))
+  const msc = vectors.multi_session_collab_vectors
+  assert.ok(msc, 'golden-vectors.v1.json must define multi_session_collab_vectors')
+
+  const refVec = msc.session_reference_chat_request
+  const forkVec = msc.session_fork_exchange
+  const apprVec = msc.dual_track_approval_required
+  const qVec = msc.dual_track_question_required
+  const teamVec = msc.dual_track_subagent_and_team
+
+  const client = createHarnessWebClient({
+    baseUrl: '/api/dsh/v1',
+    fetchImpl: async (url, init) => {
+      if (url === refVec.request.path && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body))
+        assert.deepEqual(body.referenced_session_ids, refVec.request.body.referenced_session_ids)
+        return makeTextSseResponse(refVec.sse_expected_frames.map(f => f.raw))
+      }
+      if (url === forkVec.request.path && init?.method === 'POST') {
+        return new Response(JSON.stringify(forkVec.expected_response.body), {
+          status: forkVec.expected_response.http_status,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url === apprVec.chat_request.path && init?.method === 'POST') {
+        return makeTextSseResponse([apprVec.sse_frame.raw])
+      }
+      if (url === apprVec.decision_request.path && init?.method === 'POST') {
+        return new Response(JSON.stringify(apprVec.decision_expected_response.body), {
+          status: apprVec.decision_expected_response.http_status,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url === '/api/dsh/v1/sessions/sess_dt_02/chat' && init?.method === 'POST') {
+        return makeTextSseResponse([qVec.sse_frame.raw])
+      }
+      if (url === qVec.answer_request.path && init?.method === 'POST') {
+        return new Response(JSON.stringify(qVec.answer_expected_response.body), {
+          status: qVec.answer_expected_response.http_status,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url === teamVec.chat_request.path && init?.method === 'POST') {
+        return makeTextSseResponse(teamVec.sse_expected_frames.map(f => f.raw))
+      }
+      return new Response('{}', { status: 404 })
+    },
+  })
+
+  // 14a. session_reference_chat_request
+  const refRes = await client.streamChat({
+    sessionId: 'sess_collab_main',
+    prompt: refVec.request.body.prompt,
+    referencedSessionIds: refVec.request.body.referenced_session_ids,
+    executionMode: refVec.request.body.execution_mode,
+  })
+  assert.equal(refRes.toolTraces[0]?.toolName, 'session_reference_read')
+  assert.equal(refRes.toolTraces[0]?.status, 'completed')
+
+  // 14b. session_fork_exchange
+  const forkRes = await client.forkSession('sess_collab_main', {
+    title: forkVec.request.body.title,
+    up_to_message_id: forkVec.request.body.up_to_message_id,
+    copy_memory_summary: forkVec.request.body.copy_memory_summary,
+  })
+  assert.equal(forkRes.session_id, forkVec.expected_response.body.session_id)
+  assert.equal(forkRes.forked_from, forkVec.expected_response.body.forked_from)
+
+  // 14c. dual_track_approval_required
+  let seenApproval = null
+  await client.streamChat({
+    sessionId: 'sess_dt_01',
+    prompt: apprVec.chat_request.body.prompt,
+    executionMode: apprVec.chat_request.body.execution_mode,
+    onApprovalRequired: p => { seenApproval = p },
+  })
+  assert.equal(seenApproval?.approval_id, apprVec.sse_frame.data.approval_id)
+  const apprAck = await client.respondToApproval(
+    seenApproval.run_id,
+    seenApproval.approval_id,
+    apprVec.decision_request.body,
+  )
+  assert.equal(apprAck.status, 'resolved')
+
+  // 14d. dual_track_question_required
+  let seenQuestion = null
+  await client.streamChat({
+    sessionId: 'sess_dt_02',
+    prompt: '部署核查',
+    executionMode: 'agent_runtime',
+    onQuestionRequired: q => { seenQuestion = q },
+  })
+  assert.equal(seenQuestion?.request_id, qVec.sse_frame.data.request_id)
+  const qAck = await client.respondToQuestion(
+    seenQuestion.run_id,
+    seenQuestion.request_id,
+    qVec.answer_request.body,
+  )
+  assert.equal(qAck.status, 'answered')
+
+  // 14e. dual_track_subagent_and_team
+  const teamEvents = []
+  const subEvents = []
+  const teamRes = await client.streamChat({
+    sessionId: 'sess_dt_03',
+    prompt: teamVec.chat_request.body.prompt,
+    executionMode: teamVec.chat_request.body.execution_mode,
+    agentTeamEnabled: teamVec.chat_request.body.agent_team_enabled,
+    onSubagentStarted: s => subEvents.push(s),
+    onSubagentFinished: s => subEvents.push(s),
+    onTeamTaskUpdated: t => teamEvents.push(t),
+  })
+  assert.equal(teamRes.ok, true)
+  assert.equal(subEvents.length, 2)
+  assert.equal(teamEvents.length, 2)
+  assert.equal(subEvents[0].type, 'started')
+  assert.equal(subEvents[1].type, 'finished')
+  assert.equal(teamEvents[1].status, 'completed')
+})

@@ -2,6 +2,7 @@ import { defineCustomElement } from 'vue';
 import aiChatVueCss from '@fyraopen/ai-chat-vue/style.css?inline';
 import FyraAiChatElement from './FyraAiChatElement.ce.vue';
 import type {
+  WidgetApprovalRequiredEvent,
   WidgetAttachment,
   WidgetAuthHeadersProvider,
   WidgetClientLike,
@@ -12,9 +13,13 @@ import type {
   WidgetClientToolRequiredEvent,
   WidgetCustomTransport,
   WidgetErrorEvent,
+  WidgetExecutionMode,
   WidgetImperativeApi,
   WidgetProposal,
+  WidgetQuestionRequiredEvent,
+  WidgetSubagentEvent,
   WidgetSuggestedPrompt,
+  WidgetTeamTaskUpdatedEvent,
   WidgetToolEvent,
 } from './types';
 
@@ -144,6 +149,7 @@ export function autoRegister(tagName: string = DEFAULT_WIDGET_TAG_NAME): string 
 }
 
 export type {
+  WidgetApprovalRequiredEvent,
   WidgetAttachment,
   WidgetAuthHeadersProvider,
   WidgetClientLike,
@@ -154,9 +160,13 @@ export type {
   WidgetClientToolRequiredEvent,
   WidgetCustomTransport,
   WidgetErrorEvent,
+  WidgetExecutionMode,
   WidgetImperativeApi,
   WidgetProposal,
+  WidgetQuestionRequiredEvent,
+  WidgetSubagentEvent,
   WidgetSuggestedPrompt,
+  WidgetTeamTaskUpdatedEvent,
   WidgetToolEvent,
 };
 

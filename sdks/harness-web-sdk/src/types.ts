@@ -220,6 +220,8 @@ export interface HarnessSessionSummary {
   readonly title: string
   readonly archived?: boolean
   readonly pinned?: boolean
+  readonly forked_from?: string
+  readonly forkedFrom?: string
   readonly turn_count: number
   readonly message_count: number
   readonly preview: string
@@ -252,12 +254,191 @@ export interface HarnessSessionDetail {
   readonly title: string
   readonly archived?: boolean
   readonly pinned?: boolean
+  readonly forked_from?: string
+  readonly forkedFrom?: string
   readonly messages: readonly HarnessSessionMessage[]
   readonly memory_summary_zh: string
   readonly turn_count: number
   readonly created_at: string | null
   readonly updated_at: string | null
   readonly storage: string
+}
+
+/** Dual-track execution routing mode supported by FyraHarness Server Mode. */
+export type HarnessExecutionMode = 'auto' | 'fast' | 'agent_runtime'
+
+/** Options for branching a session via `POST /api/dsh/v1/sessions/:sessionId/fork`. */
+export interface HarnessForkSessionOptions {
+  readonly title?: string
+  readonly upToMessageId?: string
+  readonly up_to_message_id?: string
+  readonly copyMemorySummary?: boolean
+  readonly copy_memory_summary?: boolean
+  readonly appId?: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly signal?: AbortSignal
+}
+
+/** Response returned by `POST /api/dsh/v1/sessions/:sessionId/fork`. */
+export interface HarnessForkSessionResult {
+  readonly ok: boolean
+  readonly session_id: string
+  readonly sessionId?: string
+  readonly forked_from: string
+  readonly forkedFrom?: string
+  readonly title?: string
+  readonly copied_messages?: number
+  readonly summary?: HarnessSessionSummary
+  readonly session?: HarnessSessionDetail
+}
+
+/** Allowed human-in-the-loop approval outcomes for `POST /runs/:runId/approvals/:approvalId`. */
+export type HarnessApprovalOutcome = 'allow_once' | 'allow_session' | 'deny' | 'approved' | 'rejected'
+
+/** Payload delivered by SSE `event: approval.required`. */
+export interface HarnessApprovalRequiredPayload {
+  readonly run_id: string
+  readonly runId: string
+  readonly session_id?: string
+  readonly sessionId?: string
+  readonly approval_id: string
+  readonly approvalId: string
+  readonly tool_name: string
+  readonly toolName: string
+  readonly summary?: string
+  readonly risk_level?: string
+  readonly riskLevel?: string
+  readonly arguments?: Readonly<Record<string, unknown>>
+  readonly expires_at?: string
+  readonly expiresAt?: string
+  readonly respond_endpoint?: string
+  readonly respondEndpoint?: string
+}
+
+/** Request payload for `POST /api/dsh/v1/runs/:runId/approvals/:approvalId`. */
+export interface HarnessApprovalDecisionInput {
+  readonly outcome: HarnessApprovalOutcome
+  readonly reason?: string
+  readonly sessionId?: string
+  readonly session_id?: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly signal?: AbortSignal
+}
+
+/** Response payload returned by `POST /api/dsh/v1/runs/:runId/approvals/:approvalId`. */
+export interface HarnessApprovalDecisionResponse {
+  readonly ok: boolean
+  readonly run_id: string
+  readonly approval_id: string
+  readonly outcome: HarnessApprovalOutcome | string
+  readonly status?: string
+}
+
+/** Single selectable option inside an agent clarifying question. */
+export interface HarnessQuestionOption {
+  readonly id?: string
+  readonly label: string
+  readonly value?: string
+  readonly description?: string
+}
+
+/** Single structured question item inside `event: question.required`. */
+export interface HarnessQuestionItem {
+  readonly id: string
+  readonly prompt: string
+  readonly header?: string
+  readonly multi_select?: boolean
+  readonly multiSelect?: boolean
+  readonly allow_free_text?: boolean
+  readonly allowFreeText?: boolean
+  readonly options?: readonly HarnessQuestionOption[]
+}
+
+/** Payload delivered by SSE `event: question.required`. */
+export interface HarnessQuestionRequiredPayload {
+  readonly run_id: string
+  readonly runId: string
+  readonly session_id?: string
+  readonly sessionId?: string
+  readonly request_id: string
+  readonly requestId: string
+  readonly title?: string
+  readonly description?: string
+  readonly questions: readonly HarnessQuestionItem[]
+  readonly expires_at?: string
+  readonly expiresAt?: string
+  readonly respond_endpoint?: string
+  readonly respondEndpoint?: string
+}
+
+/** Request payload for `POST /api/dsh/v1/runs/:runId/questions/:requestId`. */
+export interface HarnessQuestionResponseInput {
+  readonly answers?: Readonly<Record<string, unknown>>
+  readonly cancelled?: boolean
+  readonly sessionId?: string
+  readonly session_id?: string
+  readonly headers?: Readonly<Record<string, string>>
+  readonly signal?: AbortSignal
+}
+
+/** Response payload returned by `POST /api/dsh/v1/runs/:runId/questions/:requestId`. */
+export interface HarnessQuestionResponseResult {
+  readonly ok: boolean
+  readonly run_id: string
+  readonly request_id: string
+  readonly status?: string
+}
+
+/** Payload delivered by SSE `event: subagent.started` or `event: subagent.finished`. */
+export interface HarnessSubagentEventPayload {
+  readonly type: 'started' | 'finished'
+  readonly run_id: string
+  readonly runId: string
+  readonly session_id?: string
+  readonly sessionId?: string
+  readonly subagent_id: string
+  readonly subagentId: string
+  readonly role?: string
+  readonly title?: string
+  readonly task?: string
+  readonly parent_subagent_id?: string
+  readonly parentSubagentId?: string
+  readonly status: 'running' | 'completed' | 'failed' | 'cancelled'
+  readonly summary?: string
+  readonly error?: string
+  readonly duration_ms?: number
+  readonly durationMs?: number
+  readonly started_at?: string
+  readonly finished_at?: string
+}
+
+/** Payload delivered by SSE `event: team.task.updated`. */
+export interface HarnessTeamTaskUpdatedPayload {
+  readonly run_id: string
+  readonly runId: string
+  readonly session_id?: string
+  readonly sessionId?: string
+  readonly team_id?: string
+  readonly teamId?: string
+  readonly task_id: string
+  readonly taskId: string
+  readonly title?: string
+  readonly assignee?: string
+  readonly status: 'pending' | 'in_progress' | 'blocked' | 'completed' | 'failed' | 'cancelled' | string
+  readonly summary?: string
+  readonly progress?: number
+  readonly updated_at?: string
+  readonly updatedAt?: string
+}
+
+/** Aggregated dual-track agent runtime telemetry observed during a stream. */
+export interface HarnessDualTrackTelemetry {
+  readonly executionMode?: HarnessExecutionMode
+  readonly agentTeamEnabled?: boolean
+  readonly approvalRequests: readonly HarnessApprovalRequiredPayload[]
+  readonly questionRequests: readonly HarnessQuestionRequiredPayload[]
+  readonly subagents: readonly HarnessSubagentEventPayload[]
+  readonly teamTasks: readonly HarnessTeamTaskUpdatedPayload[]
 }
 
 /** Parsed Server-Sent Event frame emitted by `rafter.dsh.sse.v1` endpoints. */
@@ -358,6 +539,11 @@ export interface SubmitToolOutputsParams {
   readonly onToolResult?: (trace: HarnessToolTrace) => void
   readonly onProposal?: (proposal: HarnessProposal) => void
   readonly onClientToolRequired?: (event: HarnessClientToolRequiredEvent) => void
+  readonly onApprovalRequired?: (payload: HarnessApprovalRequiredPayload) => void
+  readonly onQuestionRequired?: (payload: HarnessQuestionRequiredPayload) => void
+  readonly onSubagentStarted?: (payload: HarnessSubagentEventPayload) => void
+  readonly onSubagentFinished?: (payload: HarnessSubagentEventPayload) => void
+  readonly onTeamTaskUpdated?: (payload: HarnessTeamTaskUpdatedPayload) => void
 }
 
 /** Human-readable change entry inside a read-only proposal. */
@@ -406,6 +592,9 @@ export interface StreamChatParams {
   readonly attachments?: readonly HarnessAttachment[]
   readonly clientTools?: readonly HarnessClientToolDefinition[]
   readonly clientToolPolicy?: HarnessClientToolPolicy
+  readonly referencedSessionIds?: readonly string[]
+  readonly executionMode?: HarnessExecutionMode
+  readonly agentTeamEnabled?: boolean
   readonly headers?: Readonly<Record<string, string>>
   readonly signal?: AbortSignal
   readonly onEvent?: (event: HarnessSseEvent) => void
@@ -414,6 +603,11 @@ export interface StreamChatParams {
   readonly onToolResult?: (trace: HarnessToolTrace) => void
   readonly onProposal?: (proposal: HarnessProposal) => void
   readonly onClientToolRequired?: (event: HarnessClientToolRequiredEvent) => void
+  readonly onApprovalRequired?: (payload: HarnessApprovalRequiredPayload) => void
+  readonly onQuestionRequired?: (payload: HarnessQuestionRequiredPayload) => void
+  readonly onSubagentStarted?: (payload: HarnessSubagentEventPayload) => void
+  readonly onSubagentFinished?: (payload: HarnessSubagentEventPayload) => void
+  readonly onTeamTaskUpdated?: (payload: HarnessTeamTaskUpdatedPayload) => void
 }
 
 /** Parameters for streaming a proposal run via `POST /runs`. */
@@ -436,6 +630,9 @@ export interface StreamRunParams {
   readonly attachments?: readonly HarnessAttachment[]
   readonly clientTools?: readonly HarnessClientToolDefinition[]
   readonly clientToolPolicy?: HarnessClientToolPolicy
+  readonly referencedSessionIds?: readonly string[]
+  readonly executionMode?: HarnessExecutionMode
+  readonly agentTeamEnabled?: boolean
   readonly headers?: Readonly<Record<string, string>>
   readonly signal?: AbortSignal
   readonly onEvent?: (event: HarnessSseEvent) => void
@@ -444,6 +641,11 @@ export interface StreamRunParams {
   readonly onToolResult?: (trace: HarnessToolTrace) => void
   readonly onProposal?: (proposal: HarnessProposal) => void
   readonly onClientToolRequired?: (event: HarnessClientToolRequiredEvent) => void
+  readonly onApprovalRequired?: (payload: HarnessApprovalRequiredPayload) => void
+  readonly onQuestionRequired?: (payload: HarnessQuestionRequiredPayload) => void
+  readonly onSubagentStarted?: (payload: HarnessSubagentEventPayload) => void
+  readonly onSubagentFinished?: (payload: HarnessSubagentEventPayload) => void
+  readonly onTeamTaskUpdated?: (payload: HarnessTeamTaskUpdatedPayload) => void
 }
 
 /** Aggregated result returned once a chat or proposal stream settles. */
@@ -464,6 +666,7 @@ export interface StreamResult {
   readonly toolTraces: readonly HarnessToolTrace[]
   readonly proposal?: HarnessProposal
   readonly session?: HarnessSessionDetail
+  readonly dualTrack?: HarnessDualTrackTelemetry
   readonly events: readonly HarnessSseEvent[]
 }
 
@@ -685,12 +888,23 @@ export interface HarnessWebClient {
     options?: HarnessRequestOptions,
   ): Promise<HarnessPatchSessionResponse>
   renameSession(sessionId: string, title: string): Promise<HarnessRenameSessionResponse>
+  forkSession(sessionId: string, options?: HarnessForkSessionOptions): Promise<HarnessForkSessionResult>
   deleteSession(sessionId: string): Promise<HarnessDeleteSessionResponse>
   streamChat(params: StreamChatParams): Promise<StreamResult>
   /** Alias for `streamChat` matching Wave 99 cross-SDK protocol naming. */
   chatStream(params: StreamChatParams): Promise<StreamResult>
   streamRun(params: StreamRunParams): Promise<StreamResult>
   submitToolOutputs(params: SubmitToolOutputsParams): Promise<StreamResult>
+  respondToApproval(
+    runId: string,
+    approvalId: string,
+    input: HarnessApprovalDecisionInput,
+  ): Promise<HarnessApprovalDecisionResponse>
+  respondToQuestion(
+    runId: string,
+    requestId: string,
+    input: HarnessQuestionResponseInput,
+  ): Promise<HarnessQuestionResponseResult>
   cancelRun(runId: string, reason?: string): Promise<HarnessCancelResponse>
   syncPush(payload: HarnessSyncPushPayload): Promise<HarnessSyncPushResult>
   syncPull(options?: HarnessSyncPullOptions): Promise<HarnessSyncPullResult>
@@ -747,7 +961,15 @@ export interface HarnessControllerSendOptions {
   readonly attachments?: readonly HarnessAttachment[]
   readonly clientTools?: readonly HarnessClientToolDefinition[]
   readonly clientToolPolicy?: HarnessClientToolPolicy
+  readonly referencedSessionIds?: readonly string[]
+  readonly executionMode?: HarnessExecutionMode
+  readonly agentTeamEnabled?: boolean
   readonly onClientToolRequired?: (event: HarnessClientToolRequiredEvent) => void
+  readonly onApprovalRequired?: (payload: HarnessApprovalRequiredPayload) => void
+  readonly onQuestionRequired?: (payload: HarnessQuestionRequiredPayload) => void
+  readonly onSubagentStarted?: (payload: HarnessSubagentEventPayload) => void
+  readonly onSubagentFinished?: (payload: HarnessSubagentEventPayload) => void
+  readonly onTeamTaskUpdated?: (payload: HarnessTeamTaskUpdatedPayload) => void
   readonly appId?: string
   readonly agentPresetId?: string
 }

@@ -159,7 +159,18 @@
             @click="showArchivedTab ? emit('restore-session', sess.id) : emit('select-session', sess.id)"
           >
             <div class="fyra-cb-session-title-line">
+              <span
+                v-if="sess.pinned"
+                class="fyra-cb-session-pin"
+                title="已置顶会话"
+                aria-label="已置顶"
+              >📌</span>
               <span class="fyra-cb-session-title">{{ sess.title }}</span>
+              <span
+                v-if="sess.forkedFrom"
+                class="fyra-cb-session-fork-badge"
+                :title="`分支自 ${sess.forkedFrom}`"
+              >分支</span>
               <span
                 v-if="sess.synced"
                 class="fyra-cb-session-sync-dot"
@@ -179,6 +190,31 @@
             </div>
           </button>
           <div class="fyra-cb-session-row-actions">
+            <button
+              v-if="allowCopySessionId"
+              type="button"
+              class="fyra-cb-session-action-btn"
+              :class="{ 'is-copied': copiedSessionId === sess.id }"
+              :data-chatbox-copy-session-id="sess.id"
+              :disabled="disabled"
+              title="复制会话 ID"
+              aria-label="复制会话 ID"
+              @click.stop="handleCopySessionId(sess.id)"
+            >
+              {{ copiedSessionId === sess.id ? '✓ 已复制' : 'ID' }}
+            </button>
+            <button
+              v-if="allowForkSession && !showArchivedTab"
+              type="button"
+              class="fyra-cb-session-action-btn"
+              :data-chatbox-fork-session="sess.id"
+              :disabled="disabled"
+              title="从该会话创建分支"
+              aria-label="从该会话创建分支"
+              @click.stop="emit('fork-session', sess.id)"
+            >
+              ⑂
+            </button>
             <button
               v-if="showArchivedTab"
               type="button"
@@ -280,6 +316,31 @@
         </span>
       </div>
       <div class="fyra-cb-header-right">
+        <button
+          v-if="allowCopySessionId && activeSessionId"
+          type="button"
+          class="fyra-cb-header-action-btn"
+          :class="{ 'is-copied': copiedSessionId === activeSessionId }"
+          :data-chatbox-header-copy-session-id="activeSessionId"
+          title="复制会话 ID"
+          aria-label="复制当前会话 ID"
+          @click="handleCopySessionId(activeSessionId)"
+        >
+          {{ copiedSessionId === activeSessionId ? '✓ 已复制' : `ID: ${shortSessionId(activeSessionId)}` }}
+        </button>
+        <button
+          v-if="allowForkSession && activeSessionId"
+          type="button"
+          class="fyra-cb-header-action-btn"
+          :data-chatbox-fork-session="activeSessionId"
+          data-chatbox-header-fork-session="true"
+          :disabled="disabled || loading || streaming"
+          title="从该会话创建分支"
+          aria-label="从当前会话创建分支"
+          @click="emit('fork-session', activeSessionId)"
+        >
+          ⑂ 分支
+        </button>
         <FyraActiveModelPill
           v-if="showModelPill"
           :api-base-url="modelApiBaseUrl"
@@ -514,6 +575,181 @@
       </div>
     </div>
 
+    <!-- Collapsible Subagent & Team Activity Strip -->
+    <section
+      v-if="normalizedSubagentActivities.length > 0 || normalizedTeamTasks.length > 0"
+      class="fyra-cb-subagent-strip"
+      data-chatbox-subagent-strip="true"
+      aria-label="子智能体与团队进度"
+    >
+      <button
+        type="button"
+        class="fyra-cb-subagent-header"
+        data-chatbox-subagent-toggle="true"
+        :aria-expanded="isSubagentStripExpanded ? 'true' : 'false'"
+        @click="isSubagentStripExpanded = !isSubagentStripExpanded"
+      >
+        <span class="fyra-cb-subagent-title">
+          🤖 协作进度
+          <template v-if="normalizedSubagentActivities.length > 0">
+            · {{ normalizedSubagentActivities.length }} 个子智能体
+          </template>
+          <template v-if="normalizedTeamTasks.length > 0">
+            · {{ normalizedTeamTasks.length }} 项团队任务
+          </template>
+        </span>
+        <span class="fyra-cb-subagent-chevron" aria-hidden="true">
+          {{ isSubagentStripExpanded ? '▾' : '▸' }}
+        </span>
+      </button>
+      <div v-if="isSubagentStripExpanded" class="fyra-cb-subagent-body">
+        <div
+          v-for="sub in normalizedSubagentActivities"
+          :key="sub.subagentId"
+          class="fyra-cb-activity-row"
+          :data-chatbox-subagent-item="sub.subagentId"
+        >
+          <span class="fyra-cb-activity-badge" :class="`is-${sub.status}`">
+            {{ formatActivityStatus(sub.status) }}
+          </span>
+          <strong class="fyra-cb-activity-name">{{ sub.role || sub.title || sub.subagentId }}</strong>
+          <span v-if="sub.summary || sub.task" class="fyra-cb-activity-detail">
+            {{ sub.summary || sub.task }}
+          </span>
+        </div>
+        <div
+          v-for="task in normalizedTeamTasks"
+          :key="task.taskId"
+          class="fyra-cb-activity-row"
+          :data-chatbox-team-task="task.taskId"
+        >
+          <span class="fyra-cb-activity-badge" :class="`is-${task.status}`">
+            {{ formatActivityStatus(task.status) }}
+          </span>
+          <strong class="fyra-cb-activity-name">{{ task.title || task.taskId }}</strong>
+          <span v-if="task.assignee" class="fyra-cb-activity-assignee">@{{ task.assignee }}</span>
+          <span v-if="task.progress !== null" class="fyra-cb-activity-progress">{{ task.progress }}%</span>
+          <span v-if="task.summary" class="fyra-cb-activity-detail">{{ task.summary }}</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Human-in-the-Loop Approval Card -->
+    <section
+      v-if="normalizedPendingApproval"
+      class="fyra-cb-hitl-card is-approval"
+      role="region"
+      aria-label="人工审批请求"
+      data-chatbox-approval-card="true"
+      :data-approval-id="normalizedPendingApproval.approvalId"
+    >
+      <div class="fyra-cb-hitl-head">
+        <span class="fyra-cb-hitl-badge is-warn">需要人工审批</span>
+        <strong class="fyra-cb-hitl-title">{{ normalizedPendingApproval.toolName }}</strong>
+        <span v-if="normalizedPendingApproval.riskLevel" class="fyra-cb-hitl-risk">
+          风险: {{ normalizedPendingApproval.riskLevel }}
+        </span>
+      </div>
+      <p v-if="normalizedPendingApproval.summary" class="fyra-cb-hitl-desc">
+        {{ normalizedPendingApproval.summary }}
+      </p>
+      <pre v-if="normalizedPendingApproval.argumentsText" class="fyra-cb-hitl-args">{{ normalizedPendingApproval.argumentsText }}</pre>
+      <div class="fyra-cb-hitl-actions">
+        <button
+          type="button"
+          class="fyra-cb-hitl-btn is-primary"
+          data-chatbox-approval-allow="true"
+          :disabled="disabled"
+          @click="submitApprovalDecision('allow_once')"
+        >
+          允许本次
+        </button>
+        <button
+          type="button"
+          class="fyra-cb-hitl-btn is-danger"
+          data-chatbox-approval-deny="true"
+          :disabled="disabled"
+          @click="submitApprovalDecision('deny')"
+        >
+          拒绝
+        </button>
+      </div>
+    </section>
+
+    <!-- Human-in-the-Loop Question Card -->
+    <section
+      v-if="normalizedPendingQuestion"
+      class="fyra-cb-hitl-card is-question"
+      role="region"
+      aria-label="智能体澄清问题"
+      data-chatbox-question-card="true"
+      :data-question-request-id="normalizedPendingQuestion.requestId"
+    >
+      <div class="fyra-cb-hitl-head">
+        <span class="fyra-cb-hitl-badge is-info">请补充确认</span>
+        <strong class="fyra-cb-hitl-title">{{ normalizedPendingQuestion.title || '智能体需要更多信息' }}</strong>
+      </div>
+      <p v-if="normalizedPendingQuestion.description" class="fyra-cb-hitl-desc">
+        {{ normalizedPendingQuestion.description }}
+      </p>
+      <div class="fyra-cb-question-list">
+        <div
+          v-for="q in normalizedPendingQuestion.questions"
+          :key="q.id"
+          class="fyra-cb-question-item"
+          :data-chatbox-question-item="q.id"
+        >
+          <div class="fyra-cb-question-prompt">
+            <span v-if="q.header" class="fyra-cb-question-header">{{ q.header }}</span>
+            <span>{{ q.prompt }}</span>
+          </div>
+          <div v-if="q.options.length > 0" class="fyra-cb-question-options">
+            <button
+              v-for="opt in q.options"
+              :key="opt.value"
+              type="button"
+              class="fyra-cb-question-opt"
+              :class="{ 'is-selected': isQuestionOptionSelected(q.id, opt.value, q.multiSelect) }"
+              :data-chatbox-question-option="`${q.id}:${opt.value}`"
+              :aria-pressed="isQuestionOptionSelected(q.id, opt.value, q.multiSelect) ? 'true' : 'false'"
+              @click="toggleQuestionOption(q.id, opt.value, q.multiSelect)"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+          <input
+            v-if="q.options.length === 0 || q.allowFreeText"
+            type="text"
+            class="fyra-cb-question-input"
+            :data-chatbox-question-input="q.id"
+            :value="typeof questionAnswers[q.id] === 'string' ? questionAnswers[q.id] : ''"
+            placeholder="输入自定义回答…"
+            @input="handleQuestionTextInput(q.id, $event)"
+          />
+        </div>
+      </div>
+      <div class="fyra-cb-hitl-actions">
+        <button
+          type="button"
+          class="fyra-cb-hitl-btn is-primary"
+          data-chatbox-question-submit="true"
+          :disabled="disabled"
+          @click="submitQuestionResponse(false)"
+        >
+          提交回答
+        </button>
+        <button
+          type="button"
+          class="fyra-cb-hitl-btn is-ghost"
+          data-chatbox-question-cancel="true"
+          :disabled="disabled"
+          @click="submitQuestionResponse(true)"
+        >
+          取消
+        </button>
+      </div>
+    </section>
+
     <!-- Non-blocking screenshot hint toast -->
     <div v-if="captureHint" class="fyra-cb-toast" role="status" data-chatbox-capture-hint="true">
       <span class="fyra-cb-toast-text">💡 {{ captureHint }}</span>
@@ -600,6 +836,33 @@
           ×
         </button>
       </div>
+    </div>
+
+    <!-- Cross-Session Referenced Chips Tray -->
+    <div
+      v-if="allowSessionReferences && effectiveReferencedSessionIds.length > 0"
+      class="fyra-cb-ref-tray"
+      data-chatbox-ref-tray="true"
+    >
+      <span class="fyra-cb-ref-tray-label">@ 引用会话</span>
+      <span
+        v-for="refId in effectiveReferencedSessionIds"
+        :key="refId"
+        class="fyra-cb-ref-chip"
+        :data-chatbox-ref-chip="refId"
+        :title="refId"
+      >
+        <span class="fyra-cb-ref-chip-text">@{{ resolveSessionRefLabel(refId) }}</span>
+        <button
+          type="button"
+          class="fyra-cb-ref-chip-remove"
+          :data-chatbox-ref-remove="refId"
+          aria-label="移除引用会话"
+          @click="removeReferencedSession(refId)"
+        >
+          ×
+        </button>
+      </span>
     </div>
 
     <!-- Multimodal composer -->
@@ -749,6 +1012,137 @@
                 </div>
               </div>
             </div>
+          </div>
+
+          <!-- Cross-Session @ Reference Picker -->
+          <div
+            v-if="allowSessionReferences && (normalizedSessions.length > 0 || effectiveReferencedSessionIds.length > 0)"
+            ref="refPickerRef"
+            class="fyra-cb-ref-picker-wrap"
+            :class="{ 'is-open': isRefPickerOpen }"
+          >
+            <button
+              ref="refTriggerRef"
+              type="button"
+              class="fyra-cb-tool-btn"
+              :class="{ 'is-active': effectiveReferencedSessionIds.length > 0 || isRefPickerOpen }"
+              data-chatbox-ref-trigger="true"
+              aria-haspopup="dialog"
+              :aria-expanded="isRefPickerOpen ? 'true' : 'false'"
+              :disabled="disabled"
+              title="跨会话引用历史上下文（最多 4 个）"
+              @click.stop="toggleRefPicker"
+            >
+              @ 引用会话<template v-if="effectiveReferencedSessionIds.length > 0"> ({{ effectiveReferencedSessionIds.length }}/{{ normalizedMaxReferencedSessions }})</template>
+            </button>
+
+            <div
+              v-if="isRefPickerOpen"
+              class="fyra-cb-ref-popover"
+              data-chatbox-ref-picker="true"
+              role="dialog"
+              aria-label="选择或粘贴引用会话"
+              @click.stop
+            >
+              <div class="fyra-cb-ref-manual-row">
+                <input
+                  ref="refInputRef"
+                  :value="refManualInput"
+                  type="text"
+                  class="fyra-cb-ref-input"
+                  placeholder="粘贴会话 ID 或搜索会话…"
+                  data-chatbox-ref-input="true"
+                  aria-label="粘贴或搜索会话 ID"
+                  @input="handleRefInput"
+                  @keydown.enter.prevent="addManualReferencedSession"
+                  @keydown.esc.stop="closeRefPicker(true)"
+                />
+                <button
+                  type="button"
+                  class="fyra-cb-ref-add-btn"
+                  data-chatbox-ref-add="true"
+                  :disabled="!canAddManualRef"
+                  @click="addManualReferencedSession"
+                >
+                  添加
+                </button>
+              </div>
+              <div v-if="refPickerError" class="fyra-cb-ref-error" role="alert">
+                {{ refPickerError }}
+              </div>
+              <div class="fyra-cb-ref-list">
+                <div v-if="pickableReferenceSessions.length === 0" class="fyra-cb-ref-empty">
+                  暂无可选其他会话，可直接粘贴会话 ID 添加
+                </div>
+                <button
+                  v-for="sess in pickableReferenceSessions"
+                  :key="sess.id"
+                  type="button"
+                  class="fyra-cb-ref-option"
+                  :class="{ 'is-selected': effectiveReferencedSessionIds.includes(sess.id) }"
+                  :data-chatbox-ref-option="sess.id"
+                  :disabled="!effectiveReferencedSessionIds.includes(sess.id) && effectiveReferencedSessionIds.length >= normalizedMaxReferencedSessions"
+                  @click="toggleReferencedSession(sess.id)"
+                >
+                  <span class="fyra-cb-ref-option-main">
+                    <span class="fyra-cb-ref-option-title">{{ sess.title }}</span>
+                    <span class="fyra-cb-ref-option-id">{{ sess.id }}</span>
+                  </span>
+                  <span
+                    v-if="effectiveReferencedSessionIds.includes(sess.id)"
+                    class="fyra-cb-ref-option-check"
+                    aria-hidden="true"
+                  >✓</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Dual-Track Execution Mode & Agent Team Controls -->
+          <div
+            v-if="showRuntimeControls"
+            class="fyra-cb-runtime-controls"
+            data-chatbox-runtime-controls="true"
+          >
+            <div class="fyra-cb-mode-segment" role="group" aria-label="执行模式切换">
+              <button
+                type="button"
+                class="fyra-cb-mode-btn"
+                :class="{ 'is-active': effectiveExecutionMode === 'fast' }"
+                data-chatbox-mode-option="fast"
+                :aria-pressed="effectiveExecutionMode === 'fast' ? 'true' : 'false'"
+                :disabled="disabled"
+                title="快问模式：低延迟响应"
+                @click="selectExecutionMode('fast')"
+              >
+                快问
+              </button>
+              <button
+                type="button"
+                class="fyra-cb-mode-btn"
+                :class="{ 'is-active': effectiveExecutionMode === 'agent_runtime' }"
+                data-chatbox-mode-option="agent_runtime"
+                :aria-pressed="effectiveExecutionMode === 'agent_runtime' ? 'true' : 'false'"
+                :disabled="disabled"
+                title="智能体模式：支持审批确认、澄清追问与子智能体协作"
+                @click="selectExecutionMode('agent_runtime')"
+              >
+                智能体
+              </button>
+            </div>
+            <button
+              v-if="agentTeamSupported"
+              type="button"
+              class="fyra-cb-team-toggle"
+              :class="{ 'is-active': effectiveAgentTeamEnabled }"
+              data-chatbox-team-toggle="true"
+              :aria-pressed="effectiveAgentTeamEnabled ? 'true' : 'false'"
+              :disabled="disabled"
+              title="开启多智能体团队协作（会增加 Token 消耗与执行耗时）"
+              @click="toggleAgentTeam"
+            >
+              团队协作
+            </button>
           </div>
 
           <slot name="composer-left" />
@@ -975,7 +1369,20 @@ const props = defineProps({
   cloudSyncLoading: { type: Boolean, default: false },
   contextScopes: { type: Array, default: () => [] },
   selectedScopeId: { type: String, default: '' },
-  scopePickerPlaceholder: { type: String, default: '选择应用/项目上下文' }
+  scopePickerPlaceholder: { type: String, default: '选择应用/项目上下文' },
+  allowCopySessionId: { type: Boolean, default: true },
+  allowForkSession: { type: Boolean, default: false },
+  allowSessionReferences: { type: Boolean, default: true },
+  referencedSessionIds: { type: Array, default: () => [] },
+  maxReferencedSessions: { type: Number, default: 4 },
+  showRuntimeControls: { type: Boolean, default: false },
+  executionMode: { type: String, default: 'auto' },
+  agentTeamEnabled: { type: Boolean, default: false },
+  agentTeamSupported: { type: Boolean, default: true },
+  pendingApproval: { type: Object, default: null },
+  pendingQuestion: { type: Object, default: null },
+  subagentActivities: { type: Array, default: () => [] },
+  teamTasks: { type: Array, default: () => [] }
 });
 
 const emit = defineEmits([
@@ -991,7 +1398,14 @@ const emit = defineEmits([
   'restore-session',
   'delete-session',
   'sync-sessions',
-  'select-scope'
+  'select-scope',
+  'copy-session-id',
+  'fork-session',
+  'update:referenced-session-ids',
+  'update:execution-mode',
+  'update:agent-team-enabled',
+  'approval-decision',
+  'question-response'
 ]);
 
 const draftInput = ref('');
@@ -1003,6 +1417,7 @@ const captureHint = ref('');
 const attachmentError = ref('');
 const lightboxAttachment = ref(null);
 const copiedMsgId = ref(null);
+const copiedSessionId = ref(null);
 const isNearBottom = ref(true);
 
 const isSidebarCollapsed = ref(false);
@@ -1017,13 +1432,101 @@ const scopeTriggerRef = ref(null);
 const scopeSearchInputRef = ref(null);
 let scopeListenersAttached = false;
 
+const internalReferencedSessionIds = ref([]);
+const isRefPickerOpen = ref(false);
+const refManualInput = ref('');
+const refMentionQuery = ref('');
+const openedRefByMention = ref(false);
+const refPickerError = ref('');
+const refPickerRef = ref(null);
+const refTriggerRef = ref(null);
+const refInputRef = ref(null);
+let refPickerListenersAttached = false;
+
+const internalExecutionMode = ref(String(props.executionMode || 'auto'));
+const internalAgentTeamEnabled = ref(Boolean(props.agentTeamEnabled));
+const isSubagentStripExpanded = ref(true);
+const questionAnswers = ref({});
+
 const fileInputRef = ref(null);
 const textareaRef = ref(null);
 const messagesViewportRef = ref(null);
 
 let hintTimerId = null;
 let copyTimerId = null;
+let copySessionTimerId = null;
 let idSeq = 0;
+
+const SAFE_REF_SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+async function copyTextToClipboard(text) {
+  const value = String(text ?? '');
+  if (!value) return false;
+  try {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === 'function'
+    ) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    // Fall through to legacy textarea execCommand fallback.
+  }
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    return false;
+  }
+  let textarea = null;
+  try {
+    textarea = document.createElement('textarea');
+    textarea.value = value;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    textarea.style.top = '0';
+    textarea.style.opacity = '0';
+    const hostParent = document.body || document.documentElement;
+    if (!hostParent) return false;
+    hostParent.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    if (typeof textarea.setSelectionRange === 'function') {
+      textarea.setSelectionRange(0, value.length);
+    }
+    return typeof document.execCommand === 'function' ? Boolean(document.execCommand('copy')) : false;
+  } catch {
+    return false;
+  } finally {
+    if (textarea && textarea.parentNode) {
+      textarea.parentNode.removeChild(textarea);
+    }
+  }
+}
+
+function shortSessionId(id) {
+  const raw = String(id || '').trim();
+  if (raw.length <= 14) return raw;
+  return `${raw.slice(0, 6)}…${raw.slice(-5)}`;
+}
+
+async function handleCopySessionId(sessionId) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return;
+  await copyTextToClipboard(sid);
+  copiedSessionId.value = sid;
+  emit('copy-session-id', sid);
+  if (copySessionTimerId && typeof clearTimeout === 'function') {
+    clearTimeout(copySessionTimerId);
+    copySessionTimerId = null;
+  }
+  if (typeof setTimeout === 'function') {
+    copySessionTimerId = setTimeout(() => {
+      copiedSessionId.value = null;
+      copySessionTimerId = null;
+    }, 1800);
+  }
+}
 
 const isSidebarEnabled = computed(() => Boolean(props.showSessionSidebar && props.mode !== 'compact'));
 
@@ -1045,7 +1548,9 @@ function normalizeSessionList(list) {
         : null;
     const updatedAt = item.updatedAt ?? item.updated_at ?? null;
     const synced = Boolean(item.synced);
-    out.push({ id, title, preview, scopeLabel, appId, messageCount, updatedAt, synced });
+    const pinned = Boolean(item.pinned);
+    const forkedFrom = String(item.forkedFrom || item.forked_from || '').trim();
+    out.push({ id, title, preview, scopeLabel, appId, messageCount, updatedAt, synced, pinned, forkedFrom });
   }
   return out;
 }
@@ -1283,6 +1788,408 @@ function selectScopeItem(scope) {
   };
   emit('select-scope', payload);
   closeScopeMenu(false);
+}
+
+const normalizedMaxReferencedSessions = computed(() => {
+  const num = Number(props.maxReferencedSessions);
+  if (!Number.isFinite(num) || num < 1) return 4;
+  return Math.min(8, Math.floor(num));
+});
+
+function normalizeReferencedIdList(list) {
+  if (!Array.isArray(list)) return [];
+  const limit = normalizedMaxReferencedSessions.value;
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    const id = String(raw || '').trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+internalReferencedSessionIds.value = normalizeReferencedIdList(props.referencedSessionIds);
+
+watch(
+  () => props.referencedSessionIds,
+  (next) => {
+    internalReferencedSessionIds.value = normalizeReferencedIdList(next);
+  },
+  { deep: true }
+);
+
+watch(
+  () => props.executionMode,
+  (next) => {
+    internalExecutionMode.value = String(next || 'auto');
+  }
+);
+
+watch(
+  () => props.agentTeamEnabled,
+  (next) => {
+    internalAgentTeamEnabled.value = Boolean(next);
+  }
+);
+
+const effectiveReferencedSessionIds = computed(() => internalReferencedSessionIds.value);
+const effectiveExecutionMode = computed(() => internalExecutionMode.value);
+const effectiveAgentTeamEnabled = computed(() => internalAgentTeamEnabled.value);
+
+const pickableReferenceSessions = computed(() => {
+  const activeId = String(props.activeSessionId || '').trim();
+  const q = (refManualInput.value || refMentionQuery.value).trim().toLowerCase();
+  const all = [...normalizedSessions.value, ...normalizedArchivedSessions.value].filter(
+    (s) => s.id && s.id !== activeId
+  );
+  if (!q) return all;
+  return all.filter((s) => `${s.title} ${s.id} ${s.scopeLabel}`.toLowerCase().includes(q));
+});
+
+const canAddManualRef = computed(() => {
+  const candidate = refManualInput.value.trim();
+  if (!candidate) return false;
+  if (candidate === String(props.activeSessionId || '').trim()) return false;
+  if (effectiveReferencedSessionIds.value.includes(candidate)) return false;
+  return effectiveReferencedSessionIds.value.length < normalizedMaxReferencedSessions.value;
+});
+
+function resolveSessionRefLabel(refId) {
+  const found =
+    normalizedSessions.value.find((s) => s.id === refId) ||
+    normalizedArchivedSessions.value.find((s) => s.id === refId);
+  if (found && found.title) {
+    return `${found.title} (${shortSessionId(refId)})`;
+  }
+  return shortSessionId(refId);
+}
+
+function setReferencedSessionIds(nextIds) {
+  const normalized = normalizeReferencedIdList(nextIds);
+  internalReferencedSessionIds.value = normalized;
+  emit('update:referenced-session-ids', [...normalized]);
+}
+
+function addReferencedSessionId(rawId) {
+  const id = String(rawId || '').trim();
+  refPickerError.value = '';
+  if (!id) return false;
+  if (!SAFE_REF_SESSION_ID_RE.test(id)) {
+    refPickerError.value = '会话 ID 格式无效（仅支持字母、数字及 . _ : -）';
+    return false;
+  }
+  if (id === String(props.activeSessionId || '').trim()) {
+    refPickerError.value = '无需引用当前正在对话的会话';
+    return false;
+  }
+  if (effectiveReferencedSessionIds.value.includes(id)) {
+    return true;
+  }
+  if (effectiveReferencedSessionIds.value.length >= normalizedMaxReferencedSessions.value) {
+    refPickerError.value = `最多可引用 ${normalizedMaxReferencedSessions.value} 个会话`;
+    return false;
+  }
+  setReferencedSessionIds([...effectiveReferencedSessionIds.value, id]);
+  return true;
+}
+
+function removeReferencedSession(refId) {
+  setReferencedSessionIds(effectiveReferencedSessionIds.value.filter((id) => id !== refId));
+}
+
+function stripTrailingMentionToken() {
+  if (!openedRefByMention.value) return;
+  draftInput.value = draftInput.value.replace(/(^|\s)@[A-Za-z0-9._:-]*$/, '$1');
+  refMentionQuery.value = '';
+  openedRefByMention.value = false;
+}
+
+function toggleReferencedSession(sessionId) {
+  if (effectiveReferencedSessionIds.value.includes(sessionId)) {
+    removeReferencedSession(sessionId);
+  } else {
+    if (addReferencedSessionId(sessionId)) {
+      stripTrailingMentionToken();
+      refManualInput.value = '';
+    }
+  }
+}
+
+function addManualReferencedSession() {
+  const candidate = refManualInput.value.trim();
+  if (!candidate) return;
+  if (addReferencedSessionId(candidate)) {
+    refManualInput.value = '';
+    refPickerError.value = '';
+    stripTrailingMentionToken();
+  }
+}
+
+function handleRefInput(event) {
+  refManualInput.value = event?.target?.value ?? '';
+  refPickerError.value = '';
+}
+
+function handleRefPickerOutsideEvent(event) {
+  if (!isRefPickerOpen.value) return;
+  const root = refPickerRef.value;
+  if (root && typeof root.contains === 'function' && event?.target && root.contains(event.target)) {
+    return;
+  }
+  if (textareaRef.value && event?.target === textareaRef.value && openedRefByMention.value) {
+    return;
+  }
+  closeRefPicker(false);
+}
+
+function handleRefPickerDocumentKeydown(event) {
+  if (!isRefPickerOpen.value) return;
+  if (event?.key === 'Escape') {
+    closeRefPicker(true);
+  }
+}
+
+function attachRefPickerListeners() {
+  if (refPickerListenersAttached) return;
+  refPickerListenersAttached = true;
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('mousedown', handleRefPickerOutsideEvent);
+    document.addEventListener('click', handleRefPickerOutsideEvent);
+    document.addEventListener('keydown', handleRefPickerDocumentKeydown);
+  }
+}
+
+function detachRefPickerListeners() {
+  if (!refPickerListenersAttached) return;
+  refPickerListenersAttached = false;
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('mousedown', handleRefPickerOutsideEvent);
+    document.removeEventListener('click', handleRefPickerOutsideEvent);
+    document.removeEventListener('keydown', handleRefPickerDocumentKeydown);
+  }
+}
+
+function openRefPicker(fromMention = false) {
+  if (props.disabled || !props.allowSessionReferences) return;
+  isRefPickerOpen.value = true;
+  openedRefByMention.value = Boolean(fromMention);
+  refPickerError.value = '';
+  attachRefPickerListeners();
+  if (!fromMention) {
+    nextTick(() => {
+      if (refInputRef.value && typeof refInputRef.value.focus === 'function') {
+        try {
+          refInputRef.value.focus();
+        } catch {
+          // ignore headless focus errors
+        }
+      }
+    });
+  }
+}
+
+function closeRefPicker(restoreFocus = false) {
+  if (!isRefPickerOpen.value) return;
+  isRefPickerOpen.value = false;
+  openedRefByMention.value = false;
+  refMentionQuery.value = '';
+  refPickerError.value = '';
+  detachRefPickerListeners();
+  if (restoreFocus && refTriggerRef.value && typeof refTriggerRef.value.focus === 'function') {
+    try {
+      refTriggerRef.value.focus();
+    } catch {
+      // ignore headless focus errors
+    }
+  }
+}
+
+function toggleRefPicker() {
+  if (isRefPickerOpen.value) {
+    closeRefPicker(false);
+  } else {
+    openRefPicker(false);
+  }
+}
+
+function selectExecutionMode(mode) {
+  if (props.disabled) return;
+  internalExecutionMode.value = mode;
+  emit('update:execution-mode', mode);
+}
+
+function toggleAgentTeam() {
+  if (props.disabled) return;
+  const next = !internalAgentTeamEnabled.value;
+  internalAgentTeamEnabled.value = next;
+  emit('update:agent-team-enabled', next);
+}
+
+const normalizedPendingApproval = computed(() => {
+  const raw = props.pendingApproval;
+  if (!raw || typeof raw !== 'object') return null;
+  const approvalId = String(raw.approvalId || raw.approval_id || raw.id || '').trim();
+  const toolName = String(raw.toolName || raw.tool_name || raw.tool || '').trim();
+  if (!approvalId || !toolName) return null;
+  const summary = String(raw.summary || raw.reason || raw.description || '').trim();
+  const riskLevel = String(raw.riskLevel || raw.risk_level || '').trim();
+  let argumentsText = '';
+  if (raw.arguments && typeof raw.arguments === 'object') {
+    try {
+      const serialized = JSON.stringify(raw.arguments, null, 2);
+      if (serialized && serialized !== '{}') {
+        argumentsText = serialized.slice(0, 600);
+      }
+    } catch {
+      // ignore serialization failure
+    }
+  }
+  return { approvalId, toolName, summary, riskLevel, argumentsText };
+});
+
+function submitApprovalDecision(outcome) {
+  const appr = normalizedPendingApproval.value;
+  if (!appr) return;
+  emit('approval-decision', { approvalId: appr.approvalId, outcome });
+}
+
+const normalizedPendingQuestion = computed(() => {
+  const raw = props.pendingQuestion;
+  if (!raw || typeof raw !== 'object') return null;
+  const requestId = String(raw.requestId || raw.request_id || raw.id || '').trim();
+  const rawQuestions = Array.isArray(raw.questions) ? raw.questions : [];
+  if (!requestId || rawQuestions.length === 0) return null;
+  const questions = rawQuestions
+    .filter((q) => q && typeof q === 'object')
+    .map((q, idx) => {
+      const id = String(q.id || `q_${idx + 1}`).trim();
+      const prompt = String(q.prompt || q.question || '').trim();
+      const header = String(q.header || '').trim();
+      const multiSelect = Boolean(q.multiSelect ?? q.multi_select);
+      const allowFreeText = q.allowFreeText !== false && q.allow_free_text !== false;
+      const options = Array.isArray(q.options)
+        ? q.options
+            .map((opt) => {
+              if (typeof opt === 'string') {
+                return { label: opt, value: opt };
+              }
+              if (!opt || typeof opt !== 'object') return null;
+              const label = String(opt.label || opt.title || opt.value || opt.id || '').trim();
+              const value = String(opt.value || opt.id || label).trim();
+              return label ? { label, value } : null;
+            })
+            .filter(Boolean)
+        : [];
+      return { id, prompt, header, multiSelect, allowFreeText, options };
+    })
+    .filter((q) => q.prompt);
+  if (questions.length === 0) return null;
+  return {
+    requestId,
+    title: String(raw.title || '').trim(),
+    description: String(raw.description || '').trim(),
+    questions
+  };
+});
+
+watch(
+  () => normalizedPendingQuestion.value?.requestId,
+  () => {
+    questionAnswers.value = {};
+  }
+);
+
+function isQuestionOptionSelected(questionId, value, multiSelect) {
+  const current = questionAnswers.value[questionId];
+  if (multiSelect) {
+    return Array.isArray(current) && current.includes(value);
+  }
+  return current === value;
+}
+
+function toggleQuestionOption(questionId, value, multiSelect) {
+  const next = { ...questionAnswers.value };
+  if (multiSelect) {
+    const prev = Array.isArray(next[questionId]) ? [...next[questionId]] : [];
+    const idx = prev.indexOf(value);
+    if (idx >= 0) prev.splice(idx, 1);
+    else prev.push(value);
+    next[questionId] = prev;
+  } else {
+    next[questionId] = value;
+  }
+  questionAnswers.value = next;
+}
+
+function handleQuestionTextInput(questionId, event) {
+  questionAnswers.value = {
+    ...questionAnswers.value,
+    [questionId]: event?.target?.value ?? ''
+  };
+}
+
+function submitQuestionResponse(cancelled) {
+  const q = normalizedPendingQuestion.value;
+  if (!q) return;
+  emit('question-response', {
+    requestId: q.requestId,
+    answers: cancelled ? {} : { ...questionAnswers.value },
+    cancelled: Boolean(cancelled)
+  });
+}
+
+const normalizedSubagentActivities = computed(() => {
+  if (!Array.isArray(props.subagentActivities)) return [];
+  return props.subagentActivities
+    .filter((item) => item && typeof item === 'object')
+    .map((item, idx) => ({
+      subagentId: String(item.subagentId || item.subagent_id || item.child_session_id || item.childSessionId || item.id || `sub-${idx}`),
+      role: String(item.role || item.name || '').trim(),
+      title: String(item.title || item.label || item.name || '').trim(),
+      task: String(item.task || '').trim(),
+      status: String(item.status || item.stop_reason || item.stopReason || 'running').trim(),
+      summary: String(item.summary || item.error || '').trim()
+    }));
+});
+
+const normalizedTeamTasks = computed(() => {
+  if (!Array.isArray(props.teamTasks)) return [];
+  return props.teamTasks
+    .filter((item) => item && typeof item === 'object')
+    .map((raw, idx) => {
+      const item = raw.task && typeof raw.task === 'object' ? { ...raw, ...raw.task } : raw;
+      return {
+        taskId: String(item.taskId || item.task_id || item.id || `task-${idx}`),
+        title: String(item.title || item.subject || '').trim(),
+        assignee: String(item.assignee || item.owner_name || item.owner_id || item.owner || '').trim(),
+        status: String(item.status || 'pending').trim(),
+        summary: String(item.summary || item.description || '').trim(),
+        progress: typeof item.progress === 'number' && Number.isFinite(item.progress)
+          ? Math.max(0, Math.min(100, Math.round(item.progress)))
+          : null
+      };
+    });
+});
+
+function formatActivityStatus(status) {
+  switch (String(status || '').toLowerCase()) {
+    case 'running':
+    case 'in_progress':
+      return '进行中';
+    case 'completed':
+      return '已完成';
+    case 'failed':
+      return '失败';
+    case 'cancelled':
+      return '已取消';
+    case 'blocked':
+      return '阻塞';
+    default:
+      return '待开始';
+  }
 }
 
 const EMPTY_ATTRS = Object.freeze({});
@@ -1882,6 +2789,13 @@ async function captureScreenshot() {
 function buildSendPayload(overridePrompt = '') {
   const prompt = String(overridePrompt || draftInput.value || '').trim();
   const attachments = pendingAttachments.value.map((item) => ({ ...item }));
+  if (props.allowSessionReferences && effectiveReferencedSessionIds.value.length > 0) {
+    return {
+      prompt,
+      attachments,
+      referencedSessionIds: [...effectiveReferencedSessionIds.value]
+    };
+  }
   return { prompt, attachments };
 }
 
@@ -1900,7 +2814,19 @@ function handleSubmitButtonClick(event) {
 }
 
 function handleTextareaInput(event) {
-  draftInput.value = event?.target?.value ?? '';
+  const nextVal = event?.target?.value ?? '';
+  draftInput.value = nextVal;
+  if (props.allowSessionReferences && normalizedSessions.value.length > 0) {
+    const match = /(?:^|\s)@([A-Za-z0-9._:-]*)$/.exec(nextVal);
+    if (match) {
+      refMentionQuery.value = match[1] || '';
+      if (!isRefPickerOpen.value) {
+        openRefPicker(true);
+      }
+    } else if (openedRefByMention.value && isRefPickerOpen.value) {
+      closeRefPicker(false);
+    }
+  }
 }
 
 function handleTextareaKeydown(event) {
@@ -1946,24 +2872,18 @@ function handleStarterClick(starter) {
   const attachments = pendingAttachments.value.map((item) => ({ ...item }));
   pendingAttachments.value = [];
   attachmentError.value = '';
-  emit('send', { prompt, attachments });
+  const payload =
+    props.allowSessionReferences && effectiveReferencedSessionIds.value.length > 0
+      ? { prompt, attachments, referencedSessionIds: [...effectiveReferencedSessionIds.value] }
+      : { prompt, attachments };
+  emit('send', payload);
 }
 
 async function copyMessageContent(msg, msgIdx) {
   const text = String(msg?.content || '');
   if (!text) return;
   const key = msg?.id || msgIdx;
-  try {
-    if (
-      typeof navigator !== 'undefined' &&
-      navigator.clipboard &&
-      typeof navigator.clipboard.writeText === 'function'
-    ) {
-      await navigator.clipboard.writeText(text);
-    }
-  } catch {
-    // Graceful no-op in headless or restricted clipboard context
-  }
+  await copyTextToClipboard(text);
   copiedMsgId.value = key;
   if (copyTimerId && typeof clearTimeout === 'function') {
     clearTimeout(copyTimerId);
@@ -2058,6 +2978,7 @@ watch(
 
 onBeforeUnmount(() => {
   detachScopeListeners();
+  detachRefPickerListeners();
   if (hintTimerId && typeof clearTimeout === 'function') {
     clearTimeout(hintTimerId);
     hintTimerId = null;
@@ -2065,6 +2986,10 @@ onBeforeUnmount(() => {
   if (copyTimerId && typeof clearTimeout === 'function') {
     clearTimeout(copyTimerId);
     copyTimerId = null;
+  }
+  if (copySessionTimerId && typeof clearTimeout === 'function') {
+    clearTimeout(copySessionTimerId);
+    copySessionTimerId = null;
   }
 });
 
@@ -2077,8 +3002,12 @@ defineExpose({
   isNearBottom,
   isSidebarCollapsed,
   isScopeMenuOpen,
+  isRefPickerOpen,
+  copiedSessionId,
   toggleSidebar,
   closeScopeMenu,
+  closeRefPicker,
+  copyTextToClipboard,
   addFiles,
   removeAttachment,
   clearPendingAttachments,
@@ -4047,7 +4976,600 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  padding: 6px 5px 0 0;
   flex-shrink: 0;
+}
+
+.fyra-cb-session-row-actions .fyra-cb-session-del {
+  position: static;
+}
+
+.fyra-cb-session-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  min-width: 20px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cb-text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.14s ease, background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.fyra-cb-session-row:hover .fyra-cb-session-action-btn,
+.fyra-cb-session-row:focus-within .fyra-cb-session-action-btn,
+.fyra-cb-session-action-btn.is-copied {
+  opacity: 1;
+}
+
+.fyra-cb-session-row.is-active .fyra-cb-session-action-btn {
+  opacity: 0.65;
+}
+
+.fyra-cb-session-row.is-active:hover .fyra-cb-session-action-btn,
+.fyra-cb-session-action-btn:focus-visible {
+  opacity: 1;
+}
+
+.fyra-cb-session-action-btn:hover:not(:disabled) {
+  background: var(--cb-primary-soft);
+  color: var(--cb-primary);
+  border-color: var(--cb-user-border);
+}
+
+.fyra-cb-session-action-btn.is-copied {
+  color: #059669;
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.fyra-cb-session-pin {
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
+.fyra-cb-session-fork-badge {
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 600;
+  background: rgba(124, 58, 237, 0.12);
+  color: #7c3aed;
+  flex-shrink: 0;
+}
+
+.fyra-chatbox.is-dark .fyra-cb-session-fork-badge {
+  background: rgba(167, 139, 250, 0.18);
+  color: #c4b5fd;
+}
+
+.fyra-cb-header-action-btn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--cb-border-strong);
+  background: var(--cb-bg);
+  color: var(--cb-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.fyra-cb-header-action-btn:hover:not(:disabled) {
+  border-color: var(--cb-primary);
+  color: var(--cb-primary);
+  background: var(--cb-primary-soft);
+}
+
+.fyra-cb-header-action-btn.is-copied {
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #059669;
+  background: rgba(16, 185, 129, 0.1);
+}
+
+/* Cross-Session Reference Chips & Popover */
+.fyra-cb-ref-tray {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 14px;
+  border-top: 1px solid var(--cb-border);
+  background: var(--cb-surface-subtle);
+  font-size: 11.5px;
+}
+
+.fyra-cb-ref-tray-label {
+  color: var(--cb-text-muted);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.fyra-cb-ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--cb-user-border);
+  background: var(--cb-primary-soft);
+  color: var(--cb-primary);
+  font-weight: 600;
+}
+
+.fyra-cb-ref-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fyra-cb-ref-chip-remove {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+  opacity: 0.78;
+}
+
+.fyra-cb-ref-chip-remove:hover {
+  opacity: 1;
+}
+
+.fyra-cb-ref-picker-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.fyra-cb-ref-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 32;
+  width: 292px;
+  max-width: min(320px, calc(100vw - 32px));
+  max-height: 280px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--cb-border-strong);
+  background: var(--cb-surface-elevated);
+  color: var(--cb-text);
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+
+.fyra-chatbox.is-dark .fyra-cb-ref-popover {
+  background: #0f172a;
+  border-color: #334155;
+}
+
+.fyra-cb-ref-manual-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1px solid var(--cb-border);
+}
+
+.fyra-cb-ref-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--cb-border);
+  background: var(--cb-surface-subtle);
+  color: var(--cb-text);
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+}
+
+.fyra-cb-ref-input:focus {
+  border-color: var(--cb-primary);
+}
+
+.fyra-cb-ref-add-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: none;
+  background: var(--cb-primary);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.fyra-cb-ref-add-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fyra-cb-ref-error {
+  padding: 4px 10px;
+  font-size: 11px;
+  color: var(--cb-error-text);
+  background: var(--cb-error-bg);
+}
+
+.fyra-cb-ref-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 5px;
+}
+
+.fyra-cb-ref-empty {
+  padding: 14px 10px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--cb-text-muted);
+}
+
+.fyra-cb-ref-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cb-text);
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.fyra-cb-ref-option:hover:not(:disabled) {
+  background: var(--cb-surface-subtle);
+}
+
+.fyra-cb-ref-option.is-selected {
+  background: var(--cb-primary-soft);
+}
+
+.fyra-cb-ref-option:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.fyra-cb-ref-option-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.fyra-cb-ref-option-title {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fyra-cb-ref-option-id {
+  font-size: 10.5px;
+  color: var(--cb-text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.fyra-cb-ref-option-check {
+  color: var(--cb-primary);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* Dual-Track Runtime Controls */
+.fyra-cb-runtime-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fyra-cb-mode-segment {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  border: 1px solid var(--cb-border-strong);
+  background: var(--cb-surface-subtle);
+}
+
+.fyra-cb-mode-btn {
+  height: 22px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cb-text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.fyra-cb-mode-btn.is-active {
+  background: var(--cb-primary);
+  color: #ffffff;
+}
+
+.fyra-cb-team-toggle {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--cb-border-strong);
+  background: var(--cb-surface-subtle);
+  color: var(--cb-text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+.fyra-cb-team-toggle.is-active {
+  border-color: var(--cb-primary);
+  background: var(--cb-primary-soft);
+  color: var(--cb-primary);
+}
+
+/* Subagent & Team Activity Strip */
+.fyra-cb-subagent-strip {
+  margin: 0 12px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--cb-border);
+  background: var(--cb-surface-subtle);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.fyra-cb-subagent-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  color: var(--cb-text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.fyra-cb-subagent-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 10px 8px;
+}
+
+.fyra-cb-activity-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+.fyra-cb-activity-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(148, 163, 184, 0.2);
+  color: var(--cb-text-secondary);
+}
+
+.fyra-cb-activity-badge.is-running,
+.fyra-cb-activity-badge.is-in_progress {
+  background: var(--cb-primary-soft);
+  color: var(--cb-primary);
+}
+
+.fyra-cb-activity-badge.is-completed {
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+}
+
+.fyra-cb-activity-badge.is-failed {
+  background: var(--cb-error-bg);
+  color: var(--cb-error-text);
+}
+
+.fyra-cb-activity-assignee,
+.fyra-cb-activity-progress,
+.fyra-cb-activity-detail {
+  color: var(--cb-text-muted);
+}
+
+/* Human-in-the-Loop Approval & Question Cards */
+.fyra-cb-hitl-card {
+  margin: 0 12px 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--cb-border-strong);
+  background: var(--cb-surface-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.fyra-cb-hitl-card.is-approval {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: var(--cb-notice-bg);
+}
+
+.fyra-cb-hitl-card.is-question {
+  border-color: var(--cb-user-border);
+  background: var(--cb-toast-bg);
+}
+
+.fyra-cb-hitl-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fyra-cb-hitl-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.fyra-cb-hitl-badge.is-warn {
+  background: #d97706;
+  color: #ffffff;
+}
+
+.fyra-cb-hitl-badge.is-info {
+  background: var(--cb-primary);
+  color: #ffffff;
+}
+
+.fyra-cb-hitl-title {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.fyra-cb-hitl-risk {
+  font-size: 11px;
+  color: var(--cb-text-muted);
+}
+
+.fyra-cb-hitl-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--cb-text-secondary);
+}
+
+.fyra-cb-hitl-args {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.06);
+  font-size: 11px;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.fyra-cb-question-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fyra-cb-question-item {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.fyra-cb-question-prompt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.fyra-cb-question-header {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(56, 127, 252, 0.14);
+  color: var(--cb-primary);
+  font-size: 10.5px;
+}
+
+.fyra-cb-question-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fyra-cb-question-opt {
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--cb-border-strong);
+  background: var(--cb-bg);
+  color: var(--cb-text);
+  font-size: 12px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.fyra-cb-question-opt.is-selected {
+  border-color: var(--cb-primary);
+  background: var(--cb-primary);
+  color: #ffffff;
+}
+
+.fyra-cb-question-input {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--cb-border-strong);
+  background: var(--cb-bg);
+  color: var(--cb-text);
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.fyra-cb-hitl-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fyra-cb-hitl-btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.fyra-cb-hitl-btn.is-primary {
+  background: var(--cb-primary);
+  color: #ffffff;
+}
+
+.fyra-cb-hitl-btn.is-danger {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.fyra-cb-hitl-btn.is-ghost {
+  border-color: var(--cb-border-strong);
+  background: transparent;
+  color: var(--cb-text-secondary);
 }
 
 .fyra-cb-session-restore {

@@ -2,6 +2,9 @@ import type {
   ActiveAppContext,
   AttachmentValidationResult,
   HarnessApplicationDescriptor,
+  HarnessApprovalDecisionInput,
+  HarnessApprovalDecisionResponse,
+  HarnessApprovalRequiredPayload,
   HarnessAttachment,
   HarnessAuthHeadersProvider,
   HarnessCancelResponse,
@@ -15,7 +18,11 @@ import type {
   HarnessControllerState,
   HarnessCredentialsMode,
   HarnessDeleteSessionResponse,
+  HarnessDualTrackTelemetry,
+  HarnessExecutionMode,
   HarnessFetchLike,
+  HarnessForkSessionOptions,
+  HarnessForkSessionResult,
   HarnessHealthResponse,
   HarnessModelDescriptor,
   HarnessPatchSessionInput,
@@ -26,6 +33,11 @@ import type {
   HarnessProposal,
   HarnessProposalChange,
   HarnessProposalDecision,
+  HarnessQuestionItem,
+  HarnessQuestionOption,
+  HarnessQuestionRequiredPayload,
+  HarnessQuestionResponseInput,
+  HarnessQuestionResponseResult,
   HarnessRenameSessionResponse,
   HarnessRequestOptions,
   HarnessScopeContext,
@@ -37,10 +49,12 @@ import type {
   HarnessSessionMessage,
   HarnessSessionSummary,
   HarnessSseEvent,
+  HarnessSubagentEventPayload,
   HarnessSyncPullOptions,
   HarnessSyncPullResult,
   HarnessSyncPushPayload,
   HarnessSyncPushResult,
+  HarnessTeamTaskUpdatedPayload,
   HarnessToolDescriptor,
   HarnessToolTrace,
   HarnessWebClient,
@@ -58,6 +72,10 @@ export type {
   ActiveAppContext,
   AttachmentValidationResult,
   HarnessApplicationDescriptor,
+  HarnessApprovalDecisionInput,
+  HarnessApprovalDecisionResponse,
+  HarnessApprovalOutcome,
+  HarnessApprovalRequiredPayload,
   HarnessAttachment,
   HarnessAuthHeadersProvider,
   HarnessCancelResponse,
@@ -74,7 +92,11 @@ export type {
   HarnessControllerState,
   HarnessCredentialsMode,
   HarnessDeleteSessionResponse,
+  HarnessDualTrackTelemetry,
+  HarnessExecutionMode,
   HarnessFetchLike,
+  HarnessForkSessionOptions,
+  HarnessForkSessionResult,
   HarnessHealthResponse,
   HarnessModelDescriptor,
   HarnessPatchSessionInput,
@@ -91,6 +113,11 @@ export type {
   HarnessProposal,
   HarnessProposalChange,
   HarnessProposalDecision,
+  HarnessQuestionItem,
+  HarnessQuestionOption,
+  HarnessQuestionRequiredPayload,
+  HarnessQuestionResponseInput,
+  HarnessQuestionResponseResult,
   HarnessRenameSessionResponse,
   HarnessRequestOptions,
   HarnessScopeContext,
@@ -103,6 +130,7 @@ export type {
   HarnessSessionSummary,
   HarnessSseEvent,
   HarnessStorageTelemetry,
+  HarnessSubagentEventPayload,
   HarnessSyncedSession,
   HarnessSyncEvent,
   HarnessSyncEventRole,
@@ -111,6 +139,7 @@ export type {
   HarnessSyncPushPayload,
   HarnessSyncPushResult,
   HarnessSyncSourceClient,
+  HarnessTeamTaskUpdatedPayload,
   HarnessToolDescriptor,
   HarnessToolMode,
   HarnessToolTrace,
@@ -250,6 +279,44 @@ const CLIENT_TOOL_EXECUTION_CLASSES = new Set<HarnessClientToolExecutionClass>([
 const CLIENT_TOOL_IMAGE_DATA_URL_RE = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/
 const IDEMPOTENCY_KEY_RE = /^[\x21-\x7e]{8,128}$/
 const PROTOTYPE_POLLUTION_KEYS = new Set<string>(['__proto__', 'constructor', 'prototype'])
+const SAFE_SESSION_REF_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
+const MAX_REFERENCED_SESSIONS = 4
+const EXECUTION_MODES = new Set<HarnessExecutionMode>(['auto', 'fast', 'agent_runtime'])
+
+function validateAndSerializeReferencedSessions(
+  ids?: readonly string[],
+): readonly string[] | undefined {
+  if (!ids || ids.length === 0) return undefined
+  const unique: string[] = []
+  const seen = new Set<string>()
+  for (const raw of ids) {
+    const id = typeof raw === 'string' ? raw.trim() : ''
+    if (!id) continue
+    if (!SAFE_SESSION_REF_ID_RE.test(id)) {
+      throw new Error(`invalid_referenced_session_id: "${id}" does not match safe session ID pattern.`)
+    }
+    if (seen.has(id)) continue
+    seen.add(id)
+    unique.push(id)
+  }
+  if (unique.length === 0) return undefined
+  if (unique.length > MAX_REFERENCED_SESSIONS) {
+    throw new Error(
+      `referenced_sessions_limit_exceeded: at most ${MAX_REFERENCED_SESSIONS} unique referencedSessionIds are allowed (got ${unique.length}).`,
+    )
+  }
+  return unique
+}
+
+function validateExecutionMode(mode?: HarnessExecutionMode): HarnessExecutionMode | undefined {
+  if (mode === undefined) return undefined
+  if (!EXECUTION_MODES.has(mode)) {
+    throw new Error(
+      `invalid_execution_mode: "${String(mode)}" must be one of "auto", "fast", or "agent_runtime".`,
+    )
+  }
+  return mode
+}
 
 function utf8ByteLength(text: string): number {
   return new TextEncoder().encode(text).byteLength
@@ -628,6 +695,197 @@ function normalizeClientToolRequiredEvent(
     expires_at: expiresAt,
     resume_endpoint: resumeEndpoint,
     calls,
+  }
+}
+
+function normalizeApprovalRequiredEvent(
+  data: Record<string, unknown>,
+  fallbackRunId?: string,
+  fallbackSessionId?: string,
+): HarnessApprovalRequiredPayload | undefined {
+  const runId = readStringField(data, 'run_id', 'runId') ?? fallbackRunId ?? ''
+  const approvalId = readStringField(data, 'approval_id', 'approvalId', 'id') ?? ''
+  const toolName = readStringField(data, 'tool_name', 'toolName', 'tool') ?? ''
+  if (!runId || !approvalId || !toolName) return undefined
+  const sessionId = readStringField(data, 'session_id', 'sessionId') ?? fallbackSessionId
+  const summary = readStringField(data, 'summary', 'description', 'message')
+  const riskLevel = readStringField(data, 'risk_level', 'riskLevel')
+  const expiresAt = readStringField(data, 'expires_at', 'expiresAt')
+  const respondEndpoint = readStringField(data, 'respond_endpoint', 'respondEndpoint')
+    ?? `/api/dsh/v1/runs/${encodeURIComponent(runId)}/approvals/${encodeURIComponent(approvalId)}`
+  const args = isRecord(data.arguments)
+    ? (sanitizePlainValue(data.arguments) as Record<string, unknown>)
+    : undefined
+  return {
+    run_id: runId,
+    runId,
+    ...(sessionId ? { session_id: sessionId, sessionId } : {}),
+    approval_id: approvalId,
+    approvalId,
+    tool_name: toolName,
+    toolName,
+    ...(summary ? { summary } : {}),
+    ...(riskLevel ? { risk_level: riskLevel, riskLevel } : {}),
+    ...(args ? { arguments: args } : {}),
+    ...(expiresAt ? { expires_at: expiresAt, expiresAt } : {}),
+    respond_endpoint: respondEndpoint,
+    respondEndpoint,
+  }
+}
+
+function normalizeQuestionRequiredEvent(
+  data: Record<string, unknown>,
+  fallbackRunId?: string,
+  fallbackSessionId?: string,
+): HarnessQuestionRequiredPayload | undefined {
+  const runId = readStringField(data, 'run_id', 'runId') ?? fallbackRunId ?? ''
+  const requestId = readStringField(data, 'request_id', 'requestId', 'id') ?? ''
+  if (!runId || !requestId || !Array.isArray(data.questions)) return undefined
+  const sessionId = readStringField(data, 'session_id', 'sessionId') ?? fallbackSessionId
+  const title = readStringField(data, 'title')
+  const description = readStringField(data, 'description')
+  const expiresAt = readStringField(data, 'expires_at', 'expiresAt')
+  const respondEndpoint = readStringField(data, 'respond_endpoint', 'respondEndpoint')
+    ?? `/api/dsh/v1/runs/${encodeURIComponent(runId)}/questions/${encodeURIComponent(requestId)}`
+  const questions: HarnessQuestionItem[] = []
+  for (let idx = 0; idx < data.questions.length; idx += 1) {
+    const rawQ = data.questions[idx]
+    if (!isRecord(rawQ)) continue
+    const id = readStringField(rawQ, 'id') ?? `q_${idx + 1}`
+    const prompt = readStringField(rawQ, 'prompt', 'question', 'text')
+    if (!prompt) continue
+    const header = readStringField(rawQ, 'header', 'label')
+    const multiSelect = typeof rawQ.multi_select === 'boolean'
+      ? rawQ.multi_select
+      : (typeof rawQ.multiSelect === 'boolean' ? rawQ.multiSelect : undefined)
+    const allowFreeText = typeof rawQ.allow_free_text === 'boolean'
+      ? rawQ.allow_free_text
+      : (typeof rawQ.allowFreeText === 'boolean' ? rawQ.allowFreeText : undefined)
+    let options: HarnessQuestionOption[] | undefined
+    if (Array.isArray(rawQ.options)) {
+      const parsedOpts: HarnessQuestionOption[] = []
+      for (const rawOpt of rawQ.options) {
+        if (typeof rawOpt === 'string' && rawOpt.trim().length > 0) {
+          parsedOpts.push({ label: rawOpt.trim(), value: rawOpt.trim() })
+          continue
+        }
+        if (!isRecord(rawOpt)) continue
+        const label = readStringField(rawOpt, 'label', 'title', 'value', 'id')
+        if (!label) continue
+        const optId = readStringField(rawOpt, 'id')
+        const value = readStringField(rawOpt, 'value')
+        const optDesc = readStringField(rawOpt, 'description')
+        parsedOpts.push({
+          ...(optId ? { id: optId } : {}),
+          label,
+          ...(value ? { value } : {}),
+          ...(optDesc ? { description: optDesc } : {}),
+        })
+      }
+      if (parsedOpts.length > 0) options = parsedOpts
+    }
+    questions.push({
+      id,
+      prompt,
+      ...(header ? { header } : {}),
+      ...(multiSelect !== undefined ? { multi_select: multiSelect, multiSelect } : {}),
+      ...(allowFreeText !== undefined ? { allow_free_text: allowFreeText, allowFreeText } : {}),
+      ...(options ? { options } : {}),
+    })
+  }
+  if (questions.length === 0) return undefined
+  return {
+    run_id: runId,
+    runId,
+    ...(sessionId ? { session_id: sessionId, sessionId } : {}),
+    request_id: requestId,
+    requestId,
+    ...(title ? { title } : {}),
+    ...(description ? { description } : {}),
+    questions,
+    ...(expiresAt ? { expires_at: expiresAt, expiresAt } : {}),
+    respond_endpoint: respondEndpoint,
+    respondEndpoint,
+  }
+}
+
+function normalizeSubagentEvent(
+  eventType: 'started' | 'finished',
+  data: Record<string, unknown>,
+  fallbackRunId?: string,
+  fallbackSessionId?: string,
+): HarnessSubagentEventPayload | undefined {
+  const runId = readStringField(data, 'run_id', 'runId') ?? fallbackRunId ?? ''
+  const subagentId = readStringField(data, 'subagent_id', 'subagentId', 'id') ?? ''
+  if (!runId || !subagentId) return undefined
+  const sessionId = readStringField(data, 'session_id', 'sessionId') ?? fallbackSessionId
+  const role = readStringField(data, 'role')
+  const title = readStringField(data, 'title', 'name')
+  const task = readStringField(data, 'task', 'description')
+  const parentSubagentId = readStringField(data, 'parent_subagent_id', 'parentSubagentId')
+  const rawStatus = readStringField(data, 'status')
+  const status: HarnessSubagentEventPayload['status'] = eventType === 'started'
+    ? 'running'
+    : (rawStatus === 'failed' || rawStatus === 'cancelled' ? rawStatus : 'completed')
+  const summary = readStringField(data, 'summary', 'result')
+  const error = readStringField(data, 'error')
+  const durationRaw = data.duration_ms ?? data.durationMs
+  const durationMs = typeof durationRaw === 'number' && Number.isFinite(durationRaw) && durationRaw >= 0
+    ? durationRaw
+    : undefined
+  const startedAt = readStringField(data, 'started_at', 'startedAt')
+  const finishedAt = readStringField(data, 'finished_at', 'finishedAt')
+  return {
+    type: eventType,
+    run_id: runId,
+    runId,
+    ...(sessionId ? { session_id: sessionId, sessionId } : {}),
+    subagent_id: subagentId,
+    subagentId,
+    ...(role ? { role } : {}),
+    ...(title ? { title } : {}),
+    ...(task ? { task } : {}),
+    ...(parentSubagentId ? { parent_subagent_id: parentSubagentId, parentSubagentId } : {}),
+    status,
+    ...(summary ? { summary } : {}),
+    ...(error ? { error } : {}),
+    ...(durationMs !== undefined ? { duration_ms: durationMs, durationMs } : {}),
+    ...(startedAt ? { started_at: startedAt } : {}),
+    ...(finishedAt ? { finished_at: finishedAt } : {}),
+  }
+}
+
+function normalizeTeamTaskUpdatedEvent(
+  data: Record<string, unknown>,
+  fallbackRunId?: string,
+  fallbackSessionId?: string,
+): HarnessTeamTaskUpdatedPayload | undefined {
+  const runId = readStringField(data, 'run_id', 'runId') ?? fallbackRunId ?? ''
+  const taskId = readStringField(data, 'task_id', 'taskId', 'id') ?? ''
+  if (!runId || !taskId) return undefined
+  const sessionId = readStringField(data, 'session_id', 'sessionId') ?? fallbackSessionId
+  const teamId = readStringField(data, 'team_id', 'teamId')
+  const title = readStringField(data, 'title', 'name')
+  const assignee = readStringField(data, 'assignee', 'owner')
+  const status = readStringField(data, 'status') ?? 'in_progress'
+  const summary = readStringField(data, 'summary', 'message')
+  const progress = typeof data.progress === 'number' && Number.isFinite(data.progress)
+    ? data.progress
+    : undefined
+  const updatedAt = readStringField(data, 'updated_at', 'updatedAt')
+  return {
+    run_id: runId,
+    runId,
+    ...(sessionId ? { session_id: sessionId, sessionId } : {}),
+    ...(teamId ? { team_id: teamId, teamId } : {}),
+    task_id: taskId,
+    taskId,
+    ...(title ? { title } : {}),
+    ...(assignee ? { assignee } : {}),
+    status,
+    ...(summary ? { summary } : {}),
+    ...(progress !== undefined ? { progress } : {}),
+    ...(updatedAt ? { updated_at: updatedAt, updatedAt } : {}),
   }
 }
 
@@ -1103,6 +1361,7 @@ function normalizeSessionDetail(raw: unknown): HarnessSessionDetail | undefined 
   const agentPresetId = readStringField(raw, 'agent_preset_id', 'agentPresetId')
   const archived = typeof raw.archived === 'boolean' ? raw.archived : undefined
   const pinned = typeof raw.pinned === 'boolean' ? raw.pinned : undefined
+  const forkedFrom = readStringField(raw, 'forked_from', 'forkedFrom')
   return {
     session_id: sessionId,
     page_id: typeof raw.page_id === 'string' ? raw.page_id : '',
@@ -1111,6 +1370,7 @@ function normalizeSessionDetail(raw: unknown): HarnessSessionDetail | undefined 
     title: typeof raw.title === 'string' ? raw.title : sessionId,
     ...(archived !== undefined ? { archived } : {}),
     ...(pinned !== undefined ? { pinned } : {}),
+    ...(forkedFrom ? { forked_from: forkedFrom, forkedFrom } : {}),
     messages,
     memory_summary_zh: typeof raw.memory_summary_zh === 'string' ? raw.memory_summary_zh : '',
     turn_count: typeof raw.turn_count === 'number' ? raw.turn_count : 0,
@@ -1290,6 +1550,11 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
     readonly onToolResult?: (trace: HarnessToolTrace) => void
     readonly onProposal?: (proposal: HarnessProposal) => void
     readonly onClientToolRequired?: (event: HarnessClientToolRequiredEvent) => void
+    readonly onApprovalRequired?: (payload: HarnessApprovalRequiredPayload) => void
+    readonly onQuestionRequired?: (payload: HarnessQuestionRequiredPayload) => void
+    readonly onSubagentStarted?: (payload: HarnessSubagentEventPayload) => void
+    readonly onSubagentFinished?: (payload: HarnessSubagentEventPayload) => void
+    readonly onTeamTaskUpdated?: (payload: HarnessTeamTaskUpdatedPayload) => void
   }): Promise<StreamResult> => {
     const fetchFn = resolveFetch()
     const resolvedHeaders = await buildHeaders(opts.headers, opts.appId, 'text/event-stream', true)
@@ -1326,6 +1591,16 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
     let pendingClientTools: HarnessClientToolRequiredEvent | undefined
     let clientToolRounds: number | undefined
     let streamError: string | undefined
+    const approvalRequests: HarnessApprovalRequiredPayload[] = []
+    const questionRequests: HarnessQuestionRequiredPayload[] = []
+    const subagentEvents: HarnessSubagentEventPayload[] = []
+    const teamTaskEvents: HarnessTeamTaskUpdatedPayload[] = []
+    const requestedExecutionMode = typeof opts.payload.execution_mode === 'string'
+      ? (opts.payload.execution_mode as HarnessExecutionMode)
+      : undefined
+    const requestedAgentTeamEnabled = typeof opts.payload.agent_team_enabled === 'boolean'
+      ? opts.payload.agent_team_enabled
+      : undefined
 
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
     if (!contentType.includes('text/event-stream')) {
@@ -1432,6 +1707,51 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
           }
           break
         }
+        case 'approval.required': {
+          const parsedApproval = normalizeApprovalRequiredEvent(data, runId, opts.sessionId)
+          if (parsedApproval) {
+            if (!runId) runId = parsedApproval.run_id
+            approvalRequests.push(parsedApproval)
+            opts.onApprovalRequired?.(parsedApproval)
+          }
+          break
+        }
+        case 'question.required': {
+          const parsedQuestion = normalizeQuestionRequiredEvent(data, runId, opts.sessionId)
+          if (parsedQuestion) {
+            if (!runId) runId = parsedQuestion.run_id
+            questionRequests.push(parsedQuestion)
+            opts.onQuestionRequired?.(parsedQuestion)
+          }
+          break
+        }
+        case 'subagent.started': {
+          const parsedSub = normalizeSubagentEvent('started', data, runId, opts.sessionId)
+          if (parsedSub) {
+            if (!runId) runId = parsedSub.run_id
+            subagentEvents.push(parsedSub)
+            opts.onSubagentStarted?.(parsedSub)
+          }
+          break
+        }
+        case 'subagent.finished': {
+          const parsedSub = normalizeSubagentEvent('finished', data, runId, opts.sessionId)
+          if (parsedSub) {
+            if (!runId) runId = parsedSub.run_id
+            subagentEvents.push(parsedSub)
+            opts.onSubagentFinished?.(parsedSub)
+          }
+          break
+        }
+        case 'team.task.updated': {
+          const parsedTask = normalizeTeamTaskUpdatedEvent(data, runId, opts.sessionId)
+          if (parsedTask) {
+            if (!runId) runId = parsedTask.run_id
+            teamTaskEvents.push(parsedTask)
+            opts.onTeamTaskUpdated?.(parsedTask)
+          }
+          break
+        }
         case 'proposal.ready': {
           const parsedProposal = normalizeProposal(data.proposal ?? data)
           if (parsedProposal) {
@@ -1478,6 +1798,24 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       throw new Error(streamError)
     }
 
+    const hasDualTrackTelemetry =
+      requestedExecutionMode !== undefined
+      || requestedAgentTeamEnabled !== undefined
+      || approvalRequests.length > 0
+      || questionRequests.length > 0
+      || subagentEvents.length > 0
+      || teamTaskEvents.length > 0
+    const dualTrack: HarnessDualTrackTelemetry | undefined = hasDualTrackTelemetry
+      ? {
+        ...(requestedExecutionMode !== undefined ? { executionMode: requestedExecutionMode } : {}),
+        ...(requestedAgentTeamEnabled !== undefined ? { agentTeamEnabled: requestedAgentTeamEnabled } : {}),
+        approvalRequests,
+        questionRequests,
+        subagents: subagentEvents,
+        teamTasks: teamTaskEvents,
+      }
+      : undefined
+
     const finalText = accumulatedText.length > 0 ? accumulatedText : doneReplyText
     return {
       ok: !cancelled && !streamError,
@@ -1496,6 +1834,7 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       toolTraces: [...traceMap.values()],
       ...(proposal ? { proposal } : {}),
       ...(session ? { session } : {}),
+      ...(dualTrack ? { dualTrack } : {}),
       events,
     }
   }
@@ -1610,6 +1949,60 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       )
     },
 
+    async forkSession(
+      sessionId: string,
+      forkOptions: HarnessForkSessionOptions = {},
+    ): Promise<HarnessForkSessionResult> {
+      assertSafeBrowserHeaders(forkOptions.headers)
+      const sid = String(sessionId ?? '').trim()
+      if (!sid) {
+        throw new Error('invalid_request: forkSession requires a non-empty sessionId.')
+      }
+      const upToMessageId = forkOptions.up_to_message_id ?? forkOptions.upToMessageId
+      const copyMemorySummary = forkOptions.copy_memory_summary ?? forkOptions.copyMemorySummary
+      const effectiveAppId = forkOptions.appId?.trim() || defaultAppId
+      const body: Record<string, unknown> = {
+        ...(forkOptions.title?.trim() ? { title: forkOptions.title.trim() } : {}),
+        ...(upToMessageId?.trim() ? { up_to_message_id: upToMessageId.trim() } : {}),
+        ...(typeof copyMemorySummary === 'boolean' ? { copy_memory_summary: copyMemorySummary } : {}),
+        ...(effectiveAppId ? { app_id: effectiveAppId } : {}),
+      }
+      const raw = await requestJson<Record<string, unknown>>(
+        `/sessions/${encodeURIComponent(sid)}/fork`,
+        {
+          method: 'POST',
+          body,
+          ...(effectiveAppId ? { appId: effectiveAppId } : {}),
+          ...(forkOptions.headers ? { headers: forkOptions.headers } : {}),
+          ...(forkOptions.signal ? { signal: forkOptions.signal } : {}),
+        },
+      )
+      const newSessionId = readStringField(raw, 'session_id', 'sessionId') ?? ''
+      const forkedFrom = readStringField(raw, 'forked_from', 'forkedFrom') ?? sid
+      const title = readStringField(raw, 'title')
+      const copiedMessages = typeof raw.copied_messages === 'number'
+        ? raw.copied_messages
+        : (typeof raw.copiedMessages === 'number' ? raw.copiedMessages : undefined)
+      const parsedSession = normalizeSessionDetail(raw.session)
+      const summary = isRecord(raw.summary)
+        ? ({
+          ...raw.summary,
+          ...(forkedFrom ? { forked_from: forkedFrom, forkedFrom } : {}),
+        } as unknown as HarnessSessionSummary)
+        : undefined
+      return {
+        ok: raw.ok !== false,
+        session_id: newSessionId,
+        sessionId: newSessionId,
+        forked_from: forkedFrom,
+        forkedFrom,
+        ...(title ? { title } : {}),
+        ...(copiedMessages !== undefined ? { copied_messages: copiedMessages } : {}),
+        ...(summary ? { summary } : {}),
+        ...(parsedSession ? { session: parsedSession } : {}),
+      }
+    },
+
     async deleteSession(sessionId: string): Promise<HarnessDeleteSessionResponse> {
       return await requestJson<HarnessDeleteSessionResponse>(
         `/sessions/${encodeURIComponent(sessionId)}`,
@@ -1622,6 +2015,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       const wireAttachments = validateAttachmentsOrThrow(params.attachments)
       const wireClientTools = validateAndSerializeClientTools(params.clientTools)
       const wireClientToolPolicy = validateAndSerializeClientToolPolicy(params.clientToolPolicy)
+      const wireReferencedSessions = validateAndSerializeReferencedSessions(params.referencedSessionIds)
+      const wireExecutionMode = validateExecutionMode(params.executionMode)
       const activeContext = await resolveContext(params.activeAppContext)
       const wireContext = serializeActiveAppContext(activeContext)
       const wireScopeContext = await resolveScopeContext(params.scopeContext)
@@ -1648,6 +2043,11 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(wireAttachments ? { attachments: wireAttachments } : {}),
         ...(wireClientTools ? { client_tools: wireClientTools } : {}),
         ...(wireClientToolPolicy ? { client_tool_policy: wireClientToolPolicy } : {}),
+        ...(wireReferencedSessions ? { referenced_session_ids: wireReferencedSessions } : {}),
+        ...(wireExecutionMode ? { execution_mode: wireExecutionMode } : {}),
+        ...(typeof params.agentTeamEnabled === 'boolean'
+          ? { agent_team_enabled: params.agentTeamEnabled }
+          : {}),
       }
 
       return await executeStreamRequest({
@@ -1663,6 +2063,11 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(params.onToolResult ? { onToolResult: params.onToolResult } : {}),
         ...(params.onProposal ? { onProposal: params.onProposal } : {}),
         ...(params.onClientToolRequired ? { onClientToolRequired: params.onClientToolRequired } : {}),
+        ...(params.onApprovalRequired ? { onApprovalRequired: params.onApprovalRequired } : {}),
+        ...(params.onQuestionRequired ? { onQuestionRequired: params.onQuestionRequired } : {}),
+        ...(params.onSubagentStarted ? { onSubagentStarted: params.onSubagentStarted } : {}),
+        ...(params.onSubagentFinished ? { onSubagentFinished: params.onSubagentFinished } : {}),
+        ...(params.onTeamTaskUpdated ? { onTeamTaskUpdated: params.onTeamTaskUpdated } : {}),
       })
     },
 
@@ -1675,6 +2080,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       const wireAttachments = validateAttachmentsOrThrow(params.attachments)
       const wireClientTools = validateAndSerializeClientTools(params.clientTools)
       const wireClientToolPolicy = validateAndSerializeClientToolPolicy(params.clientToolPolicy)
+      const wireReferencedSessions = validateAndSerializeReferencedSessions(params.referencedSessionIds)
+      const wireExecutionMode = validateExecutionMode(params.executionMode)
       const activeContext = await resolveContext(params.activeAppContext)
       const wireContext = serializeActiveAppContext(activeContext)
       const wireScopeContext = await resolveScopeContext(params.scopeContext)
@@ -1705,6 +2112,11 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(wireAttachments ? { attachments: wireAttachments } : {}),
         ...(wireClientTools ? { client_tools: wireClientTools } : {}),
         ...(wireClientToolPolicy ? { client_tool_policy: wireClientToolPolicy } : {}),
+        ...(wireReferencedSessions ? { referenced_session_ids: wireReferencedSessions } : {}),
+        ...(wireExecutionMode ? { execution_mode: wireExecutionMode } : {}),
+        ...(typeof params.agentTeamEnabled === 'boolean'
+          ? { agent_team_enabled: params.agentTeamEnabled }
+          : {}),
       }
 
       return await executeStreamRequest({
@@ -1720,6 +2132,11 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(params.onToolResult ? { onToolResult: params.onToolResult } : {}),
         ...(params.onProposal ? { onProposal: params.onProposal } : {}),
         ...(params.onClientToolRequired ? { onClientToolRequired: params.onClientToolRequired } : {}),
+        ...(params.onApprovalRequired ? { onApprovalRequired: params.onApprovalRequired } : {}),
+        ...(params.onQuestionRequired ? { onQuestionRequired: params.onQuestionRequired } : {}),
+        ...(params.onSubagentStarted ? { onSubagentStarted: params.onSubagentStarted } : {}),
+        ...(params.onSubagentFinished ? { onSubagentFinished: params.onSubagentFinished } : {}),
+        ...(params.onTeamTaskUpdated ? { onTeamTaskUpdated: params.onTeamTaskUpdated } : {}),
       })
     },
 
@@ -1750,7 +2167,81 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(params.onToolResult ? { onToolResult: params.onToolResult } : {}),
         ...(params.onProposal ? { onProposal: params.onProposal } : {}),
         ...(params.onClientToolRequired ? { onClientToolRequired: params.onClientToolRequired } : {}),
+        ...(params.onApprovalRequired ? { onApprovalRequired: params.onApprovalRequired } : {}),
+        ...(params.onQuestionRequired ? { onQuestionRequired: params.onQuestionRequired } : {}),
+        ...(params.onSubagentStarted ? { onSubagentStarted: params.onSubagentStarted } : {}),
+        ...(params.onSubagentFinished ? { onSubagentFinished: params.onSubagentFinished } : {}),
+        ...(params.onTeamTaskUpdated ? { onTeamTaskUpdated: params.onTeamTaskUpdated } : {}),
       })
+    },
+
+    async respondToApproval(
+      runId: string,
+      approvalId: string,
+      input: HarnessApprovalDecisionInput,
+    ): Promise<HarnessApprovalDecisionResponse> {
+      assertSafeBrowserHeaders(input.headers)
+      const cleanRunId = String(runId ?? '').trim()
+      const cleanApprovalId = String(approvalId ?? '').trim()
+      if (!cleanRunId || !cleanApprovalId) {
+        throw new Error('invalid_request: respondToApproval requires non-empty runId and approvalId.')
+      }
+      const sessionId = input.session_id ?? input.sessionId
+      const body: Record<string, unknown> = {
+        outcome: input.outcome,
+        ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
+        ...(sessionId?.trim() ? { session_id: sessionId.trim() } : {}),
+      }
+      const raw = await requestJson<Record<string, unknown>>(
+        `/runs/${encodeURIComponent(cleanRunId)}/approvals/${encodeURIComponent(cleanApprovalId)}`,
+        {
+          method: 'POST',
+          body,
+          ...(input.headers ? { headers: input.headers } : {}),
+          ...(input.signal ? { signal: input.signal } : {}),
+        },
+      )
+      return {
+        ok: raw.ok !== false,
+        run_id: readStringField(raw, 'run_id', 'runId') ?? cleanRunId,
+        approval_id: readStringField(raw, 'approval_id', 'approvalId') ?? cleanApprovalId,
+        outcome: readStringField(raw, 'outcome') ?? input.outcome,
+        ...(readStringField(raw, 'status') ? { status: readStringField(raw, 'status') } : {}),
+      }
+    },
+
+    async respondToQuestion(
+      runId: string,
+      requestId: string,
+      input: HarnessQuestionResponseInput,
+    ): Promise<HarnessQuestionResponseResult> {
+      assertSafeBrowserHeaders(input.headers)
+      const cleanRunId = String(runId ?? '').trim()
+      const cleanRequestId = String(requestId ?? '').trim()
+      if (!cleanRunId || !cleanRequestId) {
+        throw new Error('invalid_request: respondToQuestion requires non-empty runId and requestId.')
+      }
+      const sessionId = input.session_id ?? input.sessionId
+      const body: Record<string, unknown> = {
+        ...(input.answers !== undefined ? { answers: input.answers } : {}),
+        ...(typeof input.cancelled === 'boolean' ? { cancelled: input.cancelled } : {}),
+        ...(sessionId?.trim() ? { session_id: sessionId.trim() } : {}),
+      }
+      const raw = await requestJson<Record<string, unknown>>(
+        `/runs/${encodeURIComponent(cleanRunId)}/questions/${encodeURIComponent(cleanRequestId)}`,
+        {
+          method: 'POST',
+          body,
+          ...(input.headers ? { headers: input.headers } : {}),
+          ...(input.signal ? { signal: input.signal } : {}),
+        },
+      )
+      return {
+        ok: raw.ok !== false,
+        run_id: readStringField(raw, 'run_id', 'runId') ?? cleanRunId,
+        request_id: readStringField(raw, 'request_id', 'requestId') ?? cleanRequestId,
+        ...(readStringField(raw, 'status') ? { status: readStringField(raw, 'status') } : {}),
+      }
     },
 
     async cancelRun(runId: string, reason?: string): Promise<HarnessCancelResponse> {
@@ -2114,6 +2605,9 @@ export function createHarnessSessionController(
             ...(opts.attachments ? { attachments: opts.attachments } : {}),
             ...(opts.clientTools ? { clientTools: opts.clientTools } : {}),
             ...(opts.clientToolPolicy ? { clientToolPolicy: opts.clientToolPolicy } : {}),
+            ...(opts.referencedSessionIds ? { referencedSessionIds: opts.referencedSessionIds } : {}),
+            ...(opts.executionMode ? { executionMode: opts.executionMode } : {}),
+            ...(typeof opts.agentTeamEnabled === 'boolean' ? { agentTeamEnabled: opts.agentTeamEnabled } : {}),
             signal: controller.signal,
             onEvent,
             onDelta,
@@ -2121,6 +2615,11 @@ export function createHarnessSessionController(
             onToolResult: onToolUpdate,
             onProposal,
             onClientToolRequired,
+            ...(opts.onApprovalRequired ? { onApprovalRequired: opts.onApprovalRequired } : {}),
+            ...(opts.onQuestionRequired ? { onQuestionRequired: opts.onQuestionRequired } : {}),
+            ...(opts.onSubagentStarted ? { onSubagentStarted: opts.onSubagentStarted } : {}),
+            ...(opts.onSubagentFinished ? { onSubagentFinished: opts.onSubagentFinished } : {}),
+            ...(opts.onTeamTaskUpdated ? { onTeamTaskUpdated: opts.onTeamTaskUpdated } : {}),
           })
           : await client.streamChat({
             sessionId: state.sessionId,
@@ -2137,6 +2636,9 @@ export function createHarnessSessionController(
             ...(opts.attachments ? { attachments: opts.attachments } : {}),
             ...(opts.clientTools ? { clientTools: opts.clientTools } : {}),
             ...(opts.clientToolPolicy ? { clientToolPolicy: opts.clientToolPolicy } : {}),
+            ...(opts.referencedSessionIds ? { referencedSessionIds: opts.referencedSessionIds } : {}),
+            ...(opts.executionMode ? { executionMode: opts.executionMode } : {}),
+            ...(typeof opts.agentTeamEnabled === 'boolean' ? { agentTeamEnabled: opts.agentTeamEnabled } : {}),
             signal: controller.signal,
             onEvent,
             onDelta,
@@ -2144,6 +2646,11 @@ export function createHarnessSessionController(
             onToolResult: onToolUpdate,
             onProposal,
             onClientToolRequired,
+            ...(opts.onApprovalRequired ? { onApprovalRequired: opts.onApprovalRequired } : {}),
+            ...(opts.onQuestionRequired ? { onQuestionRequired: opts.onQuestionRequired } : {}),
+            ...(opts.onSubagentStarted ? { onSubagentStarted: opts.onSubagentStarted } : {}),
+            ...(opts.onSubagentFinished ? { onSubagentFinished: opts.onSubagentFinished } : {}),
+            ...(opts.onTeamTaskUpdated ? { onTeamTaskUpdated: opts.onTeamTaskUpdated } : {}),
           })
 
         if (activeAbortController === controller) {

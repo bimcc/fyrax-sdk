@@ -1602,4 +1602,527 @@ describe('@fyraopen/ai-chat-vue', () => {
       mounted.unmount();
     }
   });
+
+  it('20. Wave 103 FyraAiChatBox: Copy Session ID (sidebar + header + execCommand fallback), pinned & forkedFrom display', async () => {
+    const copiedIds: string[] = [];
+    const origClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeTextMock = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: writeTextMock },
+    });
+
+    const sessions = ref<ChatSessionItem[]>([
+      {
+        id: 'sess_primary_2026_01',
+        title: '主方案评审',
+        pinned: true,
+        messageCount: 6,
+      },
+      {
+        id: 'sess_fork_2026_02',
+        title: '分支探索 B',
+        forkedFrom: 'sess_primary_2026_01',
+        messageCount: 4,
+      },
+    ]);
+
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: 'full',
+        showModelPill: false,
+        showSessionSidebar: true,
+        allowCopySessionId: true,
+        sessions: sessions.value,
+        activeSessionId: 'sess_primary_2026_01',
+        'onCopy-session-id': (sid: string) => copiedIds.push(sid),
+      }),
+    );
+
+    try {
+      await flush();
+
+      // Verify pinned & forkedFrom badges preserved in sidebar
+      const row1 = mounted.el.querySelector('[data-chatbox-session-item="sess_primary_2026_01"]');
+      const row2 = mounted.el.querySelector('[data-chatbox-session-item="sess_fork_2026_02"]');
+      expect(row1?.querySelector('.fyra-cb-session-pin')).not.toBeNull();
+      expect(row2?.querySelector('.fyra-cb-session-fork-badge')?.textContent).toContain('分支');
+
+      // 1. Click sidebar copy button -> uses navigator.clipboard.writeText & shows ✓ 已复制
+      const sidebarCopyBtn = mounted.el.querySelector(
+        '[data-chatbox-copy-session-id="sess_fork_2026_02"]',
+      ) as HTMLButtonElement | null;
+      expect(sidebarCopyBtn).not.toBeNull();
+      sidebarCopyBtn?.click();
+      await flush();
+      expect(writeTextMock).toHaveBeenCalledWith('sess_fork_2026_02');
+      expect(copiedIds).toEqual(['sess_fork_2026_02']);
+      expect(sidebarCopyBtn?.textContent).toContain('✓ 已复制');
+
+      // 2. Simulate missing/failing navigator.clipboard -> fallback to hidden textarea + document.execCommand('copy')
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: vi.fn(async () => {
+            throw new Error('Clipboard blocked');
+          }),
+        },
+      });
+      const origExecCommand = document.execCommand;
+      const execCommandSpy = vi.fn(() => true);
+      document.execCommand = execCommandSpy;
+
+      try {
+        const headerCopyBtn = mounted.el.querySelector(
+          '[data-chatbox-header-copy-session-id="sess_primary_2026_01"]',
+        ) as HTMLButtonElement | null;
+        expect(headerCopyBtn).not.toBeNull();
+        headerCopyBtn?.click();
+        await flush();
+        expect(execCommandSpy).toHaveBeenCalledWith('copy');
+        expect(copiedIds).toEqual(['sess_fork_2026_02', 'sess_primary_2026_01']);
+        expect(headerCopyBtn?.textContent).toContain('✓ 已复制');
+      } finally {
+        document.execCommand = origExecCommand;
+      }
+    } finally {
+      if (origClipboard) {
+        Object.defineProperty(navigator, 'clipboard', origClipboard);
+      } else {
+        delete (navigator as unknown as Record<string, unknown>).clipboard;
+      }
+      mounted.unmount();
+    }
+  });
+
+  it('21. Wave 103 FyraHarnessChat: managed forkSession switches to forked branch, loads history & refreshes list', async () => {
+    const forkedEmits: string[] = [];
+    const sessionChanges: string[] = [];
+    let hasForked = false;
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+
+      if (method === 'GET' && url.includes('/sessions?')) {
+        const list = [
+          {
+            session_id: 'sess-origin-1',
+            title: '原始方案讨论',
+            pinned: true,
+            turn_count: 1,
+            message_count: 2,
+          },
+          ...(hasForked
+            ? [
+                {
+                  session_id: 'sess-forked-9',
+                  title: '原始方案讨论（分支）',
+                  forked_from: 'sess-origin-1',
+                  turn_count: 1,
+                  message_count: 2,
+                },
+              ]
+            : []),
+        ];
+        return new Response(JSON.stringify({ sessions: list }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (method === 'POST' && url.endsWith('/sessions/sess-origin-1/fork')) {
+        hasForked = true;
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            session_id: 'sess-forked-9',
+            forked_from: 'sess-origin-1',
+            title: '原始方案讨论（分支）',
+            copied_messages: 2,
+            summary: {
+              session_id: 'sess-forked-9',
+              title: '原始方案讨论（分支）',
+              forked_from: 'sess-origin-1',
+              turn_count: 1,
+              message_count: 2,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (method === 'GET' && url.endsWith('/sessions/sess-forked-9')) {
+        return new Response(
+          JSON.stringify({
+            session: {
+              session_id: 'sess-forked-9',
+              title: '原始方案讨论（分支）',
+              forked_from: 'sess-origin-1',
+              turn_count: 1,
+              messages: [
+                { id: 'fm1', role: 'user', content: '对比两种结构方案' },
+                { id: 'fm2', role: 'assistant', content: '已载入分支会话的历史结论。' },
+              ],
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      return new Response('{}', { status: 404 });
+    });
+
+    const client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    const harnessRef = ref<InstanceType<typeof FyraHarnessChat> | null>(null);
+
+    const mounted = mountVue(() =>
+      h(FyraHarnessChat, {
+        ref: harnessRef,
+        client,
+        appId: 'fyrax-web',
+        sessionId: 'sess-origin-1',
+        mode: 'full',
+        showSessionSidebar: true,
+        allowForkSession: true,
+        'onFork-session': (sid: string) => forkedEmits.push(sid),
+        'onSession-change': (sid: string) => sessionChanges.push(sid),
+      }),
+    );
+
+    try {
+      await flush(8);
+      const forkBtn = mounted.el.querySelector(
+        '[data-chatbox-fork-session="sess-origin-1"]',
+      ) as HTMLButtonElement | null;
+      expect(forkBtn).not.toBeNull();
+      forkBtn?.click();
+      await flush(10);
+
+      expect(forkedEmits).toEqual(['sess-origin-1']);
+      expect(sessionChanges).toContain('sess-forked-9');
+      expect(harnessRef.value?.getSessionId()).toBe('sess-forked-9');
+      expect(mounted.el.textContent).toContain('已载入分支会话的历史结论。');
+      expect(mounted.el.querySelector('[data-chatbox-session-item="sess-forked-9"]')).not.toBeNull();
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('22. Wave 103 Cross-Session @ Picker, manual paste ID, chip removal, and referenced_session_ids wire payload', async () => {
+    const chatBodies: Array<Record<string, unknown>> = [];
+    const refUpdates: string[][] = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/chat') && typeof init?.body === 'string') {
+        chatBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+        return new Response(
+          createSseStream([
+            'event: run.started\ndata: {"run_id":"run-ref-1","session_id":"sess-active"}\n\n',
+            'event: tool.result\ndata: {"tool_name":"session_reference_read","call_id":"cr1","ok":true,"summary":"已读取跨会话上下文"}\n\n',
+            'event: delta\ndata: {"delta":"已综合两个引用会话给出结论。"}\n\n',
+            'event: run.completed\ndata: {"run_id":"run-ref-1","session_id":"sess-active"}\n\n',
+          ]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    const sessions: ChatSessionItem[] = [
+      { id: 'sess-active', title: '当前活跃会话' },
+      { id: 'sess-budget-01', title: '预算评审会话' },
+      { id: 'sess-clash-02', title: '碰撞检查会话' },
+    ];
+
+    const mounted = mountVue(() =>
+      h(FyraHarnessChat, {
+        client,
+        appId: 'fyrax-web',
+        sessionId: 'sess-active',
+        mode: 'full',
+        showSessionSidebar: true,
+        sessions,
+        allowSessionReferences: true,
+        'onUpdate:referenced-session-ids': (ids: string[]) => refUpdates.push(ids),
+      }),
+    );
+
+    try {
+      await flush(6);
+
+      // 1. Open @ picker popover
+      const trigger = mounted.el.querySelector('[data-chatbox-ref-trigger="true"]') as HTMLButtonElement | null;
+      expect(trigger).not.toBeNull();
+      trigger?.click();
+      await flush();
+
+      const picker = mounted.el.querySelector('[data-chatbox-ref-picker="true"]');
+      expect(picker).not.toBeNull();
+      // Active session must be excluded from pickable list
+      expect(picker?.querySelector('[data-chatbox-ref-option="sess-active"]')).toBeNull();
+
+      // 2. Pick sess-budget-01 from list
+      (picker?.querySelector('[data-chatbox-ref-option="sess-budget-01"]') as HTMLButtonElement | null)?.click();
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-ref-chip="sess-budget-01"]')).not.toBeNull();
+
+      // 3. Paste a copied Session ID manually and click 添加
+      const refInput = picker?.querySelector('[data-chatbox-ref-input="true"]') as HTMLInputElement | null;
+      expect(refInput).not.toBeNull();
+      refInput!.value = 'sess_pasted_ext_99';
+      refInput!.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+      (picker?.querySelector('[data-chatbox-ref-add="true"]') as HTMLButtonElement | null)?.click();
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-ref-chip="sess_pasted_ext_99"]')).not.toBeNull();
+
+      // 4. Also pick sess-clash-02 then remove it via × chip button
+      (picker?.querySelector('[data-chatbox-ref-option="sess-clash-02"]') as HTMLButtonElement | null)?.click();
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-ref-chip="sess-clash-02"]')).not.toBeNull();
+      (mounted.el.querySelector('[data-chatbox-ref-remove="sess-clash-02"]') as HTMLButtonElement | null)?.click();
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-ref-chip="sess-clash-02"]')).toBeNull();
+
+      // 5. Send prompt and verify referenced_session_ids wire payload
+      const textarea = mounted.el.querySelector('[data-chatbox-input="true"]') as HTMLTextAreaElement | null;
+      textarea!.value = '综合已引用会话给出汇总';
+      textarea!.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+      (mounted.el.querySelector('[data-chatbox-submit="true"]') as HTMLButtonElement | null)?.click();
+      await flush(10);
+
+      expect(chatBodies).toHaveLength(1);
+      expect(chatBodies[0]?.referenced_session_ids).toEqual(['sess-budget-01', 'sess_pasted_ext_99']);
+      expect(refUpdates[refUpdates.length - 1]).toEqual(['sess-budget-01', 'sess_pasted_ext_99']);
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('23. Wave 103 Dual-Track runtime controls (快问/智能体 & 团队协作 toggle) forward execution_mode & agent_team_enabled', async () => {
+    const chatBodies: Array<Record<string, unknown>> = [];
+    const modeChanges: string[] = [];
+    const teamChanges: boolean[] = [];
+
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (typeof init?.body === 'string') {
+        chatBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      }
+      return new Response(
+        createSseStream([
+          'event: run.started\ndata: {"run_id":"run-mode-1","session_id":"sess-mode"}\n\n',
+          'event: delta\ndata: {"delta":"已按所选模式执行。"}\n\n',
+          'event: run.completed\ndata: {"run_id":"run-mode-1","session_id":"sess-mode"}\n\n',
+        ]),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+      );
+    });
+
+    const client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    const harnessRef = ref<InstanceType<typeof FyraHarnessChat> | null>(null);
+
+    const mounted = mountVue(() =>
+      h(FyraHarnessChat, {
+        ref: harnessRef,
+        client,
+        sessionId: 'sess-mode',
+        mode: 'full',
+        showRuntimeControls: true,
+        'onUpdate:execution-mode': (m: string) => modeChanges.push(m),
+        'onUpdate:agent-team-enabled': (enabled: boolean) => teamChanges.push(enabled),
+      }),
+    );
+
+    try {
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-runtime-controls="true"]')).not.toBeNull();
+
+      // Select 智能体 + enable 团队协作
+      (mounted.el.querySelector('[data-chatbox-mode-option="agent_runtime"]') as HTMLButtonElement | null)?.click();
+      (mounted.el.querySelector('[data-chatbox-team-toggle="true"]') as HTMLButtonElement | null)?.click();
+      await flush();
+
+      expect(modeChanges).toEqual(['agent_runtime']);
+      expect(teamChanges).toEqual([true]);
+
+      await harnessRef.value?.sendPrompt('开启团队协作审查');
+      await flush(8);
+      expect(chatBodies[0]?.execution_mode).toBe('agent_runtime');
+      expect(chatBodies[0]?.agent_team_enabled).toBe(true);
+
+      // Switch to 快问 + disable 团队协作
+      (mounted.el.querySelector('[data-chatbox-mode-option="fast"]') as HTMLButtonElement | null)?.click();
+      (mounted.el.querySelector('[data-chatbox-team-toggle="true"]') as HTMLButtonElement | null)?.click();
+      await flush();
+
+      await harnessRef.value?.sendPrompt('快速问答');
+      await flush(8);
+      expect(chatBodies[1]?.execution_mode).toBe('fast');
+      expect(chatBodies[1]?.agent_team_enabled).toBe(false);
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('24. Wave 103 HITL Approval & Question cards auto-POST decisions and Subagent/Team activity strip renders live SSE updates', async () => {
+    const hitlPosts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const emittedApprovals: unknown[] = [];
+    const emittedQuestions: unknown[] = [];
+    const emittedSubagents: unknown[] = [];
+    const emittedTasks: unknown[] = [];
+
+    let releaseAfterApproval!: () => void;
+    const approvalGate = new Promise<void>((r) => {
+      releaseAfterApproval = r;
+    });
+    let releaseAfterQuestion!: () => void;
+    const questionGate = new Promise<void>((r) => {
+      releaseAfterQuestion = r;
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+
+      if (url.endsWith('/runs/run-hitl-1/approvals/appr-1')) {
+        hitlPosts.push({ url, body });
+        releaseAfterApproval();
+        return new Response(JSON.stringify({ ok: true, status: 'resolved' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (url.endsWith('/runs/run-hitl-1/questions/qreq-1')) {
+        hitlPosts.push({ url, body });
+        releaseAfterQuestion();
+        return new Response(JSON.stringify({ ok: true, status: 'answered' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (url.endsWith('/sessions/sess-hitl/chat')) {
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            controller.enqueue(
+              encoder.encode(
+                'event: run.started\ndata: {"run_id":"run-hitl-1","session_id":"sess-hitl"}\n\n' +
+                  'event: subagent.started\ndata: {"run_id":"run-hitl-1","subagent_id":"sub-qa","role":"质量校验员","task":"检查打包结果"}\n\n' +
+                  'event: team.task.updated\ndata: {"run_id":"run-hitl-1","task_id":"task-qa","title":"执行构建校验","assignee":"质量校验员","status":"in_progress","progress":40}\n\n' +
+                  'event: approval.required\ndata: {"run_id":"run-hitl-1","approval_id":"appr-1","tool_name":"shell_exec","summary":"执行构建测试","risk_level":"medium"}\n\n',
+              ),
+            );
+            await approvalGate;
+            controller.enqueue(
+              encoder.encode(
+                'event: question.required\ndata: {"run_id":"run-hitl-1","request_id":"qreq-1","title":"确认目标环境","questions":[{"id":"q_env","prompt":"选择环境","options":[{"id":"staging","label":"预发环境","value":"staging"},{"id":"prod","label":"生产环境","value":"prod"}]}]}\n\n',
+              ),
+            );
+            await questionGate;
+            controller.enqueue(
+              encoder.encode(
+                'event: team.task.updated\ndata: {"run_id":"run-hitl-1","task_id":"task-qa","status":"completed","progress":100,"summary":"全部通过"}\n\n' +
+                  'event: subagent.finished\ndata: {"run_id":"run-hitl-1","subagent_id":"sub-qa","status":"completed","summary":"校验零告警"}\n\n' +
+                  'event: delta\ndata: {"delta":"审批与澄清已完成，全部检查通过。"}\n\n' +
+                  'event: run.completed\ndata: {"run_id":"run-hitl-1","session_id":"sess-hitl"}\n\n',
+              ),
+            );
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+
+      return new Response('{}', { status: 404 });
+    });
+
+    const client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    const harnessRef = ref<InstanceType<typeof FyraHarnessChat> | null>(null);
+
+    const mounted = mountVue(() =>
+      h(FyraHarnessChat, {
+        ref: harnessRef,
+        client,
+        sessionId: 'sess-hitl',
+        mode: 'full',
+        'onApproval-required': (p: unknown) => emittedApprovals.push(p),
+        'onQuestion-required': (q: unknown) => emittedQuestions.push(q),
+        'onSubagent-event': (s: unknown) => emittedSubagents.push(s),
+        'onTeam-task-updated': (t: unknown) => emittedTasks.push(t),
+      }),
+    );
+
+    try {
+      await flush();
+      const runPromise = harnessRef.value!.sendPrompt('执行智能体构建校验');
+      await flush(10);
+
+      // Subagent & team strip rendered
+      const strip = mounted.el.querySelector('[data-chatbox-subagent-strip="true"]');
+      expect(strip).not.toBeNull();
+      expect(strip?.textContent).toContain('质量校验员');
+      expect(strip?.textContent).toContain('执行构建校验');
+
+      // Approval card rendered -> click 允许本次
+      const approvalCard = mounted.el.querySelector('[data-chatbox-approval-card="true"]');
+      expect(approvalCard).not.toBeNull();
+      expect(approvalCard?.textContent).toContain('shell_exec');
+      (approvalCard?.querySelector('[data-chatbox-approval-allow="true"]') as HTMLButtonElement | null)?.click();
+      await flush(10);
+
+      expect(hitlPosts[0]).toEqual({
+        url: '/api/dsh/v1/runs/run-hitl-1/approvals/appr-1',
+        body: { outcome: 'allow_once', session_id: 'sess-hitl' },
+      });
+
+      // Question card rendered -> pick staging option & click 提交回答
+      const questionCard = mounted.el.querySelector('[data-chatbox-question-card="true"]');
+      expect(questionCard).not.toBeNull();
+      (
+        questionCard?.querySelector('[data-chatbox-question-option="q_env:staging"]') as HTMLButtonElement | null
+      )?.click();
+      await flush();
+      (questionCard?.querySelector('[data-chatbox-question-submit="true"]') as HTMLButtonElement | null)?.click();
+      await runPromise;
+      await flush(10);
+
+      expect(hitlPosts[1]).toEqual({
+        url: '/api/dsh/v1/runs/run-hitl-1/questions/qreq-1',
+        body: { answers: { q_env: 'staging' }, cancelled: false, session_id: 'sess-hitl' },
+      });
+
+      expect(emittedApprovals).toHaveLength(1);
+      expect(emittedQuestions).toHaveLength(1);
+      expect(emittedSubagents).toHaveLength(2);
+      expect(emittedTasks).toHaveLength(2);
+      expect(mounted.el.querySelector('[data-chatbox-approval-card="true"]')).toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-question-card="true"]')).toBeNull();
+      expect(mounted.el.textContent).toContain('审批与澄清已完成，全部检查通过。');
+      expect(mounted.el.querySelector('[data-chatbox-subagent-strip="true"]')?.textContent).toContain('校验零告警');
+    } finally {
+      mounted.unmount();
+    }
+  });
 });

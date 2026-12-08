@@ -26,6 +26,33 @@
     "clientToolRequiredFrame": {
       "$ref": "#/$defs/ClientToolRequiredFrame"
     },
+    "forkSessionRequest": {
+      "$ref": "#/$defs/ForkSessionRequest"
+    },
+    "forkSessionResponse": {
+      "$ref": "#/$defs/ForkSessionResponse"
+    },
+    "approvalRequiredFrame": {
+      "$ref": "#/$defs/ApprovalRequiredFrame"
+    },
+    "approvalDecisionRequest": {
+      "$ref": "#/$defs/ApprovalDecisionRequest"
+    },
+    "questionRequiredFrame": {
+      "$ref": "#/$defs/QuestionRequiredFrame"
+    },
+    "questionAnswerRequest": {
+      "$ref": "#/$defs/QuestionAnswerRequest"
+    },
+    "subagentStartedFrame": {
+      "$ref": "#/$defs/SubagentStartedFrame"
+    },
+    "subagentFinishedFrame": {
+      "$ref": "#/$defs/SubagentFinishedFrame"
+    },
+    "teamTaskUpdatedFrame": {
+      "$ref": "#/$defs/TeamTaskUpdatedFrame"
+    },
     "sseEvent": {
       "$ref": "#/$defs/SseEvent"
     },
@@ -368,6 +395,27 @@
         "client_tool_policy": {
           "$ref": "#/$defs/ClientToolPolicy"
         },
+        "referenced_session_ids": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "description": "Optional cross-session read-only references (max 4 unique safe session IDs)."
+        },
+        "execution_mode": {
+          "type": "string",
+          "enum": ["auto", "fast", "agent_runtime"],
+          "default": "auto",
+          "description": "Dual-track execution routing preference (auto, fast, or agent_runtime)."
+        },
+        "agent_team_enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt-in flag enabling multi-agent team orchestration under agent_runtime mode."
+        },
         "metadata": {
           "type": "object",
           "additionalProperties": true
@@ -407,7 +455,230 @@
         "client_tool_policy": {
           "$ref": "#/$defs/ClientToolPolicy"
         },
+        "referenced_session_ids": {
+          "type": "array",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+          },
+          "description": "Optional cross-session read-only references (max 4 unique safe session IDs)."
+        },
+        "execution_mode": {
+          "type": "string",
+          "enum": ["auto", "fast", "agent_runtime"],
+          "default": "auto",
+          "description": "Dual-track execution routing preference (auto, fast, or agent_runtime)."
+        },
+        "agent_team_enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt-in flag enabling multi-agent team orchestration under agent_runtime mode."
+        },
         "metadata": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "ForkSessionRequest": {
+      "title": "POST /api/dsh/v1/sessions/:sessionId/fork Request Body",
+      "description": "Creates a new branched session cloned from an existing same-tenant/same-user session.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "up_to_message_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "copy_memory_summary": { "type": "boolean", "default": true },
+        "app_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "ForkSessionResponse": {
+      "title": "POST /api/dsh/v1/sessions/:sessionId/fork Response Body",
+      "type": "object",
+      "required": ["ok", "session_id", "forked_from"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "session_id": { "type": "string", "minLength": 1 },
+        "forked_from": { "type": "string", "minLength": 1 },
+        "title": { "type": "string" },
+        "copied_messages": { "type": "integer", "minimum": 0 },
+        "summary": { "type": "object", "additionalProperties": true },
+        "session": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "ApprovalRequiredFrame": {
+      "title": "event: approval.required",
+      "description": "Emitted during agent_runtime execution when a sensitive tool action requires explicit human-in-the-loop approval.",
+      "type": "object",
+      "required": ["event", "data"],
+      "properties": {
+        "event": { "const": "approval.required" },
+        "data": {
+          "type": "object",
+          "required": ["run_id", "approval_id", "tool_name"],
+          "properties": {
+            "run_id": { "type": "string", "minLength": 1 },
+            "session_id": { "type": "string" },
+            "approval_id": { "type": "string", "minLength": 1 },
+            "tool_name": { "type": "string", "minLength": 1 },
+            "summary": { "type": "string" },
+            "risk_level": { "type": "string" },
+            "arguments": { "type": "object", "additionalProperties": true },
+            "expires_at": { "type": "string", "format": "date-time" },
+            "respond_endpoint": { "type": "string" }
+          }
+        }
+      }
+    },
+    "ApprovalDecisionRequest": {
+      "title": "POST /api/dsh/v1/runs/:runId/approvals/:approvalId Request Body",
+      "type": "object",
+      "required": ["outcome"],
+      "additionalProperties": false,
+      "properties": {
+        "outcome": {
+          "type": "string",
+          "enum": ["allow_once", "allow_session", "deny", "approved", "rejected"]
+        },
+        "reason": { "type": "string", "maxLength": 1024 },
+        "session_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "QuestionRequiredFrame": {
+      "title": "event: question.required",
+      "description": "Emitted during agent_runtime execution when the agent asks structured clarifying questions before continuing.",
+      "type": "object",
+      "required": ["event", "data"],
+      "properties": {
+        "event": { "const": "question.required" },
+        "data": {
+          "type": "object",
+          "required": ["run_id", "request_id", "questions"],
+          "properties": {
+            "run_id": { "type": "string", "minLength": 1 },
+            "session_id": { "type": "string" },
+            "request_id": { "type": "string", "minLength": 1 },
+            "title": { "type": "string" },
+            "description": { "type": "string" },
+            "expires_at": { "type": "string", "format": "date-time" },
+            "respond_endpoint": { "type": "string" },
+            "questions": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["id", "prompt"],
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "prompt": { "type": "string", "minLength": 1 },
+                  "header": { "type": "string" },
+                  "multi_select": { "type": "boolean" },
+                  "allow_free_text": { "type": "boolean" },
+                  "options": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": ["label"],
+                      "properties": {
+                        "id": { "type": "string" },
+                        "label": { "type": "string" },
+                        "value": { "type": "string" },
+                        "description": { "type": "string" }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "QuestionAnswerRequest": {
+      "title": "POST /api/dsh/v1/runs/:runId/questions/:requestId Request Body",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "answers": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "cancelled": { "type": "boolean", "default": false },
+        "session_id": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "SubagentStartedFrame": {
+      "title": "event: subagent.started",
+      "description": "Emitted when agent_runtime spawns a delegated subagent worker.",
+      "type": "object",
+      "required": ["event", "data"],
+      "properties": {
+        "event": { "const": "subagent.started" },
+        "data": {
+          "type": "object",
+          "required": ["run_id", "subagent_id"],
+          "properties": {
+            "run_id": { "type": "string", "minLength": 1 },
+            "session_id": { "type": "string" },
+            "subagent_id": { "type": "string", "minLength": 1 },
+            "role": { "type": "string" },
+            "title": { "type": "string" },
+            "task": { "type": "string" },
+            "parent_subagent_id": { "type": "string" },
+            "started_at": { "type": "string", "format": "date-time" }
+          }
+        }
+      }
+    },
+    "SubagentFinishedFrame": {
+      "title": "event: subagent.finished",
+      "description": "Emitted when a delegated subagent worker completes, fails, or is cancelled.",
+      "type": "object",
+      "required": ["event", "data"],
+      "properties": {
+        "event": { "const": "subagent.finished" },
+        "data": {
+          "type": "object",
+          "required": ["run_id", "subagent_id", "status"],
+          "properties": {
+            "run_id": { "type": "string", "minLength": 1 },
+            "session_id": { "type": "string" },
+            "subagent_id": { "type": "string", "minLength": 1 },
+            "role": { "type": "string" },
+            "status": { "type": "string", "enum": ["completed", "failed", "cancelled"] },
+            "summary": { "type": "string" },
+            "error": { "type": "string" },
+            "duration_ms": { "type": "integer", "minimum": 0 },
+            "finished_at": { "type": "string", "format": "date-time" }
+          }
+        }
+      }
+    },
+    "TeamTaskUpdatedFrame": {
+      "title": "event: team.task.updated",
+      "description": "Emitted when a multi-agent team task board item changes status or progress.",
+      "type": "object",
+      "required": ["event", "data"],
+      "properties": {
+        "event": { "const": "team.task.updated" },
+        "data": {
+          "type": "object",
+          "required": ["run_id", "task_id", "status"],
+          "properties": {
+            "run_id": { "type": "string", "minLength": 1 },
+            "session_id": { "type": "string" },
+            "team_id": { "type": "string" },
+            "task_id": { "type": "string", "minLength": 1 },
+            "title": { "type": "string" },
+            "assignee": { "type": "string" },
+            "status": {
+              "type": "string",
+              "enum": ["pending", "in_progress", "blocked", "completed", "failed", "cancelled"]
+            },
+            "summary": { "type": "string" },
+            "progress": { "type": "number", "minimum": 0, "maximum": 100 },
+            "updated_at": { "type": "string", "format": "date-time" }
+          }
+        }
       }
     },
     "SseEvent": {
@@ -491,6 +762,21 @@
         },
         {
           "$ref": "#/$defs/ClientToolRequiredFrame"
+        },
+        {
+          "$ref": "#/$defs/ApprovalRequiredFrame"
+        },
+        {
+          "$ref": "#/$defs/QuestionRequiredFrame"
+        },
+        {
+          "$ref": "#/$defs/SubagentStartedFrame"
+        },
+        {
+          "$ref": "#/$defs/SubagentFinishedFrame"
+        },
+        {
+          "$ref": "#/$defs/TeamTaskUpdatedFrame"
         },
         {
           "title": "event: message.delta",

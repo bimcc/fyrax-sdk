@@ -91,9 +91,40 @@ for (const defName of [
   "ClientToolRequiredFrame",
   "SubmitToolOutputsRequest",
   "ClientToolErrorCode",
+  "ForkSessionRequest",
+  "ForkSessionResponse",
+  "ApprovalRequiredFrame",
+  "ApprovalDecisionRequest",
+  "QuestionRequiredFrame",
+  "QuestionAnswerRequest",
+  "SubagentStartedFrame",
+  "SubagentFinishedFrame",
+  "TeamTaskUpdatedFrame",
 ]) {
   if (!harnessSchema?.$defs?.[defName]) {
     throw new Error(`contracts/harness-sse-v1.schema.json missing $defs.${defName}`);
+  }
+}
+for (const reqDef of ["ChatRequest", "RunRequest"]) {
+  for (const field of ["referenced_session_ids", "execution_mode", "agent_team_enabled"]) {
+    if (!harnessSchema?.$defs?.[reqDef]?.properties?.[field]) {
+      throw new Error(`contracts/harness-sse-v1.schema.json $defs.${reqDef} missing property ${field}`);
+    }
+  }
+}
+const sseOneOfRefs = new Set(
+  (harnessSchema?.$defs?.SseEvent?.oneOf || []).map((entry) => entry?.$ref).filter(Boolean)
+);
+for (const refName of [
+  "#/$defs/ClientToolRequiredFrame",
+  "#/$defs/ApprovalRequiredFrame",
+  "#/$defs/QuestionRequiredFrame",
+  "#/$defs/SubagentStartedFrame",
+  "#/$defs/SubagentFinishedFrame",
+  "#/$defs/TeamTaskUpdatedFrame",
+]) {
+  if (!sseOneOfRefs.has(refName)) {
+    throw new Error(`contracts/harness-sse-v1.schema.json SseEvent.oneOf missing $ref ${refName}`);
   }
 }
 if ((harnessSchema.$defs.ClientToolErrorCode.enum || []).length !== 17) {
@@ -175,8 +206,47 @@ const gvProposal =
 if (gvProposal?.canApply !== false || gvProposal?.sandboxOnly !== true) {
   throw new Error("Golden vector client_tool_two_round_success proposal.ready must enforce canApply=false & sandboxOnly=true");
 }
+const requiredCollabVectors = [
+  "session_reference_chat_request",
+  "session_fork_exchange",
+  "dual_track_approval_required",
+  "dual_track_question_required",
+  "dual_track_subagent_and_team",
+];
+for (const key of requiredCollabVectors) {
+  if (!goldenVectors?.multi_session_collab_vectors?.[key]) {
+    throw new Error(`contracts/golden-vectors.v1.json missing multi_session_collab_vectors.${key}`);
+  }
+}
+const collabVectors = goldenVectors.multi_session_collab_vectors;
+if (
+  !Array.isArray(collabVectors.session_reference_chat_request?.request?.body?.referenced_session_ids) ||
+  collabVectors.session_reference_chat_request.request.body.referenced_session_ids.length === 0 ||
+  !collabVectors.session_reference_chat_request.sse_expected_frames?.some(
+    (f) => f.event === "tool.result" && f.data?.tool_name === "session_reference_read"
+  )
+) {
+  throw new Error("Golden vector session_reference_chat_request must include referenced_session_ids and session_reference_read frame");
+}
+if (!collabVectors.session_fork_exchange?.expected_response?.body?.forked_from) {
+  throw new Error("Golden vector session_fork_exchange must include forked_from");
+}
+if (collabVectors.dual_track_approval_required?.sse_frame?.event !== "approval.required") {
+  throw new Error("Golden vector dual_track_approval_required must include approval.required SSE frame");
+}
+if (collabVectors.dual_track_question_required?.sse_frame?.event !== "question.required") {
+  throw new Error("Golden vector dual_track_question_required must include question.required SSE frame");
+}
+const subagentEvents = new Set(
+  (collabVectors.dual_track_subagent_and_team?.sse_expected_frames || []).map((f) => f.event)
+);
+for (const evName of ["subagent.started", "team.task.updated", "subagent.finished"]) {
+  if (!subagentEvents.has(evName)) {
+    throw new Error(`Golden vector dual_track_subagent_and_team missing SSE frame ${evName}`);
+  }
+}
 console.log(
-  "\n>>> [contracts] Verified auth-qr-totp-v1.schema.json, harness-sse-v1.schema.json (17 error codes), and golden-vectors.v1.json (HMAC-SHA256, SSE frames, session_archive_patch & 8 client-tool vectors)"
+  "\n>>> [contracts] Verified auth-qr-totp-v1.schema.json, harness-sse-v1.schema.json (17 error codes + Wave 103 $defs), and golden-vectors.v1.json (HMAC-SHA256, SSE frames, session_archive_patch, 8 client-tool vectors & 5 multi-session/dual-track vectors)"
 );
 
 // 9. Repository-wide secret leak scan

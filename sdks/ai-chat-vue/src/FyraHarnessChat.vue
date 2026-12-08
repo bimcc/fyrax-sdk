@@ -67,6 +67,19 @@
       :context-scopes="normalizedContextScopes"
       :selected-scope-id="effectiveSelectedScopeId"
       :scope-picker-placeholder="scopePickerPlaceholder"
+      :allow-copy-session-id="allowCopySessionId"
+      :allow-fork-session="allowForkSession"
+      :allow-session-references="allowSessionReferences"
+      :referenced-session-ids="effectiveReferencedSessionIds"
+      :max-referenced-sessions="maxReferencedSessions"
+      :show-runtime-controls="showRuntimeControls"
+      :execution-mode="effectiveExecutionMode"
+      :agent-team-enabled="effectiveAgentTeamEnabled"
+      :agent-team-supported="agentTeamSupported"
+      :pending-approval="pendingApproval ?? undefined"
+      :pending-question="pendingQuestion ?? undefined"
+      :subagent-activities="subagentActivities"
+      :team-tasks="teamTasks"
       test-id-prefix="harness"
       @send="handleChatBoxSend"
       @stop="stop"
@@ -80,6 +93,13 @@
       @delete-session="handleDeleteSession"
       @sync-sessions="handleSyncSessions"
       @select-scope="handleSelectScope"
+      @copy-session-id="handleCopySessionId"
+      @fork-session="handleForkSession"
+      @update:referenced-session-ids="handleUpdateReferencedSessionIds"
+      @update:execution-mode="handleUpdateExecutionMode"
+      @update:agent-team-enabled="handleUpdateAgentTeamEnabled"
+      @approval-decision="handleApprovalDecision"
+      @question-response="handleQuestionResponse"
     >
       <template #header-extra>
         <slot name="header-extra" />
@@ -167,16 +187,24 @@ import {
   HARNESS_DEFAULT_BASE_URL,
   HarnessClientError,
   type ChatAttachment,
+  type HarnessApprovalOutcome,
+  type HarnessApprovalRequiredPayload,
   type HarnessAuthHeadersProvider,
   type HarnessClient,
   type HarnessClientToolCall,
   type HarnessClientToolDefinition,
   type HarnessClientToolOutput,
   type HarnessClientToolPolicy,
+  type HarnessExecutionMode,
+  type HarnessForkSessionOptions,
+  type HarnessForkSessionResult,
   type HarnessProposal,
+  type HarnessQuestionRequiredPayload,
   type HarnessSessionSummary,
   type HarnessSseEvent,
+  type HarnessSubagentEventPayload,
   type HarnessSuggestedAction,
+  type HarnessTeamTaskUpdatedPayload,
   type HarnessToolSummary,
 } from './harnessClient';
 
@@ -189,6 +217,8 @@ export interface ChatSessionItem {
   readonly appId?: string;
   readonly messageCount?: number;
   readonly synced?: boolean;
+  readonly pinned?: boolean;
+  readonly forkedFrom?: string;
 }
 
 export interface ChatContextScope {
@@ -246,6 +276,9 @@ export interface HarnessSentEventPayload {
   readonly attachments: ChatAttachment[];
   readonly sessionId: string;
   readonly context: Record<string, unknown>;
+  readonly referencedSessionIds?: string[];
+  readonly executionMode?: HarnessExecutionMode;
+  readonly agentTeamEnabled?: boolean;
 }
 
 export type HarnessContextProvider = () =>
@@ -262,6 +295,9 @@ export interface HarnessTransportRequest {
   readonly agentPresetId?: string;
   readonly context: Record<string, unknown>;
   readonly scopeContext: Record<string, unknown> | null;
+  readonly referencedSessionIds?: readonly string[];
+  readonly executionMode?: HarnessExecutionMode;
+  readonly agentTeamEnabled?: boolean;
   readonly signal: AbortSignal;
   readonly emitDelta: (delta: string) => void;
   readonly emitStatus: (label: string, phase?: string) => void;
@@ -347,6 +383,15 @@ const props = withDefaults(
     contextScopes?: ReadonlyArray<ChatContextScope>;
     selectedScopeId?: string;
     scopePickerPlaceholder?: string;
+    allowCopySessionId?: boolean;
+    allowForkSession?: boolean;
+    allowSessionReferences?: boolean;
+    referencedSessionIds?: ReadonlyArray<string>;
+    maxReferencedSessions?: number;
+    showRuntimeControls?: boolean;
+    executionMode?: HarnessExecutionMode;
+    agentTeamEnabled?: boolean;
+    agentTeamSupported?: boolean;
   }>(),
   {
     apiBaseUrl: HARNESS_DEFAULT_BASE_URL,
@@ -388,6 +433,15 @@ const props = withDefaults(
     contextScopes: () => [],
     selectedScopeId: '',
     scopePickerPlaceholder: '选择应用/项目上下文',
+    allowCopySessionId: true,
+    allowForkSession: false,
+    allowSessionReferences: true,
+    referencedSessionIds: undefined,
+    maxReferencedSessions: 4,
+    showRuntimeControls: false,
+    executionMode: 'auto',
+    agentTeamEnabled: false,
+    agentTeamSupported: true,
   },
 );
 
@@ -395,7 +449,16 @@ const emit = defineEmits<{
   (e: 'proposal', proposal: HarnessProposal): void;
   (e: 'tool', event: HarnessToolEventPayload): void;
   (e: 'client-tool-required', payload: HarnessClientToolRequiredPayload): void;
+  (e: 'approval-required', payload: HarnessApprovalRequiredPayload): void;
+  (e: 'question-required', payload: HarnessQuestionRequiredPayload): void;
+  (e: 'subagent-event', payload: HarnessSubagentEventPayload): void;
+  (e: 'team-task-updated', payload: HarnessTeamTaskUpdatedPayload): void;
   (e: 'session-change', sessionId: string): void;
+  (e: 'copy-session-id', sessionId: string): void;
+  (e: 'fork-session', sessionId: string): void;
+  (e: 'update:referenced-session-ids', ids: string[]): void;
+  (e: 'update:execution-mode', mode: HarnessExecutionMode): void;
+  (e: 'update:agent-team-enabled', enabled: boolean): void;
   (e: 'error', error: HarnessErrorEventPayload): void;
   (e: 'sent', payload: HarnessSentEventPayload): void;
   (e: 'action', action: HarnessSuggestedAction): void;
@@ -442,6 +505,15 @@ const internalArchivedSessions = ref<ChatSessionItem[]>([]);
 const internalSessionsLoading = ref(false);
 const internalCloudSyncLoading = ref(false);
 const internalSelectedScopeId = ref<string>(String(props.selectedScopeId || '').trim());
+const internalReferencedSessionIds = ref<string[]>(
+  Array.isArray(props.referencedSessionIds) ? [...props.referencedSessionIds] : [],
+);
+const internalExecutionMode = ref<HarnessExecutionMode>(props.executionMode);
+const internalAgentTeamEnabled = ref<boolean>(Boolean(props.agentTeamEnabled));
+const pendingApproval = ref<HarnessApprovalRequiredPayload | null>(null);
+const pendingQuestion = ref<HarnessQuestionRequiredPayload | null>(null);
+const subagentActivities = ref<HarnessSubagentEventPayload[]>([]);
+const teamTasks = ref<HarnessTeamTaskUpdatedPayload[]>([]);
 const localSessionMessages = new Map<string, HarnessChatMessage[]>();
 
 let activeAbortController: AbortController | null = null;
@@ -480,6 +552,9 @@ const normalizedContextScopes = computed<ChatContextScope[]>(() =>
 );
 
 const effectiveSelectedScopeId = computed<string>(() => internalSelectedScopeId.value);
+const effectiveReferencedSessionIds = computed<string[]>(() => internalReferencedSessionIds.value);
+const effectiveExecutionMode = computed<HarnessExecutionMode>(() => internalExecutionMode.value);
+const effectiveAgentTeamEnabled = computed<boolean>(() => internalAgentTeamEnabled.value);
 
 const activeSelectedScope = computed<ChatContextScope | null>(() => {
   const id = effectiveSelectedScopeId.value;
@@ -491,6 +566,30 @@ watch(
   () => props.selectedScopeId,
   (nextScopeId) => {
     internalSelectedScopeId.value = String(nextScopeId || '').trim();
+  },
+);
+
+watch(
+  () => props.referencedSessionIds,
+  (nextRefs) => {
+    if (Array.isArray(nextRefs)) {
+      internalReferencedSessionIds.value = [...nextRefs];
+    }
+  },
+  { deep: true },
+);
+
+watch(
+  () => props.executionMode,
+  (nextMode) => {
+    internalExecutionMode.value = nextMode;
+  },
+);
+
+watch(
+  () => props.agentTeamEnabled,
+  (nextEnabled) => {
+    internalAgentTeamEnabled.value = Boolean(nextEnabled);
   },
 );
 
@@ -517,6 +616,8 @@ function mapSummaryToSessionItem(summary: HarnessSessionSummary): ChatSessionIte
     ...(summary.appId ? { appId: summary.appId } : {}),
     messageCount: summary.messageCount ?? summary.turnCount,
     ...(summary.synced !== undefined ? { synced: summary.synced } : {}),
+    ...(summary.pinned !== undefined ? { pinned: summary.pinned } : {}),
+    ...(summary.forkedFrom ? { forkedFrom: summary.forkedFrom } : {}),
   };
 }
 
@@ -777,6 +878,8 @@ function stop(): void {
   streaming.value = false;
   streamingStatusText.value = '';
   clientToolProgress.value = null;
+  pendingApproval.value = null;
+  pendingQuestion.value = null;
 
   const last = messages.value[messages.value.length - 1];
   if (last && last.role === 'assistant' && last.streaming) {
@@ -801,6 +904,8 @@ function clear(): void {
   messages.value = [];
   errorMessage.value = '';
   memoryTurnCount.value = 0;
+  subagentActivities.value = [];
+  teamTasks.value = [];
   const nextId = generateSessionId(props.appId);
   activeSessionId.value = nextId;
   emit('session-change', nextId);
@@ -809,6 +914,7 @@ function clear(): void {
 async function sendPrompt(
   text: string,
   attachments: ChatAttachment[] = [],
+  referencedSessionIdsOverride?: readonly string[],
 ): Promise<void> {
   const prompt = String(text ?? '').trim();
   const safeAttachments = Array.isArray(attachments) ? [...attachments] : [];
@@ -819,6 +925,10 @@ async function sendPrompt(
   }
 
   errorMessage.value = '';
+  pendingApproval.value = null;
+  pendingQuestion.value = null;
+  subagentActivities.value = [];
+  teamTasks.value = [];
 
   let client: HarnessClient | null = null;
   if (!isCustomTransport.value) {
@@ -876,11 +986,24 @@ async function sendPrompt(
   streaming.value = true;
   streamingStatusText.value = initialStatus;
 
+  const activeReferencedIds = (
+    Array.isArray(referencedSessionIdsOverride)
+      ? referencedSessionIdsOverride
+      : effectiveReferencedSessionIds.value
+  )
+    .map((id) => String(id || '').trim())
+    .filter((id) => id.length > 0 && id !== activeSessionId.value);
+  const includeExecutionMode = props.showRuntimeControls || effectiveExecutionMode.value !== 'auto';
+  const includeAgentTeam = props.showRuntimeControls || effectiveAgentTeamEnabled.value;
+
   emit('sent', {
     prompt,
     attachments: safeAttachments,
     sessionId: activeSessionId.value,
     context: activeContext,
+    ...(activeReferencedIds.length > 0 ? { referencedSessionIds: activeReferencedIds } : {}),
+    ...(includeExecutionMode ? { executionMode: effectiveExecutionMode.value } : {}),
+    ...(includeAgentTeam ? { agentTeamEnabled: effectiveAgentTeamEnabled.value } : {}),
   });
 
   const getAssistant = (): HarnessChatMessage | undefined =>
@@ -898,6 +1021,9 @@ async function sendPrompt(
         agentPresetId: props.agentPresetId || undefined,
         context: activeContext,
         scopeContext: resolvedScope,
+        ...(activeReferencedIds.length > 0 ? { referencedSessionIds: activeReferencedIds } : {}),
+        ...(includeExecutionMode ? { executionMode: effectiveExecutionMode.value } : {}),
+        ...(includeAgentTeam ? { agentTeamEnabled: effectiveAgentTeamEnabled.value } : {}),
         signal: controller.signal,
         emitDelta(delta: string) {
           if (disposed || generation !== runGeneration) return;
@@ -1023,6 +1149,11 @@ async function sendPrompt(
               ...(resolvedScope ? { scopeContext: resolvedScope } : {}),
               ...(effectiveClientTools ? { clientTools: effectiveClientTools } : {}),
               ...(effectiveClientToolPolicy ? { clientToolPolicy: effectiveClientToolPolicy } : {}),
+              ...(activeReferencedIds.length > 0
+                ? { referencedSessionIds: activeReferencedIds }
+                : {}),
+              ...(includeExecutionMode ? { executionMode: effectiveExecutionMode.value } : {}),
+              ...(includeAgentTeam ? { agentTeamEnabled: effectiveAgentTeamEnabled.value } : {}),
             },
             { signal: controller.signal },
           )
@@ -1039,6 +1170,11 @@ async function sendPrompt(
               ...(resolvedScope ? { scopeContext: resolvedScope } : {}),
               ...(effectiveClientTools ? { clientTools: effectiveClientTools } : {}),
               ...(effectiveClientToolPolicy ? { clientToolPolicy: effectiveClientToolPolicy } : {}),
+              ...(activeReferencedIds.length > 0
+                ? { referencedSessionIds: activeReferencedIds }
+                : {}),
+              ...(includeExecutionMode ? { executionMode: effectiveExecutionMode.value } : {}),
+              ...(includeAgentTeam ? { agentTeamEnabled: effectiveAgentTeamEnabled.value } : {}),
             },
             { signal: controller.signal },
           );
@@ -1172,6 +1308,135 @@ async function sendPrompt(
             break;
           }
 
+          case 'approval.required': {
+            const runId = event.runId || activeRunId || '';
+            if (runId) activeRunId = runId;
+            const payload: HarnessApprovalRequiredPayload = {
+              runId,
+              sessionId: event.sessionId || activeSessionId.value,
+              approvalId: event.approvalId,
+              toolName: event.toolName,
+              ...(event.summary ? { summary: event.summary } : {}),
+              ...(event.riskLevel ? { riskLevel: event.riskLevel } : {}),
+              ...(event.arguments ? { arguments: event.arguments } : {}),
+              ...(event.expiresAt ? { expiresAt: event.expiresAt } : {}),
+              ...(event.respondEndpoint ? { respondEndpoint: event.respondEndpoint } : {}),
+            };
+            pendingApproval.value = payload;
+            target.statusText = `等待人工审批：${event.toolName}`;
+            streamingStatusText.value = target.statusText;
+            emit('approval-required', payload);
+            break;
+          }
+
+          case 'question.required': {
+            const runId = event.runId || activeRunId || '';
+            if (runId) activeRunId = runId;
+            const payload: HarnessQuestionRequiredPayload = {
+              runId,
+              sessionId: event.sessionId || activeSessionId.value,
+              requestId: event.requestId,
+              ...(event.title ? { title: event.title } : {}),
+              ...(event.description ? { description: event.description } : {}),
+              questions: event.questions,
+              ...(event.expiresAt ? { expiresAt: event.expiresAt } : {}),
+              ...(event.respondEndpoint ? { respondEndpoint: event.respondEndpoint } : {}),
+            };
+            pendingQuestion.value = payload;
+            target.statusText = event.title || '等待补充澄清回答…';
+            streamingStatusText.value = target.statusText;
+            emit('question-required', payload);
+            break;
+          }
+
+          case 'subagent.started': {
+            const runId = event.runId || activeRunId || '';
+            if (runId) activeRunId = runId;
+            const payload: HarnessSubagentEventPayload = {
+              type: 'started',
+              runId,
+              sessionId: event.sessionId || activeSessionId.value,
+              subagentId: event.subagentId,
+              ...(event.role ? { role: event.role } : {}),
+              ...(event.title ? { title: event.title } : {}),
+              ...(event.task ? { task: event.task } : {}),
+              ...(event.parentSubagentId ? { parentSubagentId: event.parentSubagentId } : {}),
+              status: 'running',
+              ...(event.startedAt ? { startedAt: event.startedAt } : {}),
+            };
+            const idx = subagentActivities.value.findIndex((s) => s.subagentId === payload.subagentId);
+            if (idx >= 0) {
+              const copy = [...subagentActivities.value];
+              copy[idx] = payload;
+              subagentActivities.value = copy;
+            } else {
+              subagentActivities.value = [...subagentActivities.value, payload];
+            }
+            emit('subagent-event', payload);
+            break;
+          }
+
+          case 'subagent.finished': {
+            const runId = event.runId || activeRunId || '';
+            if (runId) activeRunId = runId;
+            const existing = subagentActivities.value.find((s) => s.subagentId === event.subagentId);
+            const payload: HarnessSubagentEventPayload = {
+              type: 'finished',
+              runId,
+              sessionId: event.sessionId || activeSessionId.value,
+              subagentId: event.subagentId,
+              ...(event.role || existing?.role ? { role: event.role || existing?.role } : {}),
+              ...(existing?.title ? { title: existing.title } : {}),
+              ...(existing?.task ? { task: existing.task } : {}),
+              status: event.status,
+              ...(event.summary ? { summary: event.summary } : {}),
+              ...(event.error ? { error: event.error } : {}),
+              ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+              ...(existing?.startedAt ? { startedAt: existing.startedAt } : {}),
+              ...(event.finishedAt ? { finishedAt: event.finishedAt } : {}),
+            };
+            const idx = subagentActivities.value.findIndex((s) => s.subagentId === payload.subagentId);
+            if (idx >= 0) {
+              const copy = [...subagentActivities.value];
+              copy[idx] = payload;
+              subagentActivities.value = copy;
+            } else {
+              subagentActivities.value = [...subagentActivities.value, payload];
+            }
+            emit('subagent-event', payload);
+            break;
+          }
+
+          case 'team.task.updated': {
+            const runId = event.runId || activeRunId || '';
+            if (runId) activeRunId = runId;
+            const existing = teamTasks.value.find((t) => t.taskId === event.taskId);
+            const payload: HarnessTeamTaskUpdatedPayload = {
+              runId,
+              sessionId: event.sessionId || activeSessionId.value,
+              ...(event.teamId || existing?.teamId ? { teamId: event.teamId || existing?.teamId } : {}),
+              taskId: event.taskId,
+              ...(event.title || existing?.title ? { title: event.title || existing?.title } : {}),
+              ...(event.assignee || existing?.assignee
+                ? { assignee: event.assignee || existing?.assignee }
+                : {}),
+              status: event.status,
+              ...(event.summary ? { summary: event.summary } : {}),
+              ...(event.progress !== undefined ? { progress: event.progress } : {}),
+              ...(event.updatedAt ? { updatedAt: event.updatedAt } : {}),
+            };
+            const idx = teamTasks.value.findIndex((t) => t.taskId === payload.taskId);
+            if (idx >= 0) {
+              const copy = [...teamTasks.value];
+              copy[idx] = payload;
+              teamTasks.value = copy;
+            } else {
+              teamTasks.value = [...teamTasks.value, payload];
+            }
+            emit('team-task-updated', payload);
+            break;
+          }
+
           case 'delta': {
             loading.value = false;
             clientToolProgress.value = null;
@@ -1189,6 +1454,8 @@ async function sendPrompt(
 
           case 'run.completed': {
             clientToolProgress.value = null;
+            pendingApproval.value = null;
+            pendingQuestion.value = null;
             if (event.reply && !target.content) {
               target.content = event.reply;
             }
@@ -1213,6 +1480,8 @@ async function sendPrompt(
 
           case 'cancelled': {
             clientToolProgress.value = null;
+            pendingApproval.value = null;
+            pendingQuestion.value = null;
             target.streaming = false;
             target.statusText = '';
             break;
@@ -1220,6 +1489,8 @@ async function sendPrompt(
 
           case 'error': {
             clientToolProgress.value = null;
+            pendingApproval.value = null;
+            pendingQuestion.value = null;
             target.streaming = false;
             target.statusText = '';
             errorMessage.value = event.message;
@@ -1295,8 +1566,134 @@ async function sendPrompt(
   }
 }
 
-function handleChatBoxSend(payload: { prompt?: string; attachments?: ChatAttachment[] }): void {
-  void sendPrompt(payload?.prompt ?? '', payload?.attachments ?? []);
+function handleChatBoxSend(payload: {
+  prompt?: string;
+  attachments?: ChatAttachment[];
+  referencedSessionIds?: string[];
+}): void {
+  void sendPrompt(payload?.prompt ?? '', payload?.attachments ?? [], payload?.referencedSessionIds);
+}
+
+function handleCopySessionId(sessionId: string): void {
+  const trimmed = String(sessionId || '').trim();
+  if (!trimmed) return;
+  emit('copy-session-id', trimmed);
+}
+
+function handleUpdateReferencedSessionIds(ids: string[]): void {
+  internalReferencedSessionIds.value = Array.isArray(ids) ? [...ids] : [];
+  emit('update:referenced-session-ids', [...internalReferencedSessionIds.value]);
+}
+
+function handleUpdateExecutionMode(mode: HarnessExecutionMode): void {
+  internalExecutionMode.value = mode;
+  emit('update:execution-mode', mode);
+}
+
+function handleUpdateAgentTeamEnabled(enabled: boolean): void {
+  internalAgentTeamEnabled.value = Boolean(enabled);
+  emit('update:agent-team-enabled', internalAgentTeamEnabled.value);
+}
+
+async function forkSession(
+  sourceSessionId?: string,
+  options: HarnessForkSessionOptions = {},
+): Promise<HarnessForkSessionResult | null> {
+  const sid = String(sourceSessionId || activeSessionId.value || '').trim();
+  if (!sid || isCustomTransport.value) return null;
+  stop();
+  try {
+    const client = resolveClient();
+    const result = await client.forkSession(sid, {
+      ...(props.appId ? { appId: props.appId } : {}),
+      ...options,
+    });
+    if (disposed || !result.sessionId) return result;
+    activeSessionId.value = result.sessionId;
+    emit('session-change', result.sessionId);
+    await loadManagedSessionMessages(result.sessionId);
+    if (!hasExternalSessions.value) {
+      await loadSessions();
+      if (!internalSessions.value.some((s) => s.id === result.sessionId)) {
+        const forkedItem: ChatSessionItem = result.session
+          ? mapSummaryToSessionItem(result.session)
+          : {
+              id: result.sessionId,
+              title: result.title || '分支会话',
+              updatedAt: new Date().toISOString(),
+              appId: props.appId,
+              forkedFrom: result.forkedFrom,
+              messageCount: result.copiedMessages ?? messages.value.length,
+            };
+        internalSessions.value = [forkedItem, ...internalSessions.value];
+      }
+    }
+    return result;
+  } catch (err) {
+    if (disposed) return null;
+    const code = err instanceof HarnessClientError ? err.code : 'session_fork_error';
+    const message = err instanceof Error ? err.message : '创建分支会话失败';
+    errorMessage.value = message;
+    emit('error', { code, message });
+    return null;
+  }
+}
+
+function handleForkSession(sessionId: string): void {
+  const trimmed = String(sessionId || '').trim();
+  if (!trimmed) return;
+  emit('fork-session', trimmed);
+  if (!hasExternalSessions.value && !isCustomTransport.value) {
+    void forkSession(trimmed);
+  }
+}
+
+async function handleApprovalDecision(payload: {
+  approvalId: string;
+  outcome: HarnessApprovalOutcome;
+}): Promise<void> {
+  const current = pendingApproval.value;
+  pendingApproval.value = null;
+  const runId = current?.runId || activeRunId || '';
+  if (!runId || !payload?.approvalId || isCustomTransport.value) return;
+  try {
+    const client = resolveClient();
+    await client.respondToApproval(runId, payload.approvalId, {
+      outcome: payload.outcome,
+      sessionId: current?.sessionId || activeSessionId.value,
+    });
+  } catch (err) {
+    if (disposed) return;
+    const code = err instanceof HarnessClientError ? err.code : 'approval_response_error';
+    const message = err instanceof Error ? err.message : '提交人工审批结果失败';
+    errorMessage.value = message;
+    emit('error', { code, message });
+  }
+}
+
+async function handleQuestionResponse(payload: {
+  requestId: string;
+  answers: Record<string, unknown>;
+  cancelled: boolean;
+}): Promise<void> {
+  const current = pendingQuestion.value;
+  pendingQuestion.value = null;
+  const runId = current?.runId || activeRunId || '';
+  if (!runId || !payload?.requestId || isCustomTransport.value) return;
+  try {
+    const client = resolveClient();
+    await client.respondToQuestion(runId, payload.requestId, {
+      answers: payload.answers,
+      cancelled: payload.cancelled,
+      sessionId: current?.sessionId || activeSessionId.value,
+    });
+  } catch (err) {
+    if (disposed) return;
+    const code = err instanceof HarnessClientError ? err.code : 'question_response_error';
+    const message = err instanceof Error ? err.message : '提交问题回答失败';
+    errorMessage.value = message;
+    emit('error', { code, message });
+  }
 }
 
 function handleRegenerate(assistantMsg: HarnessChatMessage): void {
@@ -1439,10 +1836,18 @@ defineExpose({
   getSessionId,
   focusInput,
   loadSessions,
+  forkSession,
   messages,
   streaming,
   errorMessage,
   activeSessionId,
+  referencedSessionIds: internalReferencedSessionIds,
+  executionMode: internalExecutionMode,
+  agentTeamEnabled: internalAgentTeamEnabled,
+  pendingApproval,
+  pendingQuestion,
+  subagentActivities,
+  teamTasks,
 });
 </script>
 

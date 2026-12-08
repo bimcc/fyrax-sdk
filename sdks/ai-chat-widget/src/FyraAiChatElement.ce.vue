@@ -59,6 +59,12 @@
           :show-model-pill="resolvedShowModelPill"
           :allow-attachments="resolvedAllowAttachments"
           :allow-archive="resolvedAllowArchive"
+          :allow-copy-session-id="resolvedAllowCopySessionId"
+          :allow-fork-session="resolvedAllowForkSession"
+          :allow-session-references="resolvedAllowSessionReferences"
+          :show-runtime-controls="resolvedShowRuntimeControls"
+          :execution-mode="normalizedExecutionMode"
+          :agent-team-enabled="resolvedAgentTeamEnabled"
           :credentials="normalizedCredentials"
           :auth-headers="parsedAuthHeaders"
           :get-auth-headers="resolvedGetAuthHeaders"
@@ -72,8 +78,14 @@
           @proposal="handleProposal"
           @tool="handleTool"
           @client-tool-required="handleClientToolRequired"
+          @approval-required="handleApprovalRequired"
+          @question-required="handleQuestionRequired"
+          @subagent-event="handleSubagentEvent"
+          @team-task-updated="handleTeamTaskUpdated"
           @error="handleError"
           @session-change="handleSessionChange"
+          @copy-session-id="handleCopySessionId"
+          @fork-session="handleForkSession"
           @archive-session="handleArchiveSession"
           @restore-session="handleRestoreSession"
           @delete-session="handleDeleteSession"
@@ -111,6 +123,12 @@
         :allow-attachments="resolvedAllowAttachments"
         :allow-archive="resolvedAllowArchive"
         :show-session-sidebar="resolvedShowSessionSidebar"
+        :allow-copy-session-id="resolvedAllowCopySessionId"
+        :allow-fork-session="resolvedAllowForkSession"
+        :allow-session-references="resolvedAllowSessionReferences"
+        :show-runtime-controls="resolvedShowRuntimeControls"
+        :execution-mode="normalizedExecutionMode"
+        :agent-team-enabled="resolvedAgentTeamEnabled"
         :credentials="normalizedCredentials"
         :auth-headers="parsedAuthHeaders"
         :get-auth-headers="resolvedGetAuthHeaders"
@@ -124,8 +142,14 @@
         @proposal="handleProposal"
         @tool="handleTool"
         @client-tool-required="handleClientToolRequired"
+        @approval-required="handleApprovalRequired"
+        @question-required="handleQuestionRequired"
+        @subagent-event="handleSubagentEvent"
+        @team-task-updated="handleTeamTaskUpdated"
         @error="handleError"
         @session-change="handleSessionChange"
+        @copy-session-id="handleCopySessionId"
+        @fork-session="handleForkSession"
         @archive-session="handleArchiveSession"
         @restore-session="handleRestoreSession"
         @delete-session="handleDeleteSession"
@@ -142,6 +166,7 @@ import {
   type HarnessClient,
 } from '@fyraopen/ai-chat-vue';
 import type {
+  WidgetApprovalRequiredEvent,
   WidgetAttachment,
   WidgetAuthHeadersProvider,
   WidgetClientLike,
@@ -151,9 +176,13 @@ import type {
   WidgetClientToolRequiredEvent,
   WidgetCustomTransport,
   WidgetErrorEvent,
+  WidgetExecutionMode,
   WidgetImperativeApi,
   WidgetProposal,
+  WidgetQuestionRequiredEvent,
+  WidgetSubagentEvent,
   WidgetSuggestedPrompt,
+  WidgetTeamTaskUpdatedEvent,
   WidgetToolEvent,
 } from './types';
 
@@ -179,6 +208,18 @@ const props = withDefaults(
     allowArchive?: boolean | string;
     /** Enable collapsible left session sidebar in inline mode (default false). */
     showSessionSidebar?: boolean | string;
+    /** Enable copy Session ID buttons in header & sidebar (default true). */
+    allowCopySessionId?: boolean | string;
+    /** Enable fork session branching action (default false). */
+    allowForkSession?: boolean | string;
+    /** Enable cross-session @ reference chips & picker (default true). */
+    allowSessionReferences?: boolean | string;
+    /** Show dual-track execution mode & agent team controls in composer toolbar (default false). */
+    showRuntimeControls?: boolean | string;
+    /** Dual-track execution mode: 'auto' | 'fast' | 'agent_runtime'. */
+    executionMode?: WidgetExecutionMode | string;
+    /** Enable multi-agent team orchestration under agent_runtime mode (default false). */
+    agentTeamEnabled?: boolean | string;
     /** Fetch credentials mode: 'include' | 'same-origin' | 'omit'. */
     credentials?: RequestCredentials | string;
     /** Generic business domain context (JSON attribute `scope-context` or JS object property `scopeContext`). */
@@ -216,6 +257,12 @@ const props = withDefaults(
     allowAttachments: true,
     allowArchive: true,
     showSessionSidebar: false,
+    allowCopySessionId: true,
+    allowForkSession: false,
+    allowSessionReferences: true,
+    showRuntimeControls: false,
+    executionMode: 'auto',
+    agentTeamEnabled: false,
     credentials: 'include',
     scopeContext: null,
     authHeaders: null,
@@ -292,6 +339,21 @@ const resolvedShowModelPill = computed(() => parseBooleanAttr(props.showModelPil
 const resolvedAllowAttachments = computed(() => parseBooleanAttr(props.allowAttachments, true));
 const resolvedAllowArchive = computed(() => parseBooleanAttr(props.allowArchive, true));
 const resolvedShowSessionSidebar = computed(() => parseBooleanAttr(props.showSessionSidebar, false));
+const resolvedAllowCopySessionId = computed(() => parseBooleanAttr(props.allowCopySessionId, true));
+const resolvedAllowForkSession = computed(() => parseBooleanAttr(props.allowForkSession, false));
+const resolvedAllowSessionReferences = computed(() =>
+  parseBooleanAttr(props.allowSessionReferences, true),
+);
+const resolvedShowRuntimeControls = computed(() =>
+  parseBooleanAttr(props.showRuntimeControls, false),
+);
+const normalizedExecutionMode = computed<WidgetExecutionMode>(() => {
+  const m = String(props.executionMode || '').trim().toLowerCase();
+  if (m === 'fast') return 'fast';
+  if (m === 'agent_runtime') return 'agent_runtime';
+  return 'auto';
+});
+const resolvedAgentTeamEnabled = computed(() => parseBooleanAttr(props.agentTeamEnabled, false));
 
 const parsedScopeContext = computed<Record<string, unknown> | null>(() =>
   parseJsonObjectAttr(props.scopeContext),
@@ -459,12 +521,36 @@ function handleClientToolRequired(payload: WidgetClientToolRequiredEvent): void 
   dispatchWidgetEvent('fyra-chat:client-tool-required', payload);
 }
 
+function handleApprovalRequired(payload: WidgetApprovalRequiredEvent): void {
+  dispatchWidgetEvent('fyra-chat:approval-required', payload);
+}
+
+function handleQuestionRequired(payload: WidgetQuestionRequiredEvent): void {
+  dispatchWidgetEvent('fyra-chat:question-required', payload);
+}
+
+function handleSubagentEvent(payload: WidgetSubagentEvent): void {
+  dispatchWidgetEvent('fyra-chat:subagent-event', payload);
+}
+
+function handleTeamTaskUpdated(payload: WidgetTeamTaskUpdatedEvent): void {
+  dispatchWidgetEvent('fyra-chat:team-task-updated', payload);
+}
+
 function handleError(error: WidgetErrorEvent): void {
   dispatchWidgetEvent('fyra-chat:error', error);
 }
 
 function handleSessionChange(sessionId: string): void {
   dispatchWidgetEvent('fyra-chat:session-change', { sessionId });
+}
+
+function handleCopySessionId(sessionId: string): void {
+  dispatchWidgetEvent('fyra-chat:copy-session-id', { sessionId });
+}
+
+function handleForkSession(sessionId: string): void {
+  dispatchWidgetEvent('fyra-chat:fork-session', { sessionId });
 }
 
 function handleArchiveSession(sessionId: string): void {
