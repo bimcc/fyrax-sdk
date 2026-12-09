@@ -72,6 +72,7 @@ export type {
 
 export type {
   ChatContextScope,
+  ChatMessage,
   ChatMoveSessionProjectPayload,
   ChatNewSessionPayload,
   ChatPinSessionPayload,

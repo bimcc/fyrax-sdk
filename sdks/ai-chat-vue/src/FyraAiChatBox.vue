@@ -1,5 +1,6 @@
 <template>
   <div
+    ref="chatboxRootRef"
     class="fyra-chatbox"
     :class="{
       'is-full': mode !== 'compact',
@@ -8,11 +9,13 @@
       'is-dragging': isDragActive,
       'is-disabled': disabled,
       'has-sidebar': isSidebarEnabled,
+      'is-narrow': isNarrowLayout,
       'is-sidebar-collapsed': isSidebarEnabled && isSidebarCollapsed
     }"
     data-fyra-chatbox="true"
     :data-chatbox-mode="mode"
     :data-chatbox-theme="theme"
+    :data-chatbox-narrow="isNarrowLayout ? 'true' : undefined"
     data-chatbox-dropzone="true"
     @dragenter="handleDragEnter"
     @dragover="handleDragOver"
@@ -28,11 +31,22 @@
       </div>
     </div>
 
+    <!-- Responsive slide-over sidebar backdrop (narrow containers only) -->
+    <div
+      v-if="isSidebarEnabled && isNarrowLayout && !isSidebarCollapsed"
+      class="fyra-cb-sidebar-backdrop"
+      data-chatbox-sidebar-backdrop="true"
+      aria-hidden="true"
+      @click="closeSidebarDrawer"
+    />
+
     <!-- Collapsible Left Session Sidebar (opt-in, full mode only) -->
     <aside
       v-if="isSidebarEnabled && !isSidebarCollapsed"
       class="fyra-cb-sidebar"
+      :class="{ 'is-overlay': isNarrowLayout }"
       data-chatbox-sidebar="true"
+      :data-chatbox-sidebar-overlay="isNarrowLayout ? 'true' : undefined"
       aria-label="会话列表"
     >
       <div ref="sidebarHeadRef" class="fyra-cb-sidebar-head">
@@ -41,7 +55,7 @@
           class="fyra-cb-new-session-btn"
           data-chatbox-new-session="true"
           :disabled="disabled"
-          @click="emit('new-session')"
+          @click="handleTopNewSessionClick"
         >
           <span class="fyra-cb-new-session-plus" aria-hidden="true">+</span>
           <span>新建对话</span>
@@ -588,7 +602,7 @@
                   type="button"
                   class="fyra-cb-session-main"
                   :title="sess.title"
-                  @click="showArchivedOnly ? emit('restore-session', sess.id) : emit('select-session', sess.id)"
+                  @click="handleSessionRowClick(sess)"
                 >
                   <div class="fyra-cb-session-title-line">
                     <!-- Fixed 16x16 Agent Status Indicator Slot (0px horizontal shift) -->
@@ -1219,6 +1233,50 @@
             <span class="fyra-cb-status-text">{{ msg.statusText }}</span>
           </div>
 
+          <!-- Collapsible Reasoning / Thinking Accordion -->
+          <div
+            v-if="msg.role !== 'user' && getMessageReasoning(msg)"
+            class="fyra-cb-reasoning"
+            :class="{
+              'is-open': isReasoningExpanded(msg, msgIdx),
+              'is-thinking': Boolean(msg.streaming && !msg.content)
+            }"
+            data-chatbox-reasoning-box="true"
+            :data-chatbox-reasoning-open="isReasoningExpanded(msg, msgIdx) ? 'true' : 'false'"
+          >
+            <button
+              type="button"
+              class="fyra-cb-reasoning-toggle"
+              data-chatbox-reasoning-toggle="true"
+              :aria-expanded="isReasoningExpanded(msg, msgIdx) ? 'true' : 'false'"
+              @click="toggleReasoning(msg, msgIdx)"
+            >
+              <svg class="fyra-cb-reasoning-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M8 2L9.45 6.55L14 8L9.45 9.45L8 14L6.55 9.45L2 8L6.55 6.55L8 2Z"
+                  stroke="currentColor"
+                  stroke-width="1.45"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span class="fyra-cb-reasoning-label">
+                {{ msg.streaming && !msg.content ? '深度思考中…' : '深度思考过程' }}
+              </span>
+              <span class="fyra-cb-reasoning-hint">{{ formatReasoningHint(getMessageReasoning(msg)) }}</span>
+              <svg class="fyra-cb-reasoning-chevron" width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path d="M4.25 2.75L7.75 6L4.25 9.25" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <div
+              v-if="isReasoningExpanded(msg, msgIdx)"
+              class="fyra-cb-reasoning-body"
+              data-chatbox-reasoning-body="true"
+            >
+              <pre class="fyra-cb-reasoning-text">{{ getMessageReasoning(msg) }}</pre>
+            </div>
+          </div>
+
           <!-- User messages render verbatim plain text; assistant messages render safe structured Markdown -->
           <p v-if="msg.role === 'user' && (msg.content || msg.streaming)" class="fyra-cb-msg-content">
             <span>{{ msg.content }}</span><span v-if="msg.streaming" class="fyra-stream-caret" aria-hidden="true" />
@@ -1560,8 +1618,9 @@
       </span>
     </div>
 
-    <!-- Multimodal composer -->
-    <form class="fyra-cb-composer" @submit="handleFormSubmit">
+    <!-- Multimodal composer (centered to 880px stream in full mode) -->
+    <div class="fyra-cb-composer-shell" data-chatbox-composer-shell="true">
+      <form class="fyra-cb-composer" @submit="handleFormSubmit">
       <input
         ref="fileInputRef"
         type="file"
@@ -1921,7 +1980,8 @@
           </button>
         </div>
       </div>
-    </form>
+      </form>
+    </div>
     </div>
 
     <!-- Floating Row Overflow Menu (zero-clip, Shadow-DOM safe) -->
@@ -2205,15 +2265,19 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import FyraActiveModelPill from './FyraActiveModelPill.vue';
 import FyraMarkdownContent from './FyraMarkdownContent.vue';
 
 const MAX_IMAGE_EDGE_PX = 1024;
+const PNG_COMPRESS_THRESHOLD_BYTES = 450 * 1024;
+const MAX_TOTAL_ATTACHMENTS_BYTES = 8 * 1024 * 1024;
+const NARROW_VIEWPORT_PX = 900;
+const NARROW_CONTAINER_PX = 760;
 const MAX_TEXT_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_BINARY_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT_EXCERPT_CHARS = 3000;
-const CAPTURE_FALLBACK_HINT = '可按 Ctrl+V 直接粘贴系统截图，或点击 📎 上传图片';
+const CAPTURE_FALLBACK_HINT = '可按 Ctrl+V 直接粘贴系统截图，或点击上传图片附件';
 
 const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
 const IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
@@ -2393,7 +2457,19 @@ function writeSidebarPrefs(storageKey, prefs) {
 
 const initialSidebarPrefs = readSidebarPrefs(props.sidebarPrefsKey);
 
-const isSidebarCollapsed = ref(false);
+function detectInitialNarrowViewport() {
+  if (typeof window === 'undefined') return false;
+  const vw = Number(window.innerWidth);
+  return Number.isFinite(vw) && vw > 0 && vw <= NARROW_VIEWPORT_PX;
+}
+
+const chatboxRootRef = ref(null);
+const isNarrowLayout = ref(detectInitialNarrowViewport());
+const isSidebarCollapsed = ref(isNarrowLayout.value);
+const reasoningToggleOverrides = reactive({});
+let sidebarResizeObserver = null;
+let windowResizeListenerAttached = false;
+
 const sessionSearchQuery = ref('');
 const showArchivedOnly = ref(false);
 const pendingDeleteSession = ref(null);
@@ -3268,6 +3344,88 @@ function emitNewSessionForGroup(group) {
     projectId: group?.projectId || '',
     projectName: group?.projectId ? (group.label || '') : ''
   });
+  if (isNarrowLayout.value) {
+    closeSidebarDrawer();
+  }
+}
+
+function handleTopNewSessionClick() {
+  if (props.disabled) return;
+  emit('new-session');
+  if (isNarrowLayout.value) {
+    closeSidebarDrawer();
+  }
+}
+
+function handleSessionRowClick(sess) {
+  if (!sess?.id) return;
+  if (showArchivedOnly.value) {
+    emit('restore-session', sess.id);
+  } else {
+    emit('select-session', sess.id);
+  }
+  if (isNarrowLayout.value) {
+    closeSidebarDrawer();
+  }
+}
+
+function closeSidebarDrawer() {
+  closeViewOptions(false);
+  closeSessionMenu();
+  isSidebarCollapsed.value = true;
+}
+
+function updateNarrowLayout(containerWidth = 0) {
+  let nextNarrow = false;
+  if (Number.isFinite(containerWidth) && containerWidth > 0) {
+    nextNarrow = containerWidth <= NARROW_CONTAINER_PX;
+  } else if (typeof window !== 'undefined') {
+    const vw = Number(window.innerWidth);
+    nextNarrow = Number.isFinite(vw) && vw > 0 && vw <= NARROW_VIEWPORT_PX;
+  }
+  const prevNarrow = isNarrowLayout.value;
+  isNarrowLayout.value = nextNarrow;
+  if (nextNarrow && !prevNarrow) {
+    closeSidebarDrawer();
+  }
+}
+
+function handleWindowResize() {
+  const rootEl = chatboxRootRef.value;
+  const rectW = rootEl && typeof rootEl.getBoundingClientRect === 'function'
+    ? Number(rootEl.getBoundingClientRect().width)
+    : 0;
+  updateNarrowLayout(rectW);
+}
+
+function getMessageKey(msg, msgIdx) {
+  return String(msg?.id || `msg-${msgIdx}`);
+}
+
+function getMessageReasoning(msg) {
+  return String(msg?.reasoningContent ?? msg?.reasoning ?? '').trim();
+}
+
+function isReasoningExpanded(msg, msgIdx) {
+  const key = getMessageKey(msg, msgIdx);
+  const override = reasoningToggleOverrides[key];
+  if (typeof override === 'boolean') {
+    return override;
+  }
+  return Boolean(msg?.streaming && !String(msg?.content || '').trim());
+}
+
+function toggleReasoning(msg, msgIdx) {
+  const key = getMessageKey(msg, msgIdx);
+  reasoningToggleOverrides[key] = !isReasoningExpanded(msg, msgIdx);
+}
+
+function formatReasoningHint(text) {
+  const str = String(text || '').trim();
+  if (!str) return '';
+  const lines = str.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
+  if (lines > 1) return `${lines} 行 · ${str.length} 字`;
+  return `${str.length} 字`;
 }
 
 function emitPinSession(sess) {
@@ -4197,6 +4355,26 @@ function readFileAsText(file) {
   });
 }
 
+function estimateAttachmentPayloadBytes(att) {
+  if (!att || typeof att !== 'object') return 0;
+  if (att.kind === 'image' && typeof att.data_url === 'string') {
+    return att.data_url.length;
+  }
+  if (att.kind === 'text' && typeof att.text_excerpt === 'string') {
+    return att.text_excerpt.length;
+  }
+  const n = Number(att.size_bytes);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function getTotalPendingPayloadBytes() {
+  let total = 0;
+  for (const att of pendingAttachments.value) {
+    total += estimateAttachmentPayloadBytes(att);
+  }
+  return total;
+}
+
 async function downscaleImageDataUrlIfNeeded(dataUrl, mimeType = 'image/png') {
   const valid = safeImageDataUrl(dataUrl);
   if (!valid) return { dataUrl: '', mimeType };
@@ -4218,11 +4396,15 @@ async function downscaleImageDataUrlIfNeeded(dataUrl, mimeType = 'image/png') {
         try {
           const w = img.naturalWidth || img.width || 0;
           const h = img.naturalHeight || img.height || 0;
-          if (!w || !h || (w <= MAX_IMAGE_EDGE_PX && h <= MAX_IMAGE_EDGE_PX)) {
+          const needsResize = Boolean(w && h && (w > MAX_IMAGE_EDGE_PX || h > MAX_IMAGE_EDGE_PX));
+          const needsPngCompress =
+            mimeType === 'image/png' &&
+            (valid.length > PNG_COMPRESS_THRESHOLD_BYTES || estimateBase64Bytes(valid) > PNG_COMPRESS_THRESHOLD_BYTES);
+          if (!w || !h || (!needsResize && !needsPngCompress)) {
             resolve({ dataUrl: valid, mimeType });
             return;
           }
-          const scale = Math.min(MAX_IMAGE_EDGE_PX / w, MAX_IMAGE_EDGE_PX / h);
+          const scale = needsResize ? Math.min(MAX_IMAGE_EDGE_PX / w, MAX_IMAGE_EDGE_PX / h) : 1;
           const targetW = Math.max(1, Math.round(w * scale));
           const targetH = Math.max(1, Math.round(h * scale));
           const canvas = document.createElement('canvas');
@@ -4234,8 +4416,38 @@ async function downscaleImageDataUrlIfNeeded(dataUrl, mimeType = 'image/png') {
             return;
           }
           ctx.drawImage(img, 0, 0, targetW, targetH);
+
+          if (mimeType === 'image/png' && (needsPngCompress || needsResize)) {
+            let bestUrl = valid;
+            let bestMime = mimeType;
+            if (needsResize) {
+              const resizedPng = safeImageDataUrl(canvas.toDataURL('image/png'));
+              if (resizedPng) {
+                bestUrl = resizedPng;
+                bestMime = 'image/png';
+              }
+            }
+            const candidates = [
+              { mime: 'image/webp', prefix: 'data:image/webp;' },
+              { mime: 'image/jpeg', prefix: 'data:image/jpeg;' }
+            ];
+            for (const cand of candidates) {
+              try {
+                const encoded = safeImageDataUrl(canvas.toDataURL(cand.mime, 0.84));
+                if (encoded && encoded.toLowerCase().startsWith(cand.prefix) && encoded.length < bestUrl.length) {
+                  bestUrl = encoded;
+                  bestMime = cand.mime;
+                }
+              } catch {
+                // ignore unsupported format
+              }
+            }
+            resolve({ dataUrl: bestUrl, mimeType: bestMime });
+            return;
+          }
+
           const outMime = mimeType === 'image/jpeg' || mimeType === 'image/webp' ? mimeType : 'image/png';
-          const outUrl = canvas.toDataURL(outMime, outMime === 'image/png' ? undefined : 0.88);
+          const outUrl = canvas.toDataURL(outMime, outMime === 'image/png' ? undefined : 0.84);
           resolve({ dataUrl: safeImageDataUrl(outUrl) || valid, mimeType: outMime });
         } catch {
           resolve({ dataUrl: valid, mimeType });
@@ -4281,12 +4493,13 @@ async function processSingleFile(file, fallbackName = '') {
     if (!dataUrl) {
       return { error: `图片「${rawName}」格式不受支持或内容无效` };
     }
+    const encodedBytes = estimateBase64Bytes(dataUrl);
     return {
       attachment: {
         id: makeId('img'),
         name: rawName,
         mime_type: mimeType,
-        size_bytes: sizeBytes || estimateBase64Bytes(dataUrl),
+        size_bytes: encodedBytes > 0 && (sizeBytes === 0 || encodedBytes < sizeBytes) ? encodedBytes : sizeBytes,
         kind: 'image',
         data_url: dataUrl
       }
@@ -4360,6 +4573,12 @@ async function addFiles(fileList, defaultBaseName = '') {
       if (result?.error) {
         errors.push(result.error);
       } else if (result?.attachment) {
+        const nextTotalBytes =
+          getTotalPendingPayloadBytes() + estimateAttachmentPayloadBytes(result.attachment);
+        if (nextTotalBytes > MAX_TOTAL_ATTACHMENTS_BYTES) {
+          errors.push('当前附件总大小超出 8 MB 上限，请减少附件数量或压缩后重试');
+          continue;
+        }
         pendingAttachments.value = [...pendingAttachments.value, result.attachment];
         added.push(result.attachment);
       }
@@ -4565,11 +4784,20 @@ async function captureScreenshot() {
 
     let mimeType = 'image/png';
     let dataUrl = canvas.toDataURL('image/png');
-    if (dataUrl.length > 1_200_000) {
-      const jpegUrl = canvas.toDataURL('image/jpeg', 0.85);
-      if (safeImageDataUrl(jpegUrl)) {
-        dataUrl = jpegUrl;
-        mimeType = 'image/jpeg';
+    if (dataUrl.length > PNG_COMPRESS_THRESHOLD_BYTES) {
+      for (const cand of [
+        { mime: 'image/webp', prefix: 'data:image/webp;' },
+        { mime: 'image/jpeg', prefix: 'data:image/jpeg;' }
+      ]) {
+        try {
+          const compressed = safeImageDataUrl(canvas.toDataURL(cand.mime, 0.84));
+          if (compressed && compressed.toLowerCase().startsWith(cand.prefix) && compressed.length < dataUrl.length) {
+            dataUrl = compressed;
+            mimeType = cand.mime;
+          }
+        } catch {
+          // ignore unsupported canvas encoder
+        }
       }
     }
 
@@ -4578,7 +4806,7 @@ async function captureScreenshot() {
       throw new Error('截图数据无效');
     }
 
-    const ext = mimeType === 'image/jpeg' ? 'jpg' : 'png';
+    const ext = mimeType === 'image/webp' ? 'webp' : mimeType === 'image/jpeg' ? 'jpg' : 'png';
     const shot = {
       id: makeId('shot'),
       name: `页面截图-${makeTimestampStamp()}.${ext}`,
@@ -4587,6 +4815,10 @@ async function captureScreenshot() {
       kind: 'image',
       data_url: validUrl
     };
+    if (getTotalPendingPayloadBytes() + estimateAttachmentPayloadBytes(shot) > MAX_TOTAL_ATTACHMENTS_BYTES) {
+      attachmentError.value = '当前附件总大小超出 8 MB 上限，请减少附件数量或压缩后重试';
+      return null;
+    }
     pendingAttachments.value = [...pendingAttachments.value, shot];
     return shot;
   } catch {
@@ -4742,7 +4974,7 @@ const lastMessageSignature = computed(() => {
   const list = props.messages;
   if (!Array.isArray(list) || list.length === 0) return '';
   const last = list[list.length - 1];
-  return `${last?.id || ''}:${String(last?.content || '').length}:${last?.statusText || ''}:${last?.streaming ? 1 : 0}`;
+  return `${last?.id || ''}:${String(last?.content || '').length}:${String(last?.reasoningContent || last?.reasoning || '').length}:${last?.statusText || ''}:${last?.streaming ? 1 : 0}`;
 });
 
 function handleBodyScroll() {
@@ -4798,7 +5030,50 @@ watch(
   }
 );
 
+onMounted(() => {
+  const rootEl = chatboxRootRef.value;
+  if (rootEl && typeof rootEl.getBoundingClientRect === 'function') {
+    const initialW = Number(rootEl.getBoundingClientRect().width);
+    if (Number.isFinite(initialW) && initialW > 0) {
+      updateNarrowLayout(initialW);
+      if (isNarrowLayout.value) {
+        isSidebarCollapsed.value = true;
+      }
+    }
+  }
+  if (typeof ResizeObserver === 'function' && rootEl) {
+    try {
+      sidebarResizeObserver = new ResizeObserver((entries) => {
+        const entry = entries && entries[0];
+        const width = Number(entry?.contentRect?.width);
+        if (Number.isFinite(width) && width > 0) {
+          updateNarrowLayout(width);
+        }
+      });
+      sidebarResizeObserver.observe(rootEl);
+    } catch {
+      sidebarResizeObserver = null;
+    }
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', handleWindowResize);
+    windowResizeListenerAttached = true;
+  }
+});
+
 onBeforeUnmount(() => {
+  if (sidebarResizeObserver) {
+    try {
+      sidebarResizeObserver.disconnect();
+    } catch {
+      // ignore disconnect errors
+    }
+    sidebarResizeObserver = null;
+  }
+  if (windowResizeListenerAttached && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    window.removeEventListener('resize', handleWindowResize);
+    windowResizeListenerAttached = false;
+  }
   detachScopeListeners();
   detachRefPickerListeners();
   detachViewOptionsListeners();
@@ -4828,6 +5103,7 @@ defineExpose({
   captureHint,
   attachmentError,
   isNearBottom,
+  isNarrowLayout,
   isSidebarCollapsed,
   isViewOptionsOpen,
   effectiveGroupBy,
@@ -4838,6 +5114,7 @@ defineExpose({
   isRefPickerOpen,
   copiedSessionId,
   toggleSidebar,
+  closeSidebarDrawer,
   closeViewOptions,
   closeSessionMenu,
   closeScopeMenu,
@@ -4858,17 +5135,18 @@ defineExpose({
 .fyra-chatbox {
   --cb-bg: var(--wb-surface, #ffffff);
   --cb-surface-subtle: var(--wb-surface-muted, #f8fafc);
-  --cb-surface-elevated: #ffffff;
+  --cb-surface-elevated: var(--wb-surface, #ffffff);
   --cb-border: var(--wb-border, #e2e8f0);
   --cb-border-strong: var(--wb-border-strong, #cbd5e1);
   --cb-text: var(--wb-text, #0f172a);
   --cb-text-secondary: var(--wb-text-secondary, #475569);
   --cb-text-muted: var(--wb-text-muted, #64748b);
   --cb-primary: var(--wb-primary, #387ffc);
-  --cb-primary-hover: #2563eb;
+  --cb-primary-hover: var(--wb-primary-hover, #2563eb);
   --cb-primary-soft: var(--wb-primary-soft, #eff6ff);
+  --cb-primary-ring: rgba(56, 127, 252, 0.14);
   --cb-header-bg: linear-gradient(90deg, rgba(56, 127, 252, 0.06), rgba(124, 58, 237, 0.04));
-  --cb-user-bg: var(--wb-primary-soft, #eff6ff);
+  --cb-user-bg: var(--cb-primary-soft);
   --cb-user-border: rgba(56, 127, 252, 0.28);
   --cb-assistant-bg: var(--wb-surface-muted, #f8fafc);
   --cb-error-bg: #fef2f2;
@@ -4880,13 +5158,14 @@ defineExpose({
   --cb-notice-bg: #fffbeb;
   --cb-notice-border: #fde68a;
   --cb-notice-text: #b45309;
-  --cb-sidebar-bg: #f8fafc;
+  --cb-sidebar-bg: var(--wb-surface-muted, #f8fafc);
   --cb-row-hover-bg: #edf2f7;
   --cb-row-active-bg: rgba(56, 127, 252, 0.09);
   --cb-row-active-solid-bg: #edf4ff;
   --cb-row-active-border: rgba(56, 127, 252, 0.16);
-  --cb-row-active-text: #1d4ed8;
+  --cb-row-active-text: var(--cb-primary);
   --cb-row-overlay-bg: var(--cb-row-hover-bg);
+  --cb-new-btn-bg: linear-gradient(180deg, #4b83fb 0%, #336ef2 100%);
 
   position: relative;
   display: flex;
@@ -4901,6 +5180,21 @@ defineExpose({
   border: 1px solid var(--cb-border);
   overflow: hidden;
   font-size: 13px;
+}
+
+@supports (color: color-mix(in srgb, red, blue)) {
+  .fyra-chatbox {
+    --cb-primary-hover: var(--wb-primary-hover, color-mix(in srgb, var(--cb-primary) 86%, #000000));
+    --cb-primary-soft: var(--wb-primary-soft, color-mix(in srgb, var(--cb-primary) 10%, transparent));
+    --cb-primary-ring: color-mix(in srgb, var(--cb-primary) 15%, transparent);
+    --cb-header-bg: linear-gradient(90deg, color-mix(in srgb, var(--cb-primary) 6%, transparent), transparent 68%);
+    --cb-user-bg: var(--wb-primary-soft, color-mix(in srgb, var(--cb-primary) 9%, var(--cb-bg)));
+    --cb-user-border: color-mix(in srgb, var(--cb-primary) 26%, transparent);
+    --cb-row-active-bg: color-mix(in srgb, var(--cb-primary) 10%, transparent);
+    --cb-row-active-solid-bg: color-mix(in srgb, var(--cb-primary) 10%, var(--cb-sidebar-bg));
+    --cb-row-active-border: color-mix(in srgb, var(--cb-primary) 18%, transparent);
+    --cb-new-btn-bg: linear-gradient(180deg, color-mix(in srgb, var(--cb-primary) 88%, #ffffff) 0%, var(--cb-primary) 100%);
+  }
 }
 
 .fyra-chatbox *,
@@ -4920,17 +5214,18 @@ defineExpose({
 }
 
 .fyra-chatbox.is-dark {
-  --cb-bg: #0f172a;
-  --cb-surface-subtle: #182234;
+  --cb-bg: var(--wb-surface, #0f172a);
+  --cb-surface-subtle: var(--wb-surface-muted, #182234);
   --cb-surface-elevated: #0b1120;
-  --cb-border: #1e293b;
-  --cb-border-strong: #334155;
-  --cb-text: #f1f5f9;
-  --cb-text-secondary: #cbd5e1;
-  --cb-text-muted: #94a3b8;
-  --cb-primary: #3b82f6;
-  --cb-primary-hover: #60a5fa;
-  --cb-primary-soft: rgba(59, 130, 246, 0.15);
+  --cb-border: var(--wb-border, #1e293b);
+  --cb-border-strong: var(--wb-border-strong, #334155);
+  --cb-text: var(--wb-text, #f1f5f9);
+  --cb-text-secondary: var(--wb-text-secondary, #cbd5e1);
+  --cb-text-muted: var(--wb-text-muted, #94a3b8);
+  --cb-primary: var(--wb-primary, #3b82f6);
+  --cb-primary-hover: var(--wb-primary-hover, #60a5fa);
+  --cb-primary-soft: var(--wb-primary-soft, rgba(59, 130, 246, 0.15));
+  --cb-primary-ring: rgba(96, 165, 250, 0.22);
   --cb-header-bg: linear-gradient(90deg, rgba(59, 130, 246, 0.1), rgba(124, 58, 237, 0.06));
   --cb-user-bg: rgba(59, 130, 246, 0.15);
   --cb-user-border: rgba(96, 165, 250, 0.32);
@@ -4951,6 +5246,21 @@ defineExpose({
   --cb-row-active-border: rgba(96, 165, 250, 0.28);
   --cb-row-active-text: #93c5fd;
   --cb-row-overlay-bg: var(--cb-row-hover-bg);
+}
+
+@supports (color: color-mix(in srgb, red, blue)) {
+  .fyra-chatbox.is-dark {
+    --cb-primary-hover: var(--wb-primary-hover, color-mix(in srgb, var(--cb-primary) 78%, #ffffff));
+    --cb-primary-soft: var(--wb-primary-soft, color-mix(in srgb, var(--cb-primary) 16%, transparent));
+    --cb-primary-ring: color-mix(in srgb, var(--cb-primary) 24%, transparent);
+    --cb-header-bg: linear-gradient(90deg, color-mix(in srgb, var(--cb-primary) 12%, transparent), transparent 68%);
+    --cb-user-bg: var(--wb-primary-soft, color-mix(in srgb, var(--cb-primary) 16%, transparent));
+    --cb-user-border: color-mix(in srgb, var(--cb-primary) 34%, transparent);
+    --cb-row-active-bg: color-mix(in srgb, var(--cb-primary) 16%, transparent);
+    --cb-row-active-solid-bg: color-mix(in srgb, var(--cb-primary) 18%, var(--cb-sidebar-bg));
+    --cb-row-active-border: color-mix(in srgb, var(--cb-primary) 30%, transparent);
+    --cb-row-active-text: color-mix(in srgb, var(--cb-primary) 55%, #ffffff);
+  }
 }
 
 .fyra-chatbox.is-dragging {
@@ -5739,6 +6049,97 @@ defineExpose({
   flex-shrink: 0;
 }
 
+/* Collapsible Reasoning / Thinking Accordion */
+.fyra-cb-reasoning {
+  margin: 0 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--cb-border);
+  border-left: 2.5px solid var(--cb-primary);
+  background: rgba(148, 163, 184, 0.07);
+  overflow: hidden;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.fyra-chatbox.is-dark .fyra-cb-reasoning {
+  background: rgba(15, 23, 42, 0.55);
+  border-color: rgba(148, 163, 184, 0.16);
+  border-left-color: var(--cb-primary);
+}
+
+.fyra-cb-reasoning-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: none;
+  background: transparent;
+  color: var(--cb-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.fyra-cb-reasoning-toggle:hover {
+  background: rgba(148, 163, 184, 0.08);
+  color: var(--cb-text);
+}
+
+.fyra-cb-reasoning-icon {
+  flex-shrink: 0;
+  color: var(--cb-primary);
+  opacity: 0.9;
+}
+
+.fyra-cb-reasoning.is-thinking .fyra-cb-reasoning-icon {
+  animation: fyra-cb-live-pulse 1.5s ease-in-out infinite;
+}
+
+.fyra-cb-reasoning-label {
+  font-weight: 600;
+  color: var(--cb-text-secondary);
+}
+
+.fyra-cb-reasoning-hint {
+  font-size: 11px;
+  color: var(--cb-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fyra-cb-reasoning-chevron {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--cb-text-muted);
+  transition: transform 0.14s ease;
+}
+
+.fyra-cb-reasoning.is-open .fyra-cb-reasoning-chevron {
+  transform: rotate(90deg);
+}
+
+.fyra-cb-reasoning-body {
+  padding: 6px 12px 10px;
+  border-top: 1px solid var(--cb-border);
+  max-height: 260px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.fyra-cb-reasoning-text {
+  margin: 0;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.58;
+  color: var(--cb-text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 /* Message text */
 .fyra-cb-msg-content {
   margin: 0;
@@ -5959,6 +6360,18 @@ defineExpose({
 }
 
 /* Composer */
+.fyra-cb-composer-shell {
+  position: relative;
+  z-index: 10;
+  width: 100%;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.fyra-chatbox.is-full .fyra-cb-composer-shell {
+  padding: 4px 14px 12px;
+}
+
 .fyra-cb-composer {
   position: relative;
   z-index: 10;
@@ -5970,6 +6383,53 @@ defineExpose({
   background: var(--cb-bg);
   overflow: visible;
   flex-shrink: 0;
+}
+
+.fyra-chatbox.is-full .fyra-cb-composer {
+  max-width: 880px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 10px 12px 9px;
+  border-radius: 12px;
+  border: 1px solid var(--cb-border-strong);
+  background: var(--cb-surface-elevated);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.05);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.fyra-chatbox.is-dark.is-full .fyra-cb-composer {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+}
+
+.fyra-chatbox.is-full .fyra-cb-composer:focus-within {
+  border-color: var(--cb-primary);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.07), 0 0 0 3px var(--cb-primary-ring);
+}
+
+.fyra-chatbox.is-full .fyra-cb-textarea {
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  padding: 2px 2px 4px;
+  box-shadow: none;
+}
+
+.fyra-chatbox.is-full .fyra-cb-textarea:focus {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.fyra-chatbox.is-full .fyra-cb-attachments,
+.fyra-chatbox.is-full .fyra-cb-ref-tray {
+  max-width: 880px;
+  width: calc(100% - 28px);
+  margin: 0 auto 6px;
+  border: 1px solid var(--cb-border);
+  border-radius: 10px;
+}
+
+.fyra-chatbox.is-compact .fyra-cb-composer-shell {
+  padding: 0;
 }
 
 .fyra-chatbox.is-compact .fyra-cb-composer {
@@ -6021,7 +6481,7 @@ defineExpose({
 
 .fyra-cb-textarea:focus {
   border-color: var(--cb-primary);
-  box-shadow: 0 0 0 3px rgba(56, 127, 252, 0.09);
+  box-shadow: 0 0 0 3px var(--cb-primary-ring);
 }
 
 .fyra-cb-tool-svg {
@@ -6323,6 +6783,14 @@ defineExpose({
   min-height: 0;
 }
 
+.fyra-cb-sidebar-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 47;
+  background: rgba(15, 23, 42, 0.36);
+  backdrop-filter: blur(1.5px);
+}
+
 .fyra-cb-sidebar {
   position: relative;
   display: flex;
@@ -6333,6 +6801,29 @@ defineExpose({
   overflow: visible;
   background: var(--cb-sidebar-bg);
   border-right: 1px solid var(--cb-border);
+}
+
+.fyra-cb-sidebar.is-overlay {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 48;
+  width: min(272px, 84%);
+  max-width: 100%;
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.22);
+}
+
+.fyra-chatbox.is-dark .fyra-cb-sidebar.is-overlay {
+  box-shadow: 0 16px 44px rgba(0, 0, 0, 0.56);
+}
+
+@media (max-width: 900px) {
+  .fyra-cb-sidebar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 48;
+    width: min(272px, 84%);
+    box-shadow: 0 12px 36px rgba(15, 23, 42, 0.22);
+  }
 }
 
 .fyra-chatbox.is-dark .fyra-cb-sidebar {
@@ -6359,13 +6850,13 @@ defineExpose({
   height: 32px;
   padding: 0 12px;
   border-radius: 8px;
-  border: 1px solid rgba(37, 99, 235, 0.25);
-  background: linear-gradient(180deg, #4b83fb 0%, #336ef2 100%);
+  border: 1px solid var(--cb-user-border);
+  background: var(--cb-new-btn-bg);
   color: #ffffff;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.16);
   transition: filter 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
 }
 

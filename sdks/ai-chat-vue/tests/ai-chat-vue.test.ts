@@ -2935,4 +2935,193 @@ describe('@fyraopen/ai-chat-vue', () => {
       mounted.unmount();
     }
   });
+
+  it('34. Wave 110 Collapsible reasoning accordion expands while thinking, collapses when answered, and toggles on click', async () => {
+    const messages = ref<Array<Record<string, unknown>>>([
+      { id: 'u-r1', role: 'user', content: '推导结构载荷', reasoningContent: '不应渲染在用户消息中' },
+      {
+        id: 'a-r1',
+        role: 'assistant',
+        content: '',
+        streaming: true,
+        reasoningContent: '第一步：核查二层楼板荷载标准值。\n第二步：校核梁柱节点配筋。',
+      },
+    ]);
+
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: 'full',
+        showModelPill: false,
+        messages: messages.value,
+      }),
+    );
+
+    try {
+      await flush();
+
+      // User message never renders reasoning accordion
+      expect(mounted.el.querySelector('[data-chatbox-msg-role="user"] [data-chatbox-reasoning-box]')).toBeNull();
+
+      // While streaming with no final answer yet -> expanded by default with "深度思考中…"
+      const box = mounted.el.querySelector('[data-chatbox-msg-role="assistant"] [data-chatbox-reasoning-box="true"]');
+      expect(box).not.toBeNull();
+      expect(box?.getAttribute('data-chatbox-reasoning-open')).toBe('true');
+      expect(box?.textContent).toContain('深度思考中…');
+      expect(box?.querySelector('[data-chatbox-reasoning-body="true"]')?.textContent).toContain('核查二层楼板荷载标准值');
+
+      // Once final answer content arrives -> collapses automatically & switches label to "深度思考过程"
+      messages.value = [
+        messages.value[0]!,
+        {
+          id: 'a-r1',
+          role: 'assistant',
+          content: '荷载校核完成，满足规范要求。',
+          streaming: false,
+          reasoning: '第一步：核查二层楼板荷载标准值。\n第二步：校核梁柱节点配筋。',
+        },
+      ];
+      await flush();
+      expect(box?.getAttribute('data-chatbox-reasoning-open')).toBe('false');
+      expect(box?.textContent).toContain('深度思考过程');
+      expect(box?.querySelector('[data-chatbox-reasoning-body="true"]')).toBeNull();
+
+      // Clicking toggle manually expands & then collapses cleanly
+      const toggleBtn = box?.querySelector('[data-chatbox-reasoning-toggle="true"]') as HTMLButtonElement | null;
+      toggleBtn?.click();
+      await flush();
+      expect(box?.getAttribute('data-chatbox-reasoning-open')).toBe('true');
+      expect(box?.querySelector('[data-chatbox-reasoning-body="true"]')?.textContent).toContain('校核梁柱节点配筋');
+
+      toggleBtn?.click();
+      await flush();
+      expect(box?.getAttribute('data-chatbox-reasoning-open')).toBe('false');
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('35. Wave 110 Responsive narrow sidebar starts collapsed, opens as overlay drawer with backdrop, and auto-closes on backdrop/session click', async () => {
+    const origWidthDesc = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 640 });
+
+    const selected: string[] = [];
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: 'full',
+        showModelPill: false,
+        showSessionSidebar: true,
+        sessions: [
+          { id: 'n-1', title: '窄屏会话 A' },
+          { id: 'n-2', title: '窄屏会话 B' },
+        ],
+        activeSessionId: 'n-1',
+        'onSelect-session': (id: string) => selected.push(id),
+      }),
+    );
+
+    try {
+      await flush();
+      const root = mounted.el.querySelector('[data-fyra-chatbox="true"]');
+      expect(root?.getAttribute('data-chatbox-narrow')).toBe('true');
+      expect(root?.classList.contains('is-narrow')).toBe(true);
+      // Starts collapsed on narrow layout so chat area gets 100% width
+      expect(mounted.el.querySelector('[data-chatbox-sidebar="true"]')).toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-sidebar-backdrop="true"]')).toBeNull();
+
+      // Click expand button -> sidebar renders as overlay with backdrop
+      const openBtn = mounted.el.querySelector('[data-chatbox-toggle-sidebar="true"]') as HTMLButtonElement | null;
+      expect(openBtn).not.toBeNull();
+      openBtn?.click();
+      await flush();
+
+      const sidebar = mounted.el.querySelector('[data-chatbox-sidebar="true"]');
+      const backdrop = mounted.el.querySelector('[data-chatbox-sidebar-backdrop="true"]') as HTMLDivElement | null;
+      expect(sidebar?.classList.contains('is-overlay')).toBe(true);
+      expect(sidebar?.getAttribute('data-chatbox-sidebar-overlay')).toBe('true');
+      expect(backdrop).not.toBeNull();
+
+      // Clicking backdrop closes drawer cleanly
+      backdrop?.click();
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-sidebar="true"]')).toBeNull();
+
+      // Reopen and click session B -> emits select-session & auto-closes drawer
+      (mounted.el.querySelector('[data-chatbox-toggle-sidebar="true"]') as HTMLButtonElement)?.click();
+      await flush();
+      (
+        mounted.el.querySelector('[data-chatbox-session-item="n-2"] .fyra-cb-session-main') as HTMLButtonElement | null
+      )?.click();
+      await flush();
+      expect(selected).toEqual(['n-2']);
+      expect(mounted.el.querySelector('[data-chatbox-sidebar="true"]')).toBeNull();
+    } finally {
+      mounted.unmount();
+      if (origWidthDesc) {
+        Object.defineProperty(window, 'innerWidth', origWidthDesc);
+      } else {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
+      }
+    }
+  });
+
+  it('36. Wave 110 Full-mode centered composer shell structure and compact-mode flush compatibility', async () => {
+    const mode = ref<'full' | 'compact'>('full');
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: mode.value,
+        showModelPill: false,
+      }),
+    );
+
+    try {
+      await flush();
+      const root = mounted.el.querySelector('[data-fyra-chatbox="true"]');
+      const shell = mounted.el.querySelector('[data-chatbox-composer-shell="true"]');
+      expect(root?.classList.contains('is-full')).toBe(true);
+      expect(shell).not.toBeNull();
+      expect(shell?.querySelector('form.fyra-cb-composer')).not.toBeNull();
+
+      mode.value = 'compact';
+      await flush();
+      expect(root?.classList.contains('is-compact')).toBe(true);
+      expect(mounted.el.querySelector('[data-chatbox-composer-shell="true"] form.fyra-cb-composer')).not.toBeNull();
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('37. Wave 110 Per-turn combined attachment payload budget (8 MB) rejects overflow with clear friendly notice', async () => {
+    const chatRef = ref<InstanceType<typeof FyraAiChatBox> | null>(null);
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        ref: chatRef,
+        mode: 'full',
+        showModelPill: false,
+        maxAttachments: 4,
+      }),
+    );
+
+    try {
+      await flush();
+      // Create two 4.5 MB base64 PNG payloads (each under 10 MB individual cap, combined > 8 MB total budget)
+      const bigPayload = 'data:image/png;base64,' + 'A'.repeat(4_600_000);
+      const added1 = await chatRef.value?.addFiles([
+        { name: 'shot-1.png', type: 'image/png', size: 3_400_000, data_url: bigPayload },
+      ]);
+      await flush();
+      expect(added1).toHaveLength(1);
+      expect(mounted.el.querySelector('[data-chatbox-attachment-error="true"]')).toBeNull();
+
+      const added2 = await chatRef.value?.addFiles([
+        { name: 'shot-2.png', type: 'image/png', size: 3_400_000, data_url: bigPayload },
+      ]);
+      await flush();
+      expect(added2).toHaveLength(0);
+      expect(mounted.el.querySelectorAll('.fyra-cb-pending-item')).toHaveLength(1);
+      const errBanner = mounted.el.querySelector('[data-chatbox-attachment-error="true"]');
+      expect(errBanner?.textContent).toContain('当前附件总大小超出 8 MB 上限');
+    } finally {
+      mounted.unmount();
+    }
+  });
 });

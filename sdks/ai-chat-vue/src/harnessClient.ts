@@ -292,6 +292,7 @@ export interface HarnessSessionMessage {
   readonly id: string;
   readonly role: 'user' | 'assistant' | 'system';
   readonly content: string;
+  readonly reasoningContent?: string;
   readonly createdAt?: string;
   readonly engine?: string;
   readonly model?: string;
@@ -2044,6 +2045,7 @@ function normalizeSessionMessage(raw: unknown, idx: number): HarnessSessionMessa
   const role: 'user' | 'assistant' | 'system' =
     roleRaw === 'user' ? 'user' : roleRaw === 'system' ? 'system' : 'assistant';
   const content = readRawString(raw, 'content', 'text');
+  const reasoningContent = readRawString(raw, 'reasoning_content', 'reasoningContent', 'reasoning');
   const id = readString(raw, 'id') || `msg-${idx}`;
   const createdAt = readString(raw, 'created_at', 'createdAt');
   const engine = readString(raw, 'engine');
@@ -2056,6 +2058,7 @@ function normalizeSessionMessage(raw: unknown, idx: number): HarnessSessionMessa
     id,
     role,
     content,
+    ...(reasoningContent ? { reasoningContent } : {}),
     ...(createdAt ? { createdAt } : {}),
     ...(engine ? { engine } : {}),
     ...(model ? { model } : {}),

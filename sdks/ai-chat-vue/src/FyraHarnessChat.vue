@@ -299,10 +299,13 @@ export interface HarnessChatMessage {
   readonly id: string;
   readonly role: 'user' | 'assistant';
   content: string;
+  reasoningContent?: string;
+  reasoning?: string;
   readonly createdAt?: string;
   engine?: string;
   model?: string;
   provider?: string;
+  kind?: string;
   streaming?: boolean;
   statusText?: string;
   toolCalls?: HarnessToolSummary[];
@@ -310,6 +313,8 @@ export interface HarnessChatMessage {
   attachments?: ChatAttachment[];
   proposal?: HarnessProposal | null;
 }
+
+export type ChatMessage = HarnessChatMessage;
 
 export interface HarnessToolEventPayload {
   readonly phase: 'call' | 'result' | 'status';
@@ -774,6 +779,7 @@ async function loadManagedSessionMessages(sessionId: string): Promise<void> {
         id: m.id,
         role: m.role,
         content: m.content,
+        ...(m.reasoningContent ? { reasoningContent: m.reasoningContent } : {}),
         ...(m.createdAt ? { createdAt: m.createdAt } : {}),
         ...(m.engine ? { engine: m.engine } : {}),
         ...(m.model ? { model: m.model } : {}),
