@@ -1,0 +1,448 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bimcc/fyrax-sdk/contracts/document-paradigm-v1.schema.json",
+  "title": "Fyra Dual-Form Document-Centric Tool App Paradigm Contract (fyra.document-paradigm.v1 · ADR-013 v2)",
+  "description": "Machine-checkable public contract for ADR-013 v2 covering four-tier document ownership (file_backed vs domain_governed), lineage-aware offline export & reconciliation, explicit workspace promotion, immutable deliverable archive projection to Workspace FileBox, workspace bidirectional data bindings & feedback events, and unified fyra.mfe.v1 host origin sync.",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "const": "fyra.document-paradigm.v1"
+    },
+    "documentOriginRef": {
+      "$ref": "#/$defs/DocumentOriginRef"
+    },
+    "documentLineageMeta": {
+      "$ref": "#/$defs/DocumentLineageMeta"
+    },
+    "documentPromotionRequest": {
+      "$ref": "#/$defs/DocumentPromotionRequest"
+    },
+    "deliverableArchiveProjection": {
+      "$ref": "#/$defs/DeliverableArchiveProjection"
+    },
+    "workspaceDataBinding": {
+      "$ref": "#/$defs/WorkspaceDataBinding"
+    },
+    "workspaceFeedbackEvent": {
+      "$ref": "#/$defs/WorkspaceFeedbackEvent"
+    },
+    "mfeDocumentOriginEvent": {
+      "$ref": "#/$defs/MfeDocumentOriginEvent"
+    }
+  },
+  "$defs": {
+    "DocumentTier": {
+      "type": "string",
+      "enum": [
+        "local",
+        "personal_cloud",
+        "workspace_file",
+        "workspace_governed"
+      ],
+      "description": "Four-tier document origin level: Tier 0 local disk, Tier 1 Personal FileBox, Tier 2A Workspace FileBox free document, Tier 2B Workspace domain-governed business entity."
+    },
+    "DocumentOwnership": {
+      "type": "string",
+      "enum": [
+        "file_backed",
+        "domain_governed"
+      ],
+      "description": "Dual-form sovereignty model separating free file-backed documents from state-machine-protected workspace domain aggregates."
+    },
+    "DocumentGovernanceState": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "in_review",
+        "approved_baseline",
+        "archived",
+        "read_only"
+      ],
+      "description": "Lifecycle governance state enforced on workspace-governed domain documents."
+    },
+    "DocumentOriginRef": {
+      "title": "Active Document Origin & Governance Reference",
+      "description": "Canonical metadata identifying where the active document lives, its ownership sovereignty, workspace scope, revision, and editability.",
+      "type": "object",
+      "required": [
+        "appKey",
+        "tier",
+        "ownership"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "appKey": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$",
+          "description": "Registered Fyra application key (e.g. fyrachron, fyraxsheet, fyraspan, fyraconvert)."
+        },
+        "tier": {
+          "$ref": "#/$defs/DocumentTier"
+        },
+        "ownership": {
+          "$ref": "#/$defs/DocumentOwnership"
+        },
+        "governanceState": {
+          "$ref": "#/$defs/DocumentGovernanceState"
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "workspaceName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "fileBoxNodeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "domainDocumentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "readOnly": {
+          "type": "boolean"
+        }
+      }
+    },
+    "DocumentLineageMeta": {
+      "title": "Read-Only Offline Export Lineage Metadata",
+      "description": "Embedded read-only lineage metadata attached when exporting a workspace document to local disk or personal cloud so future re-import detects baseline drift safely.",
+      "type": "object",
+      "required": [
+        "sourceTier",
+        "sourceOwnership",
+        "tenantId",
+        "workspaceId",
+        "documentId",
+        "baseRevision",
+        "exportedAt",
+        "appKey"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "sourceTier": {
+          "$ref": "#/$defs/DocumentTier"
+        },
+        "sourceOwnership": {
+          "$ref": "#/$defs/DocumentOwnership"
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "documentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "baseRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exportedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "appKey": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"
+        }
+      }
+    },
+    "DocumentPromotionRequest": {
+      "title": "Explicit Document Tier Promotion Request",
+      "description": "ADR-013 Iron Rule 1: Promoting a local, personal_cloud, or workspace_file document into a higher tier (especially workspace_governed) requires explicit user consent.",
+      "type": "object",
+      "required": [
+        "sourceTier",
+        "targetTier",
+        "targetOwnership",
+        "explicitUserConsent"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "sourceTier": {
+          "$ref": "#/$defs/DocumentTier"
+        },
+        "targetTier": {
+          "$ref": "#/$defs/DocumentTier"
+        },
+        "targetOwnership": {
+          "$ref": "#/$defs/DocumentOwnership"
+        },
+        "targetWorkspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "explicitUserConsent": {
+          "const": true,
+          "description": "Must always be true; silent background upload or promotion is strictly prohibited."
+        },
+        "preserveLocalCopy": {
+          "type": "boolean"
+        }
+      }
+    },
+    "DeliverableArchiveProjection": {
+      "title": "Immutable Deliverable Archive Projection to Workspace FileBox",
+      "description": "ADR-013 Iron Rule 3: Approved baselines and finalized reports automatically project immutable deliverables into the workspace's 1:1 bound FileBox archive directory with a deep-link back to the governed source document.",
+      "type": "object",
+      "required": [
+        "appKey",
+        "sourceDocumentId",
+        "publishedRevision",
+        "targetWorkspaceId",
+        "archivePath",
+        "artifactKinds",
+        "immutable",
+        "publishedAt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "appKey": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"
+        },
+        "sourceDocumentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "publishedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "targetWorkspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "archivePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^/(?!.*(?:^|/)\\.\\.(?:/|$)).+",
+          "description": "Normalized workspace FileBox archive path (leading '/', no '..' traversal segments)."
+        },
+        "artifactKinds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "description": "Artifact formats included in the immutable archive bundle (e.g. fcp, pdf, xlsx)."
+        },
+        "deepLinkUrl": {
+          "type": "string",
+          "format": "uri",
+          "maxLength": 1024
+        },
+        "immutable": {
+          "const": true,
+          "description": "Archived projections are immutable records and must never be overwritten in place."
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "governanceState": {
+          "$ref": "#/$defs/DocumentGovernanceState"
+        }
+      }
+    },
+    "WorkspaceDataBinding": {
+      "title": "Workspace Master Data Binding Reference (Input Contract)",
+      "description": "Lightweight reference and cached snapshot binding a workspace-governed document to workspace master data. Automatically freezes to static read-only cache when detached from the workspace.",
+      "type": "object",
+      "required": [
+        "bindingId",
+        "bindingType",
+        "workspaceId",
+        "sourceAppKey",
+        "syncRevision",
+        "frozenWhenDetached"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "bindingId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "bindingType": {
+          "type": "string",
+          "enum": [
+            "bim_elements",
+            "wbs_nodes",
+            "org_members",
+            "mdm_entities",
+            "field_inspections"
+          ]
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sourceAppKey": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"
+        },
+        "syncRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frozenWhenDetached": {
+          "const": true,
+          "description": "When exported or moved outside the workspace, live sync pauses and cached data remains readable offline without errors."
+        },
+        "cachedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "WorkspaceFeedbackEvent": {
+      "title": "Workspace Business Feedback Event (Output Contract)",
+      "description": "Structured publish-only event emitted from a workspace-governed document tool to drive downstream systems (e.g. CubeSite 4D simulation, FyraChat approval/warning cards, FyraData master tables).",
+      "type": "object",
+      "required": [
+        "schemaVersion",
+        "eventId",
+        "appKey",
+        "eventType",
+        "tenantId",
+        "workspaceId",
+        "sourceDocumentId",
+        "publishedRevision",
+        "summary",
+        "occurredAt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "const": "fyra.document-feedback.v1"
+        },
+        "eventId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "appKey": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$"
+        },
+        "eventType": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{2,95}$",
+          "examples": [
+            "schedule.baseline.published",
+            "schedule.progress.reported",
+            "schedule.milestone.warning",
+            "sheet.table.published",
+            "sheet.boq.approved"
+          ]
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sourceDocumentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "publishedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "archiveProjection": {
+          "$ref": "#/$defs/DeliverableArchiveProjection"
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "MfeDocumentOriginEvent": {
+      "title": "Unified fyra.mfe.v1 Document Origin Sync Event",
+      "description": "Message posted by an embedded document-centric tool app to its trusted Fyra host shell whenever active document origin, governance state, or revision changes.",
+      "type": "object",
+      "required": [
+        "protocol",
+        "type",
+        "event",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "const": "fyra.mfe.v1"
+        },
+        "type": {
+          "const": "fyra:mfe:event"
+        },
+        "event": {
+          "const": "document.origin.changed"
+        },
+        "topic": {
+          "const": "document.origin.changed"
+        },
+        "payload": {
+          "$ref": "#/$defs/DocumentOriginRef"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

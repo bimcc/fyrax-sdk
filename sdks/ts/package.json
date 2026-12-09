@@ -27,6 +27,10 @@
     "./embed": {
       "types": "./dist/embed.d.ts",
       "import": "./dist/embed.js"
+    },
+    "./document": {
+      "types": "./dist/document-paradigm.d.ts",
+      "import": "./dist/document-paradigm.js"
     }
   },
   "files": [
@@ -36,7 +40,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/sdk.test.mjs test/embed.test.mjs test/surface-policy.test.mjs",
+    "test": "npm run build && node --test test/sdk.test.mjs test/embed.test.mjs test/surface-policy.test.mjs test/document-paradigm.test.mjs",
     "prepack": "npm run build"
   },
   "dependencies": {},

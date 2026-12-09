@@ -223,6 +223,62 @@ for (const defName of [
   }
 }
 
+const docParadigmSchema = JSON.parse(
+  fs.readFileSync(path.join(ROOT, "contracts", "document-paradigm-v1.schema.json"), "utf8")
+);
+if (docParadigmSchema?.$schema !== "https://json-schema.org/draft/2020-12/schema") {
+  throw new Error("contracts/document-paradigm-v1.schema.json must use Draft 2020-12 $schema");
+}
+for (const defName of [
+  "DocumentTier",
+  "DocumentOwnership",
+  "DocumentGovernanceState",
+  "DocumentOriginRef",
+  "DocumentLineageMeta",
+  "DocumentPromotionRequest",
+  "DeliverableArchiveProjection",
+  "WorkspaceDataBinding",
+  "WorkspaceFeedbackEvent",
+  "MfeDocumentOriginEvent",
+]) {
+  if (!docParadigmSchema?.$defs?.[defName]) {
+    throw new Error(`contracts/document-paradigm-v1.schema.json missing $defs.${defName}`);
+  }
+}
+const docTierEnum = docParadigmSchema.$defs.DocumentTier?.enum || [];
+if (JSON.stringify(docTierEnum) !== JSON.stringify(["local", "personal_cloud", "workspace_file", "workspace_governed"])) {
+  throw new Error(`contracts/document-paradigm-v1.schema.json DocumentTier enum mismatch: ${JSON.stringify(docTierEnum)}`);
+}
+const docOwnershipEnum = docParadigmSchema.$defs.DocumentOwnership?.enum || [];
+if (JSON.stringify(docOwnershipEnum) !== JSON.stringify(["file_backed", "domain_governed"])) {
+  throw new Error(`contracts/document-paradigm-v1.schema.json DocumentOwnership enum mismatch: ${JSON.stringify(docOwnershipEnum)}`);
+}
+const docGovEnum = docParadigmSchema.$defs.DocumentGovernanceState?.enum || [];
+if (JSON.stringify(docGovEnum) !== JSON.stringify(["draft", "in_review", "approved_baseline", "archived", "read_only"])) {
+  throw new Error(`contracts/document-paradigm-v1.schema.json DocumentGovernanceState enum mismatch: ${JSON.stringify(docGovEnum)}`);
+}
+if (docParadigmSchema.$defs.DocumentPromotionRequest?.properties?.explicitUserConsent?.const !== true) {
+  throw new Error("contracts/document-paradigm-v1.schema.json DocumentPromotionRequest.explicitUserConsent must lock const=true");
+}
+if (docParadigmSchema.$defs.DeliverableArchiveProjection?.properties?.immutable?.const !== true) {
+  throw new Error("contracts/document-paradigm-v1.schema.json DeliverableArchiveProjection.immutable must lock const=true");
+}
+if (docParadigmSchema.$defs.WorkspaceDataBinding?.properties?.frozenWhenDetached?.const !== true) {
+  throw new Error("contracts/document-paradigm-v1.schema.json WorkspaceDataBinding.frozenWhenDetached must lock const=true");
+}
+if (docParadigmSchema.$defs.WorkspaceFeedbackEvent?.properties?.schemaVersion?.const !== "fyra.document-feedback.v1") {
+  throw new Error("contracts/document-paradigm-v1.schema.json WorkspaceFeedbackEvent.schemaVersion must lock const=fyra.document-feedback.v1");
+}
+const mfeOriginProps = docParadigmSchema.$defs.MfeDocumentOriginEvent?.properties || {};
+if (
+  mfeOriginProps.protocol?.const !== "fyra.mfe.v1" ||
+  mfeOriginProps.type?.const !== "fyra:mfe:event" ||
+  mfeOriginProps.event?.const !== "document.origin.changed"
+) {
+  throw new Error("contracts/document-paradigm-v1.schema.json MfeDocumentOriginEvent must lock protocol/type/event consts");
+}
+console.log("\n>>> [contracts] Verified document-paradigm-v1.schema.json (ADR-013 v2, 10 $defs & governance invariants)");
+
 const goldenVectorsPath = path.join(ROOT, "contracts", "golden-vectors.v1.json");
 const goldenVectors = JSON.parse(fs.readFileSync(goldenVectorsPath, "utf8"));
 const hv = goldenVectors?.trusted_bff_hmac;

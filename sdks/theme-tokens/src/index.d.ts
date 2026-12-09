@@ -17,6 +17,11 @@ export declare const FYRA_THEME_DEFAULTS: Readonly<{
   dark: Readonly<Record<string, string>>;
 }>;
 
+export declare const FYRA_DOCUMENT_TIER_TOKENS: Readonly<{
+  light: Readonly<Record<string, string>>;
+  dark: Readonly<Record<string, string>>;
+}>;
+
 export declare function sanitizeFyraThemeTokens(
   rawTokens: unknown
 ): Record<string, string>;

@@ -11,7 +11,7 @@ whenToUse: "Use whenever integrating an application or service into FyraBase, Fy
 - **GitHub 公开镜像**：`https://github.com/bimcc/fyrax-sdk`
 - **全生态最高权威总纲（必读第一篇）**：`docs/architecture-convergence-charter.md`（对应 `fyraxbase` 主仓 `ADR-011`）
 - **应用作用域与多端投放契约（必读第二篇）**：`docs/architecture-app-scope-and-surfaces.md`（对应 `fyraxbase` 主仓 `ADR-012`：`not_required / optional / required` 三态作用域 + `surfaces.mobile` 移动端投放策略）
-- **文档型工具应用三态归属与双向数据联动范式（文档/工具类必读）**：`docs/architecture-document-tool-paradigm.md`（对应 `fyraxbase` 主仓 `ADR-013`：`local / personal_cloud / workspace_cloud` 三态归属、存储面收敛至 `FyraFileBox`、血缘回流与 `WorkspaceDataBinding`/`WorkspaceFeedbackEvent` 双向契约）
+- **文档型工具应用「同工具双形态」与统一界面范式（文档/工具类必读）**：`docs/architecture-document-tool-paradigm.md`（对应 `fyraxbase` 主仓 `ADR-013 v2`：`file_backed` 自由文档 vs `domain_governed` 工作区受控业务实体、FileBox 工作区 1:1 切片与定版成果自动投影归档、`contracts/document-paradigm-v1.schema.json`、`@fyraopen/fyrax-sdk/document` 与 `--fyra-tier-*` 统一归属胶囊规范）
 - **权威产品术语表**：`docs/brand-and-product-glossary.md`
 
 ## 1. 铁律与协作边界（ADR-011 不可违背红线）

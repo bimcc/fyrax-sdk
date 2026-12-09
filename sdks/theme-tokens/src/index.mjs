@@ -23,6 +23,55 @@ export const FYRA_THEME_DEFAULTS = Object.freeze({
   }),
 });
 
+export const FYRA_DOCUMENT_TIER_TOKENS = Object.freeze({
+  light: Object.freeze({
+    "--fyra-tier-local-bg": "#f1f5f9",
+    "--fyra-tier-local-fg": "#475569",
+    "--fyra-tier-local-border": "#cbd5e1",
+    "--fyra-tier-personal-bg": "#eef2ff",
+    "--fyra-tier-personal-fg": "#4338ca",
+    "--fyra-tier-personal-border": "#c7d2fe",
+    "--fyra-tier-ws-file-bg": "#ecfeff",
+    "--fyra-tier-ws-file-fg": "#0e7490",
+    "--fyra-tier-ws-file-border": "#a5f3fc",
+    "--fyra-tier-ws-governed-bg": "#ecfdf5",
+    "--fyra-tier-ws-governed-fg": "#0f766e",
+    "--fyra-tier-ws-governed-border": "#99f6e4",
+    "--fyra-tier-review-bg": "#eff6ff",
+    "--fyra-tier-review-fg": "#1d4ed8",
+    "--fyra-tier-review-border": "#bfdbfe",
+    "--fyra-tier-warn-bg": "#fffbeb",
+    "--fyra-tier-warn-fg": "#b45309",
+    "--fyra-tier-warn-border": "#fde68a",
+    "--fyra-tier-danger-bg": "#fef2f2",
+    "--fyra-tier-danger-fg": "#b91c1c",
+    "--fyra-tier-danger-border": "#fecaca",
+  }),
+  dark: Object.freeze({
+    "--fyra-tier-local-bg": "rgba(148, 163, 184, 0.16)",
+    "--fyra-tier-local-fg": "#cbd5e1",
+    "--fyra-tier-local-border": "rgba(148, 163, 184, 0.34)",
+    "--fyra-tier-personal-bg": "rgba(129, 140, 248, 0.18)",
+    "--fyra-tier-personal-fg": "#c7d2fe",
+    "--fyra-tier-personal-border": "rgba(129, 140, 248, 0.38)",
+    "--fyra-tier-ws-file-bg": "rgba(34, 211, 238, 0.16)",
+    "--fyra-tier-ws-file-fg": "#a5f3fc",
+    "--fyra-tier-ws-file-border": "rgba(34, 211, 238, 0.34)",
+    "--fyra-tier-ws-governed-bg": "rgba(20, 184, 166, 0.18)",
+    "--fyra-tier-ws-governed-fg": "#5eead4",
+    "--fyra-tier-ws-governed-border": "rgba(20, 184, 166, 0.40)",
+    "--fyra-tier-review-bg": "rgba(96, 165, 250, 0.18)",
+    "--fyra-tier-review-fg": "#93c5fd",
+    "--fyra-tier-review-border": "rgba(96, 165, 250, 0.38)",
+    "--fyra-tier-warn-bg": "rgba(251, 191, 36, 0.18)",
+    "--fyra-tier-warn-fg": "#fcd34d",
+    "--fyra-tier-warn-border": "rgba(251, 191, 36, 0.38)",
+    "--fyra-tier-danger-bg": "rgba(248, 113, 113, 0.18)",
+    "--fyra-tier-danger-fg": "#fca5a5",
+    "--fyra-tier-danger-border": "rgba(248, 113, 113, 0.40)",
+  }),
+});
+
 /**
  * Sanitizes an incoming `themeTokens` dictionary from `fyra.mfe.v1` or
  * `fyra.portal-manifest.v1`, keeping only safe `--fyra-*` CSS variable pairs.
