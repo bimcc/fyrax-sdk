@@ -51,19 +51,20 @@ Every application in `FyraBase` declares one canonical `workspaceMode`:
 - **Subsystem Behavior**: Operates purely at Tenant / Organization scope.
 
 ### 3.2 `optional` — Tenant-Accessible + Optional Workspace / Org Context
-- **Examples**: **`FyraVMS`**, `FyraFileBox`, `FyraXCode Studio`, `FyraConvert`.
+- **Examples**: **`FyraVMS`**, `FyraFileBox`, `FyraXCode Studio`, `FyraConvert`, **`FyraChron`**, **`FyraXSheet`**（文档型工具详见 [ADR-013](./architecture-document-tool-paradigm.md)：支持本机 / 个人云盘 / 工作区云空间三态归属，工作区为可选协同上下文，严禁因未选工作区阻断打开）.
 - **Portal Launch Rule**:
   - Accessible when Tenant Entitlement is active AND **any** of the following holds:
     1. User holds **tenant-level** entry/admin permission for the app (`accessScope = "tenant"`), OR
     2. App is enabled in the currently selected workspace with user access (`accessScope = "workspace"`), OR
-    3. App is enabled in at least one other workspace accessible to the user (`accessScope = "workspace"`).
-  - Portal MAY pass `?workspace=<id>` as an **advisory default context** if the current workspace supports the app; if not, portal still launches the app cleanly at tenant level.
-- **Subsystem Behavior (Canonical Reference: `FyraVMS`)**:
-  - Must NEVER hard-block entry with a full-screen "current workspace not enabled" wall if the user holds tenant-level access or another authorized workspace.
-  - Exposes an autonomous in-app scope selector (`全租户 / 全局管理` + authorized workspaces / org units) so tenant operators can manage globally while project members see their authorized workspaces.
+    3. App is enabled in at least one other workspace accessible to the user (`accessScope = "workspace"`), OR
+    4. App supports local/personal document tool mode (ADR-013, e.g., `FyraChron` / `FyraXSheet`).
+  - Portal MAY pass `?workspace=<id>` as an **advisory default context** if the current workspace supports the app; if not, portal still launches the app cleanly without a dead-end workspace wall.
+- **Subsystem Behavior (Canonical Reference: `FyraVMS` & `FyraChron`)**:
+  - Must NEVER hard-block entry with a full-screen "current workspace not enabled" wall if the user holds tenant-level access, another authorized workspace, or local/personal document mode.
+  - Exposes an autonomous in-app scope selector (`全租户 / 全局管理` or `本机 / 个人云盘 / 已授权工作区`) so users can switch cleanly inside the app.
 
 ### 3.3 `required` — Strictly Project / Workspace-Isolated Application
-- **Examples**: `CubeSite` (project 3D digital twin), `FyraChron` (project schedule).
+- **Examples**: `CubeSite` (project 3D digital twin & site GIS).
 - **Portal Launch Rule**:
   - Requires a workspace with the app enabled (`fyraxbase_workspace_apps`).
   - If the currently selected workspace has NOT enabled the app, **but the user has ≥ 1 other authorized workspace with the app enabled**, the portal MUST surface a 1-click **"切换工作区进入"** action listing `availableWorkspaces` rather than a dead-end disabled button.
