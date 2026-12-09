@@ -71,7 +71,14 @@ export type {
 
 export type {
   ChatContextScope,
+  ChatMoveSessionProjectPayload,
+  ChatNewSessionPayload,
+  ChatPinSessionPayload,
+  ChatRenameSessionPayload,
+  ChatSessionGroupBy,
   ChatSessionItem,
+  ChatSessionProject,
+  ChatSessionSortBy,
   HarnessChatMessage,
   HarnessClientToolExecutor,
   HarnessClientToolRequiredPayload,

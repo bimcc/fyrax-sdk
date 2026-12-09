@@ -61,6 +61,10 @@
           :allow-archive="resolvedAllowArchive"
           :allow-copy-session-id="resolvedAllowCopySessionId"
           :allow-fork-session="resolvedAllowForkSession"
+          :show-header-session-id="resolvedShowHeaderSessionId"
+          :show-header-fork="resolvedShowHeaderFork"
+          :show-memory-pill="resolvedShowMemoryPill"
+          :show-composer-hint="resolvedShowComposerHint"
           :allow-session-references="resolvedAllowSessionReferences"
           :show-runtime-controls="resolvedShowRuntimeControls"
           :execution-mode="normalizedExecutionMode"
@@ -86,6 +90,9 @@
           @session-change="handleSessionChange"
           @copy-session-id="handleCopySessionId"
           @fork-session="handleForkSession"
+          @rename-session="handleRenameSession"
+          @pin-session="handlePinSession"
+          @move-session-project="handleMoveSessionProject"
           @archive-session="handleArchiveSession"
           @restore-session="handleRestoreSession"
           @delete-session="handleDeleteSession"
@@ -125,6 +132,10 @@
         :show-session-sidebar="resolvedShowSessionSidebar"
         :allow-copy-session-id="resolvedAllowCopySessionId"
         :allow-fork-session="resolvedAllowForkSession"
+        :show-header-session-id="resolvedShowHeaderSessionId"
+        :show-header-fork="resolvedShowHeaderFork"
+        :show-memory-pill="resolvedShowMemoryPill"
+        :show-composer-hint="resolvedShowComposerHint"
         :allow-session-references="resolvedAllowSessionReferences"
         :show-runtime-controls="resolvedShowRuntimeControls"
         :execution-mode="normalizedExecutionMode"
@@ -150,6 +161,9 @@
         @session-change="handleSessionChange"
         @copy-session-id="handleCopySessionId"
         @fork-session="handleForkSession"
+        @rename-session="handleRenameSession"
+        @pin-session="handlePinSession"
+        @move-session-project="handleMoveSessionProject"
         @archive-session="handleArchiveSession"
         @restore-session="handleRestoreSession"
         @delete-session="handleDeleteSession"
@@ -208,10 +222,18 @@ const props = withDefaults(
     allowArchive?: boolean | string;
     /** Enable collapsible left session sidebar in inline mode (default false). */
     showSessionSidebar?: boolean | string;
-    /** Enable copy Session ID buttons in header & sidebar (default true). */
+    /** Enable copy Session ID action in sidebar menu & optional header button (default true). */
     allowCopySessionId?: boolean | string;
     /** Enable fork session branching action (default false). */
     allowForkSession?: boolean | string;
+    /** Show Session ID pill in top header bar (default false; ID copy lives in sidebar overflow menu). */
+    showHeaderSessionId?: boolean | string;
+    /** Show fork button in top header bar when conversation has messages (default true). */
+    showHeaderFork?: boolean | string;
+    /** Show memory turn count pill in top header bar (default false). */
+    showMemoryPill?: boolean | string;
+    /** Show keyboard shortcut hint in bottom composer toolbar (default false). */
+    showComposerHint?: boolean | string;
     /** Enable cross-session @ reference chips & picker (default true). */
     allowSessionReferences?: boolean | string;
     /** Show dual-track execution mode & agent team controls in composer toolbar (default false). */
@@ -259,6 +281,10 @@ const props = withDefaults(
     showSessionSidebar: false,
     allowCopySessionId: true,
     allowForkSession: false,
+    showHeaderSessionId: false,
+    showHeaderFork: true,
+    showMemoryPill: false,
+    showComposerHint: false,
     allowSessionReferences: true,
     showRuntimeControls: false,
     executionMode: 'auto',
@@ -341,6 +367,12 @@ const resolvedAllowArchive = computed(() => parseBooleanAttr(props.allowArchive,
 const resolvedShowSessionSidebar = computed(() => parseBooleanAttr(props.showSessionSidebar, false));
 const resolvedAllowCopySessionId = computed(() => parseBooleanAttr(props.allowCopySessionId, true));
 const resolvedAllowForkSession = computed(() => parseBooleanAttr(props.allowForkSession, false));
+const resolvedShowHeaderSessionId = computed(() =>
+  parseBooleanAttr(props.showHeaderSessionId, false),
+);
+const resolvedShowHeaderFork = computed(() => parseBooleanAttr(props.showHeaderFork, true));
+const resolvedShowMemoryPill = computed(() => parseBooleanAttr(props.showMemoryPill, false));
+const resolvedShowComposerHint = computed(() => parseBooleanAttr(props.showComposerHint, false));
 const resolvedAllowSessionReferences = computed(() =>
   parseBooleanAttr(props.allowSessionReferences, true),
 );
@@ -551,6 +583,22 @@ function handleCopySessionId(sessionId: string): void {
 
 function handleForkSession(sessionId: string): void {
   dispatchWidgetEvent('fyra-chat:fork-session', { sessionId });
+}
+
+function handleRenameSession(payload: { id: string; title: string }): void {
+  dispatchWidgetEvent('fyra-chat:rename-session', payload);
+}
+
+function handlePinSession(payload: { id: string; pinned: boolean }): void {
+  dispatchWidgetEvent('fyra-chat:pin-session', payload);
+}
+
+function handleMoveSessionProject(payload: {
+  id: string;
+  projectId: string;
+  projectName: string;
+}): void {
+  dispatchWidgetEvent('fyra-chat:move-session-project', payload);
 }
 
 function handleArchiveSession(sessionId: string): void {

@@ -155,6 +155,9 @@ export interface HarnessSessionSummary {
   readonly title: string;
   readonly preview?: string;
   readonly scopeLabel?: string;
+  readonly scopeKey?: string;
+  readonly projectId?: string;
+  readonly projectName?: string;
   readonly archived?: boolean;
   readonly pinned?: boolean;
   readonly forkedFrom?: string;
@@ -1962,6 +1965,9 @@ function normalizeSessionSummary(raw: unknown): HarnessSessionSummary | null {
   const title = readString(raw, 'title') || '新对话';
   const preview = readString(raw, 'preview', 'last_message', 'lastMessage', 'summary');
   const scopeLabel = readString(raw, 'scope_label', 'scopeLabel');
+  const scopeKey = readString(raw, 'scope_key', 'scopeKey', 'app_scope_key', 'appScopeKey');
+  const projectId = readString(raw, 'project_id', 'projectId', 'workspace_id', 'workspaceId');
+  const projectName = readString(raw, 'project_name', 'projectName', 'workspace_name', 'workspaceName');
   const archived = typeof raw.archived === 'boolean' ? raw.archived : undefined;
   const pinned = typeof raw.pinned === 'boolean' ? raw.pinned : undefined;
   const forkedFrom = readString(raw, 'forked_from', 'forkedFrom');
@@ -1994,6 +2000,9 @@ function normalizeSessionSummary(raw: unknown): HarnessSessionSummary | null {
     title,
     ...(preview ? { preview } : {}),
     ...(scopeLabel ? { scopeLabel } : {}),
+    ...(scopeKey ? { scopeKey } : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(projectName ? { projectName } : {}),
     ...(archived !== undefined ? { archived } : {}),
     ...(pinned !== undefined ? { pinned } : {}),
     ...(forkedFrom ? { forkedFrom } : {}),

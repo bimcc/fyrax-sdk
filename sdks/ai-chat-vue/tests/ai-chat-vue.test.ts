@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref } from 'vue';
 import {
   DSH_SSE_PROTOCOL,
@@ -12,7 +12,12 @@ import {
   createHarnessClient,
   parseSafeMarkdown,
   type ChatContextScope,
+  type ChatMoveSessionProjectPayload,
+  type ChatNewSessionPayload,
+  type ChatPinSessionPayload,
+  type ChatRenameSessionPayload,
   type ChatSessionItem,
+  type ChatSessionProject,
   type HarnessCustomTransport,
   type HarnessProposal,
   type HarnessToolEventPayload,
@@ -63,6 +68,14 @@ function mountVue(
 }
 
 describe('@fyraopen/ai-chat-vue', () => {
+  beforeEach(() => {
+    try {
+      window.localStorage?.clear();
+    } catch {
+      // ignore
+    }
+  });
+
   it('1. Exports all core components & safe markdown parser cleanly', () => {
     expect(FyraAiChatBox).toBeTruthy();
     expect(FyraHarnessChat).toBeTruthy();
@@ -611,6 +624,12 @@ describe('@fyraopen/ai-chat-vue', () => {
       await flush();
       expect(events.selected).toEqual(['sess-b']);
 
+      const menuBtnB = mounted.el.querySelector(
+        '[data-chatbox-session-menu-trigger="sess-b"]',
+      ) as HTMLButtonElement | null;
+      expect(menuBtnB).not.toBeNull();
+      menuBtnB?.click();
+      await flush();
       const delBtn = mounted.el.querySelector('[data-chatbox-delete-session="sess-b"]') as HTMLButtonElement | null;
       delBtn?.click();
       await flush();
@@ -948,6 +967,12 @@ describe('@fyraopen/ai-chat-vue', () => {
         projectKey: 'P-100',
       });
 
+      const menuBtn = mounted.el.querySelector(
+        '[data-chatbox-session-menu-trigger="sess-cloud-1"]',
+      ) as HTMLButtonElement | null;
+      expect(menuBtn).not.toBeNull();
+      menuBtn?.click();
+      await flush(2);
       const delBtn = mounted.el.querySelector('[data-chatbox-delete-session="sess-cloud-1"]') as HTMLButtonElement | null;
       delBtn?.click();
       await flush(2);
@@ -1007,7 +1032,11 @@ describe('@fyraopen/ai-chat-vue', () => {
     try {
       await flush();
 
-      // 1. Click delete on s-2 -> confirmation dialog offers BOTH Archive & Permanent Delete
+      // 1. Open ··· menu on s-2 -> click 删除… -> confirmation dialog offers BOTH Archive & Permanent Delete
+      const menuS2 = mounted.el.querySelector('[data-chatbox-session-menu-trigger="s-2"]') as HTMLButtonElement | null;
+      expect(menuS2).not.toBeNull();
+      menuS2?.click();
+      await flush();
       const delS2 = mounted.el.querySelector('[data-chatbox-delete-session="s-2"]') as HTMLButtonElement | null;
       delS2?.click();
       await flush();
@@ -1021,15 +1050,26 @@ describe('@fyraopen/ai-chat-vue', () => {
       expect(deleteEvents).toEqual([]);
       expect(mounted.el.querySelector('[data-chatbox-session-item="s-2"]')).toBeNull();
 
-      // 2. Archived tab appears -> switch to archived tab and see s-2
-      const archivedTab = mounted.el.querySelector('[data-chatbox-archived-toggle="true"]') as HTMLButtonElement | null;
-      expect(archivedTab).not.toBeNull();
-      expect(archivedTab?.textContent).toContain('已归档 (1)');
-      archivedTab?.click();
+      // 2. Open View Options popover -> switch on 仅看已归档 -> slim archived bar appears and s-2 is shown
+      const viewOptTrigger = mounted.el.querySelector(
+        '[data-chatbox-view-options-trigger="true"]',
+      ) as HTMLButtonElement | null;
+      expect(viewOptTrigger).not.toBeNull();
+      viewOptTrigger?.click();
       await flush();
+      const archivedSwitch = mounted.el.querySelector(
+        '[data-chatbox-archived-toggle="true"]',
+      ) as HTMLButtonElement | null;
+      expect(archivedSwitch).not.toBeNull();
+      expect(archivedSwitch?.getAttribute('role')).toBe('switch');
+      expect(archivedSwitch?.getAttribute('aria-checked')).toBe('false');
+      archivedSwitch?.click();
+      await flush();
+      const archivedBanner = mounted.el.querySelector('[data-chatbox-archived-banner="true"]');
+      expect(archivedBanner?.textContent).toContain('已归档对话 (1)');
       expect(mounted.el.querySelector('[data-chatbox-session-item="s-2"]')).not.toBeNull();
 
-      // 3. Click delete inside archived tab -> dialog shows permanent delete only (no archive button)
+      // 3. Click delete inside archived view -> dialog shows permanent delete only (no archive button)
       const delArchived = mounted.el.querySelector('[data-chatbox-delete-session="s-2"]') as HTMLButtonElement | null;
       delArchived?.click();
       await flush();
@@ -1039,14 +1079,14 @@ describe('@fyraopen/ai-chat-vue', () => {
       (mounted.el.querySelector('[data-chatbox-confirm-cancel="true"]') as HTMLButtonElement | null)?.click();
       await flush();
 
-      // 4. Click Restore button -> s-2 returns to Active list and archived tab hides cleanly
+      // 4. Click Restore button -> s-2 returns to Active list and archived banner closes cleanly
       const restoreBtn = mounted.el.querySelector('[data-chatbox-restore-session="s-2"]') as HTMLButtonElement | null;
       expect(restoreBtn).not.toBeNull();
       restoreBtn?.click();
       await flush();
       expect(restoreEvents).toEqual(['s-2']);
       expect(activeSessions.value.some((s) => s.id === 's-2')).toBe(true);
-      expect(mounted.el.querySelector('[data-chatbox-archived-toggle="true"]')).toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-archived-banner="true"]')).toBeNull();
     } finally {
       mounted.unmount();
     }
@@ -1113,11 +1153,16 @@ describe('@fyraopen/ai-chat-vue', () => {
       // Sidebar tracks the managed local session & supports archive + restore without backend!
       const sid = harnessRef.value!.getSessionId();
       expect(mounted.el.querySelector(`[data-chatbox-session-item="${sid}"]`)).not.toBeNull();
+      (mounted.el.querySelector(`[data-chatbox-session-menu-trigger="${sid}"]`) as HTMLButtonElement | null)?.click();
+      await flush();
       (mounted.el.querySelector(`[data-chatbox-delete-session="${sid}"]`) as HTMLButtonElement | null)?.click();
       await flush();
       (mounted.el.querySelector('[data-chatbox-confirm-archive="true"]') as HTMLButtonElement | null)?.click();
       await flush();
+      (mounted.el.querySelector('[data-chatbox-view-options-trigger="true"]') as HTMLButtonElement | null)?.click();
+      await flush();
       expect(mounted.el.querySelector('[data-chatbox-archived-toggle="true"]')).not.toBeNull();
+      expect(mounted.el.querySelector('.fyra-cb-vo-count')?.textContent?.trim()).toBe('1');
 
       // 2. Streaming emitDelta + stop() aborts AbortSignal cleanly
       const slowPromise = harnessRef.value!.sendPrompt('测试流式中断能力');
@@ -1627,12 +1672,14 @@ describe('@fyraopen/ai-chat-vue', () => {
       },
     ]);
 
+    const showHeaderSessionId = ref(false);
     const mounted = mountVue(() =>
       h(FyraAiChatBox, {
         mode: 'full',
         showModelPill: false,
         showSessionSidebar: true,
         allowCopySessionId: true,
+        showHeaderSessionId: showHeaderSessionId.value,
         sessions: sessions.value,
         activeSessionId: 'sess_primary_2026_01',
         'onCopy-session-id': (sid: string) => copiedIds.push(sid),
@@ -1642,13 +1689,22 @@ describe('@fyraopen/ai-chat-vue', () => {
     try {
       await flush();
 
-      // Verify pinned & forkedFrom badges preserved in sidebar
+      // Verify crisp SVG pinned & forkedFrom indicators in compact 1-line sidebar rows
       const row1 = mounted.el.querySelector('[data-chatbox-session-item="sess_primary_2026_01"]');
       const row2 = mounted.el.querySelector('[data-chatbox-session-item="sess_fork_2026_02"]');
-      expect(row1?.querySelector('.fyra-cb-session-pin')).not.toBeNull();
-      expect(row2?.querySelector('.fyra-cb-session-fork-badge')?.textContent).toContain('分支');
+      expect(row1?.querySelector('svg.fyra-cb-session-pin')).not.toBeNull();
+      expect(row2?.querySelector('svg.fyra-cb-session-fork-icon[data-chatbox-session-forked="true"]')).not.toBeNull();
 
-      // 1. Click sidebar copy button -> uses navigator.clipboard.writeText & shows ✓ 已复制
+      // Header ID pill is hidden by default for clean header
+      expect(mounted.el.querySelector('[data-chatbox-header-copy-session-id]')).toBeNull();
+
+      // 1. Open row ··· menu & click 复制会话 ID -> uses navigator.clipboard.writeText & shows ✓ 已复制
+      const menuTrigger2 = mounted.el.querySelector(
+        '[data-chatbox-session-menu-trigger="sess_fork_2026_02"]',
+      ) as HTMLButtonElement | null;
+      expect(menuTrigger2).not.toBeNull();
+      menuTrigger2?.click();
+      await flush();
       const sidebarCopyBtn = mounted.el.querySelector(
         '[data-chatbox-copy-session-id="sess_fork_2026_02"]',
       ) as HTMLButtonElement | null;
@@ -1659,7 +1715,9 @@ describe('@fyraopen/ai-chat-vue', () => {
       expect(copiedIds).toEqual(['sess_fork_2026_02']);
       expect(sidebarCopyBtn?.textContent).toContain('✓ 已复制');
 
-      // 2. Simulate missing/failing navigator.clipboard -> fallback to hidden textarea + document.execCommand('copy')
+      // 2. Enable optional showHeaderSessionId & simulate failing navigator.clipboard -> execCommand fallback
+      showHeaderSessionId.value = true;
+      await flush();
       Object.defineProperty(navigator, 'clipboard', {
         configurable: true,
         value: {
@@ -1795,6 +1853,12 @@ describe('@fyraopen/ai-chat-vue', () => {
 
     try {
       await flush(8);
+      const menuTrigger = mounted.el.querySelector(
+        '[data-chatbox-session-menu-trigger="sess-origin-1"]',
+      ) as HTMLButtonElement | null;
+      expect(menuTrigger).not.toBeNull();
+      menuTrigger?.click();
+      await flush(2);
       const forkBtn = mounted.el.querySelector(
         '[data-chatbox-fork-session="sess-origin-1"]',
       ) as HTMLButtonElement | null;
@@ -2121,6 +2185,446 @@ describe('@fyraopen/ai-chat-vue', () => {
       expect(mounted.el.querySelector('[data-chatbox-question-card="true"]')).toBeNull();
       expect(mounted.el.textContent).toContain('审批与澄清已完成，全部检查通过。');
       expect(mounted.el.querySelector('[data-chatbox-subagent-strip="true"]')?.textContent).toContain('校验零告警');
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('25. Sidebar compact 1-line default, Advanced 显示摘要与标签 toggle, and localStorage persistence', async () => {
+    const prefsKey = 'test_fyra_cb_prefs_25';
+    const sessions: ChatSessionItem[] = [
+      {
+        id: 's-compact-1',
+        title: '紧凑行默认测试',
+        preview: '这是一段仅在舒适双行模式下显示的摘要内容',
+        scopeLabel: '工作台',
+        updatedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+      },
+    ];
+
+    const mounted1 = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: 'full',
+        showModelPill: false,
+        showSessionSidebar: true,
+        sidebarPrefsKey: prefsKey,
+        sessions,
+        activeSessionId: 's-compact-1',
+      }),
+    );
+
+    try {
+      await flush();
+      const listEl = mounted1.el.querySelector('[data-chatbox-session-list="true"]');
+      expect(listEl?.getAttribute('data-chatbox-density')).toBe('compact');
+      expect(mounted1.el.querySelector('.fyra-cb-session-preview')).toBeNull();
+      expect(mounted1.el.querySelector('.fyra-cb-session-scope')).toBeNull();
+      // Compact time formatted as "5m"
+      expect(mounted1.el.querySelector('.fyra-cb-session-time')?.textContent?.trim()).toBe('5m');
+
+      // Open View Options -> expand 高级 -> toggle 显示摘要与标签
+      (mounted1.el.querySelector('[data-chatbox-view-options-trigger="true"]') as HTMLButtonElement)?.click();
+      await flush();
+      expect(mounted1.el.querySelector('[data-chatbox-view-options-popover="true"]')).not.toBeNull();
+      (mounted1.el.querySelector('[data-chatbox-advanced-toggle="true"]') as HTMLButtonElement)?.click();
+      await flush();
+      const detailToggle = mounted1.el.querySelector('[data-chatbox-compact-toggle="true"]') as HTMLButtonElement | null;
+      expect(detailToggle?.getAttribute('aria-checked')).toBe('false');
+      detailToggle?.click();
+      await flush();
+
+      expect(listEl?.getAttribute('data-chatbox-density')).toBe('comfortable');
+      expect(mounted1.el.querySelector('.fyra-cb-session-scope')?.textContent?.trim()).toBe('工作台');
+      expect(mounted1.el.querySelector('.fyra-cb-session-preview')?.textContent?.trim()).toContain('仅在舒适双行模式下显示');
+
+      // Switch grouping to 'none' and sort to 'title'
+      (mounted1.el.querySelector('[data-chatbox-group-by="none"]') as HTMLButtonElement)?.click();
+      (mounted1.el.querySelector('[data-chatbox-sort-by="title"]') as HTMLButtonElement)?.click();
+      await flush();
+
+      const saved = JSON.parse(window.localStorage.getItem(prefsKey) || '{}');
+      expect(saved).toMatchObject({ groupBy: 'none', sortBy: 'title', showDetails: true });
+    } finally {
+      mounted1.unmount();
+    }
+
+    // Remount and verify persisted preferences restore automatically
+    const mounted2 = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: 'full',
+        showModelPill: false,
+        showSessionSidebar: true,
+        sidebarPrefsKey: prefsKey,
+        sessions,
+        activeSessionId: 's-compact-1',
+      }),
+    );
+    try {
+      await flush();
+      const listEl = mounted2.el.querySelector('[data-chatbox-session-list="true"]');
+      expect(listEl?.getAttribute('data-chatbox-density')).toBe('comfortable');
+      expect(listEl?.getAttribute('data-chatbox-group-mode')).toBe('none');
+      expect(mounted2.el.querySelector('.fyra-cb-session-preview')).not.toBeNull();
+    } finally {
+      mounted2.unmount();
+    }
+  });
+
+  it('26. Multi-dimensional grouping (project/time/app/none), empty project + action, and sorting (updated/created/title + pinned)', async () => {
+    const now = Date.now();
+    const DAY = 86_400_000;
+    const projects: ChatSessionProject[] = [
+      { id: 'proj-alpha', name: 'fyraharness' },
+      { id: 'proj-empty', name: 'fyrasheetx' },
+      { id: 'proj-beta', name: 'fyrax-mobile' },
+    ];
+    const sessions: ChatSessionItem[] = [
+      {
+        id: 's-p-beta',
+        title: 'Zeta 移动端适配',
+        projectId: 'proj-beta',
+        scopeLabel: '移动端',
+        updatedAt: new Date(now - 2 * 60_000).toISOString(),
+        createdAt: new Date(now - 10 * DAY).toISOString(),
+      },
+      {
+        id: 's-p-alpha-1',
+        title: 'Alpha 会话 A',
+        projectId: 'proj-alpha',
+        scopeLabel: 'Harness',
+        updatedAt: new Date(now - 2 * DAY).toISOString(),
+        createdAt: new Date(now - 2 * DAY).toISOString(),
+      },
+      {
+        id: 's-p-alpha-pin',
+        title: 'Beta 置顶规范',
+        projectId: 'proj-alpha',
+        scopeLabel: 'Harness',
+        pinned: true,
+        updatedAt: new Date(now - 20 * DAY).toISOString(),
+        createdAt: new Date(now - 20 * DAY).toISOString(),
+      },
+      {
+        id: 's-general',
+        title: '通用咨询对话',
+        scopeLabel: '网盘',
+        updatedAt: new Date(now - DAY).toISOString(),
+        createdAt: new Date(now - 1 * 60_000).toISOString(),
+      },
+    ];
+
+    const newSessionEvents: Array<ChatNewSessionPayload | undefined> = [];
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: 'full',
+        showModelPill: false,
+        showSessionSidebar: true,
+        projects,
+        sessions,
+        'onNew-session': (payload?: ChatNewSessionPayload) => newSessionEvents.push(payload),
+      }),
+    );
+
+    try {
+      await flush();
+
+      // Auto defaults to project grouping when projects exist
+      const groups = Array.from(mounted.el.querySelectorAll('[data-chatbox-session-group]')).map((el) =>
+        el.getAttribute('data-chatbox-session-group'),
+      );
+      // Groups with sessions sorted by latest activity first (proj-beta, proj-alpha), then empty (proj-empty), then __general__
+      expect(groups).toEqual(['project:proj-beta', 'project:proj-alpha', 'project:proj-empty', '__general__']);
+
+      // Within proj-alpha, pinned item appears first even though older
+      const alphaItems = Array.from(
+        mounted.el.querySelectorAll('[data-chatbox-session-group="project:proj-alpha"] [data-chatbox-session-item]'),
+      ).map((el) => el.getAttribute('data-chatbox-session-item'));
+      expect(alphaItems).toEqual(['s-p-alpha-pin', 's-p-alpha-1']);
+
+      // Clicking + on empty project emits new-session with { projectId, projectName }
+      (mounted.el.querySelector('[data-chatbox-group-new-session="proj-empty"]') as HTMLButtonElement)?.click();
+      // Clicking + on 通用对话 emits { projectId: '', projectName: '' }
+      (mounted.el.querySelector('[data-chatbox-group-new-session=""]') as HTMLButtonElement)?.click();
+      await flush();
+      expect(newSessionEvents).toEqual([
+        { projectId: 'proj-empty', projectName: 'fyrasheetx' },
+        { projectId: '', projectName: '' },
+      ]);
+
+      // Searching hides empty project groups
+      const searchInput = mounted.el.querySelector('[data-chatbox-session-search="true"]') as HTMLInputElement;
+      searchInput.value = '移动端';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-session-group="project:proj-empty"]')).toBeNull();
+      expect(mounted.el.querySelectorAll('[data-chatbox-session-item]').length).toBe(1);
+      searchInput.value = '';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+      await flush();
+
+      // Switch to time grouping -> 已置顶 bucket + 今天 + 昨天 + 近 7 天
+      (mounted.el.querySelector('[data-chatbox-view-options-trigger="true"]') as HTMLButtonElement)?.click();
+      await flush();
+      (mounted.el.querySelector('[data-chatbox-group-by="time"]') as HTMLButtonElement)?.click();
+      await flush();
+      const timeGroups = Array.from(mounted.el.querySelectorAll('[data-chatbox-session-group]')).map((el) =>
+        el.getAttribute('data-chatbox-session-group'),
+      );
+      expect(timeGroups).toEqual(['time:__pinned__', 'time:today', 'time:yesterday', 'time:7d']);
+
+      // Collapse all & expand all in Advanced
+      (mounted.el.querySelector('[data-chatbox-advanced-toggle="true"]') as HTMLButtonElement)?.click();
+      await flush();
+      (mounted.el.querySelector('[data-chatbox-collapse-all="true"]') as HTMLButtonElement)?.click();
+      await flush();
+      expect(mounted.el.querySelectorAll('[data-chatbox-session-item]').length).toBe(0);
+      (mounted.el.querySelector('[data-chatbox-expand-all="true"]') as HTMLButtonElement)?.click();
+      await flush();
+      expect(mounted.el.querySelectorAll('[data-chatbox-session-item]').length).toBe(4);
+
+      // Switch to app grouping -> 已置顶 + 移动端 + 网盘 + Harness
+      (mounted.el.querySelector('[data-chatbox-group-by="app"]') as HTMLButtonElement)?.click();
+      await flush();
+      const appGroups = Array.from(mounted.el.querySelectorAll('[data-chatbox-session-group]')).map((el) =>
+        el.getAttribute('data-chatbox-session-group'),
+      );
+      expect(appGroups).toEqual(['app:__pinned__', 'app:移动端', 'app:网盘', 'app:Harness']);
+
+      // Switch to none (flat) + sort by created -> pinned first, then s-general (newest createdAt)
+      (mounted.el.querySelector('[data-chatbox-group-by="none"]') as HTMLButtonElement)?.click();
+      (mounted.el.querySelector('[data-chatbox-sort-by="created"]') as HTMLButtonElement)?.click();
+      await flush();
+      expect(mounted.el.querySelectorAll('[data-chatbox-session-group]').length).toBe(0);
+      const createdOrder = Array.from(mounted.el.querySelectorAll('[data-chatbox-session-item]')).map((el) =>
+        el.getAttribute('data-chatbox-session-item'),
+      );
+      expect(createdOrder).toEqual(['s-p-alpha-pin', 's-general', 's-p-alpha-1', 's-p-beta']);
+
+      // Sort by title -> pinned first, then Alpha before Zeta
+      (mounted.el.querySelector('[data-chatbox-sort-by="title"]') as HTMLButtonElement)?.click();
+      await flush();
+      const titleOrder = Array.from(mounted.el.querySelectorAll('[data-chatbox-session-item]')).map((el) =>
+        el.getAttribute('data-chatbox-session-item'),
+      );
+      expect(titleOrder[0]).toBe('s-p-alpha-pin');
+      expect(titleOrder.indexOf('s-p-alpha-1')).toBeLessThan(titleOrder.indexOf('s-p-beta'));
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('27. Row overflow menu: inline rename (Enter commit / Esc cancel), quick & menu pin, move to project, and direct archive', async () => {
+    const renamed: ChatRenameSessionPayload[] = [];
+    const pinned: ChatPinSessionPayload[] = [];
+    const moved: ChatMoveSessionProjectPayload[] = [];
+    const archived: string[] = [];
+
+    const projects: ChatSessionProject[] = [
+      { id: 'p1', name: '项目甲' },
+      { id: 'p2', name: '项目乙' },
+    ];
+    const sessions = ref<ChatSessionItem[]>([
+      { id: 'sess-1', title: '原始标题', projectId: 'p1', pinned: false },
+    ]);
+
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: 'full',
+        showModelPill: false,
+        showSessionSidebar: true,
+        allowArchive: true,
+        projects,
+        sessions: sessions.value,
+        'onRename-session': (p: ChatRenameSessionPayload) => renamed.push(p),
+        'onPin-session': (p: ChatPinSessionPayload) => pinned.push(p),
+        'onMove-session-project': (p: ChatMoveSessionProjectPayload) => moved.push(p),
+        'onArchive-session': (id: string) => archived.push(id),
+      }),
+    );
+
+    try {
+      await flush();
+
+      // 1. Quick pin button in overlay
+      (mounted.el.querySelector('[data-chatbox-pin-session="sess-1"]') as HTMLButtonElement)?.click();
+      await flush();
+      expect(pinned).toEqual([{ id: 'sess-1', pinned: true }]);
+
+      // 2. Open menu -> 重命名 -> press Esc cancels without emitting
+      (mounted.el.querySelector('[data-chatbox-session-menu-trigger="sess-1"]') as HTMLButtonElement)?.click();
+      await flush();
+      (mounted.el.querySelector('[data-chatbox-rename-session="sess-1"]') as HTMLButtonElement)?.click();
+      await flush();
+      const inputEsc = mounted.el.querySelector('[data-chatbox-rename-input="sess-1"]') as HTMLInputElement | null;
+      expect(inputEsc).not.toBeNull();
+      inputEsc!.value = '被取消的标题';
+      inputEsc!.dispatchEvent(new Event('input', { bubbles: true }));
+      inputEsc!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await flush();
+      expect(renamed).toEqual([]);
+      expect(mounted.el.querySelector('[data-chatbox-rename-input]')).toBeNull();
+
+      // 3. Open menu -> 重命名 -> type & press Enter commits rename
+      (mounted.el.querySelector('[data-chatbox-session-menu-trigger="sess-1"]') as HTMLButtonElement)?.click();
+      await flush();
+      (mounted.el.querySelector('[data-chatbox-rename-session="sess-1"]') as HTMLButtonElement)?.click();
+      await flush();
+      const inputOk = mounted.el.querySelector('[data-chatbox-rename-input="sess-1"]') as HTMLInputElement;
+      inputOk.value = '架构评审纪要';
+      inputOk.dispatchEvent(new Event('input', { bubbles: true }));
+      inputOk.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await flush();
+      expect(renamed).toEqual([{ id: 'sess-1', title: '架构评审纪要' }]);
+
+      // 4. Open menu -> 移动至项目 -> move to p2 & move to ungrouped
+      (mounted.el.querySelector('[data-chatbox-session-menu-trigger="sess-1"]') as HTMLButtonElement)?.click();
+      await flush();
+      (mounted.el.querySelector('[data-chatbox-move-project-trigger="sess-1"]') as HTMLButtonElement)?.click();
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-move-project-list="sess-1"]')).not.toBeNull();
+      (mounted.el.querySelector('[data-chatbox-move-project-option="p2"]') as HTMLButtonElement)?.click();
+      await flush();
+      expect(moved).toEqual([{ id: 'sess-1', projectId: 'p2', projectName: '项目乙' }]);
+
+      (mounted.el.querySelector('[data-chatbox-session-menu-trigger="sess-1"]') as HTMLButtonElement)?.click();
+      await flush();
+      (mounted.el.querySelector('[data-chatbox-move-project-trigger="sess-1"]') as HTMLButtonElement)?.click();
+      await flush();
+      (mounted.el.querySelector('[data-chatbox-move-project-option=""]') as HTMLButtonElement)?.click();
+      await flush();
+      expect(moved[1]).toEqual({ id: 'sess-1', projectId: '', projectName: '' });
+
+      // 5. Open menu -> direct 归档会话 emits archive-session directly
+      (mounted.el.querySelector('[data-chatbox-session-menu-trigger="sess-1"]') as HTMLButtonElement)?.click();
+      await flush();
+      (mounted.el.querySelector('[data-chatbox-archive-session="sess-1"]') as HTMLButtonElement)?.click();
+      await flush();
+      expect(archived).toEqual(['sess-1']);
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('28. De-cluttered composer & top header: icon-only @ trigger, hidden hint/ID/memory by default, #composer-left slot placement, and conditional header fork', async () => {
+    const messages = ref<Array<Record<string, unknown>>>([]);
+    const showComposerHint = ref(false);
+    const showMemoryPill = ref(false);
+    const referencedIds = ref<string[]>([]);
+
+    const mounted = mountVue(() =>
+      h(
+        FyraAiChatBox,
+        {
+          mode: 'full',
+          showModelPill: false,
+          showSessionSidebar: true,
+          allowForkSession: true,
+          allowCopySessionId: true,
+          allowSessionReferences: true,
+          showRuntimeControls: true,
+          showComposerHint: showComposerHint.value,
+          showMemoryPill: showMemoryPill.value,
+          memoryTurnCount: 3,
+          activeSessionId: 'sess-clean-1',
+          sessions: [
+            { id: 'sess-clean-1', title: '当前对话' },
+            { id: 'sess-ref-2', title: '历史参考对话' },
+          ],
+          referencedSessionIds: referencedIds.value,
+          messages: messages.value,
+        },
+        {
+          'composer-left': () => h('button', { type: 'button', 'data-model-switcher-slot': 'true' }, 'DeepSeek Chat'),
+        },
+      ),
+    );
+
+    try {
+      await flush();
+
+      // 1. Icon-only @ button has SVG, NO "引用会话" text, and no badge when 0 refs
+      const refTrigger = mounted.el.querySelector('[data-chatbox-ref-trigger="true"]') as HTMLButtonElement | null;
+      expect(refTrigger).not.toBeNull();
+      expect(refTrigger?.querySelector('svg')).not.toBeNull();
+      expect(refTrigger?.textContent?.trim()).toBe('');
+      expect(refTrigger?.textContent).not.toContain('引用会话');
+      expect(refTrigger?.querySelector('[data-chatbox-ref-count="true"]')).toBeNull();
+
+      // When a reference is added, shows only compact numeric badge "1"
+      referencedIds.value = ['sess-ref-2'];
+      await flush();
+      expect(refTrigger?.querySelector('[data-chatbox-ref-count="true"]')?.textContent?.trim()).toBe('1');
+      expect(refTrigger?.textContent).not.toContain('引用会话');
+
+      // 2. #composer-left slot sits directly after @ button and before runtime controls
+      const toolbarLeft = mounted.el.querySelector('.fyra-cb-toolbar-left');
+      const children = Array.from(toolbarLeft?.children ?? []);
+      const refIdx = children.findIndex((c) => c.classList.contains('fyra-cb-ref-picker-wrap'));
+      const slotIdx = children.findIndex((c) => c.hasAttribute('data-model-switcher-slot'));
+      const runtimeIdx = children.findIndex((c) => c.hasAttribute('data-chatbox-runtime-controls'));
+      expect(refIdx).toBeGreaterThanOrEqual(0);
+      expect(slotIdx).toBe(refIdx + 1);
+      expect(runtimeIdx).toBe(slotIdx + 1);
+
+      // 3. Composer hint, header ID pill, memory pill, and empty-state header fork are hidden by default
+      expect(mounted.el.querySelector('.fyra-cb-hint')).toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-header-copy-session-id]')).toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-memory="true"]')).toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-header-fork-session="true"]')).toBeNull();
+
+      // 4. Adding messages reveals header fork; opting in reveals hint & memory pill
+      messages.value = [{ id: 'm1', role: 'user', content: '你好' }];
+      showComposerHint.value = true;
+      showMemoryPill.value = true;
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-header-fork-session="true"]')).not.toBeNull();
+      expect(mounted.el.querySelector('.fyra-cb-hint')).not.toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-memory="true"]')?.textContent).toContain('记忆 3 轮');
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('29. Compact Antigravity relative timestamps (刚刚, Xm, Xh, Xd, MM/DD, YY/MM) with full datetime title', async () => {
+    const now = new Date();
+    const sameYearOlder =
+      now.getMonth() >= 2
+        ? new Date(now.getFullYear(), 0, 5, 10, 30, 0)
+        : new Date(now.getFullYear(), 0, 1, 10, 30, 0);
+    const sessions: ChatSessionItem[] = [
+      { id: 't-now', title: '刚刚', updatedAt: new Date(now.getTime() - 10_000).toISOString() },
+      { id: 't-min', title: '分钟', updatedAt: new Date(now.getTime() - 12 * 60_000).toISOString() },
+      { id: 't-hr', title: '小时', updatedAt: new Date(now.getTime() - 3 * 3_600_000).toISOString() },
+      { id: 't-day', title: '天', updatedAt: new Date(now.getTime() - 5 * 86_400_000).toISOString() },
+      { id: 't-prev-year', title: '去年', updatedAt: '2024-08-19T14:25:00.000Z' },
+      ...(now.getTime() - sameYearOlder.getTime() >= 30 * 86_400_000
+        ? [{ id: 't-same-year', title: '今年较早', updatedAt: sameYearOlder.toISOString() }]
+        : []),
+    ];
+
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: 'full',
+        showModelPill: false,
+        showSessionSidebar: true,
+        defaultGroupBy: 'none',
+        sessions,
+      }),
+    );
+
+    try {
+      await flush();
+      const getTime = (id: string) =>
+        mounted.el.querySelector(`[data-chatbox-session-item="${id}"] .fyra-cb-session-time`);
+      expect(getTime('t-now')?.textContent?.trim()).toBe('刚刚');
+      expect(getTime('t-min')?.textContent?.trim()).toBe('12m');
+      expect(getTime('t-hr')?.textContent?.trim()).toBe('3h');
+      expect(getTime('t-day')?.textContent?.trim()).toBe('5d');
+      expect(getTime('t-prev-year')?.textContent?.trim()).toBe('24/08');
+      expect(getTime('t-prev-year')?.getAttribute('title')).toMatch(/^2024-08-\d{2} \d{2}:\d{2}$/);
+      if (now.getTime() - sameYearOlder.getTime() >= 30 * 86_400_000) {
+        expect(getTime('t-same-year')?.textContent?.trim()).toBe('01/05');
+      }
     } finally {
       mounted.unmount();
     }

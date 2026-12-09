@@ -59,7 +59,13 @@
       :show-session-sidebar="showSessionSidebar"
       :sessions="resolvedSessions"
       :archived-sessions="resolvedArchivedSessions"
+      :projects="normalizedProjects"
+      :default-group-by="defaultGroupBy"
+      :sidebar-prefs-key="sidebarPrefsKey"
       :allow-archive="allowArchive"
+      :allow-rename-session="allowRenameSession"
+      :allow-pin-session="allowPinSession"
+      :allow-move-session-project="allowMoveSessionProject"
       :active-session-id="activeSessionId"
       :sessions-loading="resolvedSessionsLoading"
       :show-cloud-sync="showCloudSync"
@@ -69,6 +75,10 @@
       :scope-picker-placeholder="scopePickerPlaceholder"
       :allow-copy-session-id="allowCopySessionId"
       :allow-fork-session="allowForkSession"
+      :show-header-session-id="showHeaderSessionId"
+      :show-header-fork="showHeaderFork"
+      :show-memory-pill="showMemoryPill"
+      :show-composer-hint="showComposerHint"
       :allow-session-references="allowSessionReferences"
       :referenced-session-ids="effectiveReferencedSessionIds"
       :max-referenced-sessions="maxReferencedSessions"
@@ -88,6 +98,9 @@
       @action="handleAction"
       @select-session="handleSelectSession"
       @new-session="handleNewSession"
+      @rename-session="handleRenameSession"
+      @pin-session="handlePinSession"
+      @move-session-project="handleMoveSessionProject"
       @archive-session="handleArchiveSession"
       @restore-session="handleRestoreSession"
       @delete-session="handleDeleteSession"
@@ -208,13 +221,47 @@ import {
   type HarnessToolSummary,
 } from './harnessClient';
 
+export type ChatSessionGroupBy = 'project' | 'time' | 'app' | 'none';
+export type ChatSessionSortBy = 'updated' | 'created' | 'title';
+
+export interface ChatSessionProject {
+  readonly id: string;
+  readonly name: string;
+  readonly code?: string;
+}
+
+export interface ChatNewSessionPayload {
+  readonly projectId?: string;
+  readonly projectName?: string;
+}
+
+export interface ChatRenameSessionPayload {
+  readonly id: string;
+  readonly title: string;
+}
+
+export interface ChatPinSessionPayload {
+  readonly id: string;
+  readonly pinned: boolean;
+}
+
+export interface ChatMoveSessionProjectPayload {
+  readonly id: string;
+  readonly projectId: string;
+  readonly projectName: string;
+}
+
 export interface ChatSessionItem {
   readonly id: string;
   readonly title: string;
   readonly preview?: string;
   readonly updatedAt?: string | null;
+  readonly createdAt?: string | null;
   readonly scopeLabel?: string;
+  readonly scopeKey?: string;
   readonly appId?: string;
+  readonly projectId?: string;
+  readonly projectName?: string;
   readonly messageCount?: number;
   readonly synced?: boolean;
   readonly pinned?: boolean;
@@ -376,7 +423,13 @@ const props = withDefaults(
     showSessionSidebar?: boolean;
     sessions?: ReadonlyArray<ChatSessionItem> | null;
     archivedSessions?: ReadonlyArray<ChatSessionItem> | null;
+    projects?: ReadonlyArray<ChatSessionProject>;
+    defaultGroupBy?: '' | ChatSessionGroupBy;
+    sidebarPrefsKey?: string;
     allowArchive?: boolean;
+    allowRenameSession?: boolean;
+    allowPinSession?: boolean;
+    allowMoveSessionProject?: boolean;
     sessionsLoading?: boolean;
     showCloudSync?: boolean;
     cloudSyncLoading?: boolean;
@@ -385,6 +438,10 @@ const props = withDefaults(
     scopePickerPlaceholder?: string;
     allowCopySessionId?: boolean;
     allowForkSession?: boolean;
+    showHeaderSessionId?: boolean;
+    showHeaderFork?: boolean;
+    showMemoryPill?: boolean;
+    showComposerHint?: boolean;
     allowSessionReferences?: boolean;
     referencedSessionIds?: ReadonlyArray<string>;
     maxReferencedSessions?: number;
@@ -426,7 +483,13 @@ const props = withDefaults(
     showSessionSidebar: false,
     sessions: null,
     archivedSessions: null,
+    projects: () => [],
+    defaultGroupBy: '',
+    sidebarPrefsKey: 'fyra_cb_sidebar_prefs_v1',
     allowArchive: true,
+    allowRenameSession: true,
+    allowPinSession: true,
+    allowMoveSessionProject: true,
     sessionsLoading: false,
     showCloudSync: false,
     cloudSyncLoading: false,
@@ -435,6 +498,10 @@ const props = withDefaults(
     scopePickerPlaceholder: '选择应用/项目上下文',
     allowCopySessionId: true,
     allowForkSession: false,
+    showHeaderSessionId: false,
+    showHeaderFork: true,
+    showMemoryPill: false,
+    showComposerHint: false,
     allowSessionReferences: true,
     referencedSessionIds: undefined,
     maxReferencedSessions: 4,
@@ -463,7 +530,10 @@ const emit = defineEmits<{
   (e: 'sent', payload: HarnessSentEventPayload): void;
   (e: 'action', action: HarnessSuggestedAction): void;
   (e: 'select-session', sessionId: string): void;
-  (e: 'new-session'): void;
+  (e: 'new-session', payload?: ChatNewSessionPayload): void;
+  (e: 'rename-session', payload: ChatRenameSessionPayload): void;
+  (e: 'pin-session', payload: ChatPinSessionPayload): void;
+  (e: 'move-session-project', payload: ChatMoveSessionProjectPayload): void;
   (e: 'archive-session', sessionId: string): void;
   (e: 'restore-session', sessionId: string): void;
   (e: 'delete-session', sessionId: string): void;
@@ -551,6 +621,10 @@ const normalizedContextScopes = computed<ChatContextScope[]>(() =>
   Array.isArray(props.contextScopes) ? [...props.contextScopes] : [],
 );
 
+const normalizedProjects = computed<ChatSessionProject[]>(() =>
+  Array.isArray(props.projects) ? [...props.projects] : [],
+);
+
 const effectiveSelectedScopeId = computed<string>(() => internalSelectedScopeId.value);
 const effectiveReferencedSessionIds = computed<string[]>(() => internalReferencedSessionIds.value);
 const effectiveExecutionMode = computed<HarnessExecutionMode>(() => internalExecutionMode.value);
@@ -610,10 +684,14 @@ function mapSummaryToSessionItem(summary: HarnessSessionSummary): ChatSessionIte
     title: summary.title || '新对话',
     ...(summary.preview ? { preview: summary.preview } : {}),
     updatedAt: summary.updatedAt,
+    ...(summary.createdAt !== undefined ? { createdAt: summary.createdAt } : {}),
     ...(summary.scopeLabel || summary.appId
       ? { scopeLabel: summary.scopeLabel || summary.appId }
       : {}),
+    ...(summary.scopeKey ? { scopeKey: summary.scopeKey } : {}),
     ...(summary.appId ? { appId: summary.appId } : {}),
+    ...(summary.projectId ? { projectId: summary.projectId } : {}),
+    ...(summary.projectName ? { projectName: summary.projectName } : {}),
     messageCount: summary.messageCount ?? summary.turnCount,
     ...(summary.synced !== undefined ? { synced: summary.synced } : {}),
     ...(summary.pinned !== undefined ? { pinned: summary.pinned } : {}),
@@ -1725,10 +1803,66 @@ function handleSelectSession(sessionId: string): void {
   }
 }
 
-function handleNewSession(): void {
-  emit('new-session');
+function handleNewSession(payload?: ChatNewSessionPayload): void {
+  emit('new-session', payload);
   if (!hasExternalSessions.value) {
     clear();
+  }
+}
+
+function handleRenameSession(payload: ChatRenameSessionPayload): void {
+  if (!payload?.id || !payload.title) return;
+  emit('rename-session', payload);
+  if (!hasExternalSessions.value) {
+    internalSessions.value = internalSessions.value.map((s) =>
+      s.id === payload.id ? { ...s, title: payload.title } : s,
+    );
+    if (!isCustomTransport.value) {
+      try {
+        const client = resolveClient();
+        void client.patchSession(payload.id, { title: payload.title }).catch(() => {
+          // best-effort server persist
+        });
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+function handlePinSession(payload: ChatPinSessionPayload): void {
+  if (!payload?.id) return;
+  emit('pin-session', payload);
+  if (!hasExternalSessions.value) {
+    internalSessions.value = internalSessions.value.map((s) =>
+      s.id === payload.id ? { ...s, pinned: Boolean(payload.pinned) } : s,
+    );
+    if (!isCustomTransport.value) {
+      try {
+        const client = resolveClient();
+        void client.patchSession(payload.id, { pinned: Boolean(payload.pinned) }).catch(() => {
+          // best-effort server persist
+        });
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+function handleMoveSessionProject(payload: ChatMoveSessionProjectPayload): void {
+  if (!payload?.id) return;
+  emit('move-session-project', payload);
+  if (!hasExternalSessions.value) {
+    internalSessions.value = internalSessions.value.map((s) =>
+      s.id === payload.id
+        ? {
+            ...s,
+            projectId: payload.projectId || undefined,
+            projectName: payload.projectName || undefined,
+          }
+        : s,
+    );
   }
 }
 

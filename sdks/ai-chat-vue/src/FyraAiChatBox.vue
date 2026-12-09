@@ -35,7 +35,7 @@
       data-chatbox-sidebar="true"
       aria-label="会话列表"
     >
-      <div class="fyra-cb-sidebar-top">
+      <div ref="sidebarHeadRef" class="fyra-cb-sidebar-head">
         <button
           type="button"
           class="fyra-cb-new-session-btn"
@@ -45,6 +45,26 @@
         >
           <span class="fyra-cb-new-session-plus" aria-hidden="true">+</span>
           <span>新建对话</span>
+        </button>
+        <button
+          ref="viewOptionsTriggerRef"
+          type="button"
+          class="fyra-cb-sidebar-icon-btn"
+          :class="{ 'is-active': isViewOptionsOpen || hasActiveViewFilters }"
+          data-chatbox-view-options-trigger="true"
+          aria-haspopup="dialog"
+          :aria-expanded="isViewOptionsOpen ? 'true' : 'false'"
+          title="视图与分组选项"
+          aria-label="视图与分组选项"
+          @click.stop="toggleViewOptions"
+        >
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M2.5 4.25H13.5M2.5 8H13.5M2.5 11.75H13.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            <circle cx="5.5" cy="4.25" r="1.45" fill="var(--cb-bg)" stroke="currentColor" stroke-width="1.3" />
+            <circle cx="10.5" cy="8" r="1.45" fill="var(--cb-bg)" stroke="currentColor" stroke-width="1.3" />
+            <circle cx="6.5" cy="11.75" r="1.45" fill="var(--cb-bg)" stroke="currentColor" stroke-width="1.3" />
+          </svg>
+          <span v-if="hasActiveViewFilters" class="fyra-cb-filter-dot" aria-hidden="true"></span>
         </button>
         <button
           type="button"
@@ -60,6 +80,135 @@
             <path d="M10.5 6.25L8.75 8L10.5 9.75" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </button>
+
+        <!-- Antigravity-style View Options Popover -->
+        <div
+          v-if="isViewOptionsOpen"
+          ref="viewOptionsPopoverRef"
+          class="fyra-cb-view-popover"
+          data-chatbox-view-options-popover="true"
+          role="dialog"
+          aria-label="对话列表视图选项"
+          @click.stop
+        >
+          <div class="fyra-cb-vo-section">
+            <div class="fyra-cb-vo-label">分组方式</div>
+            <div class="fyra-cb-vo-grid" role="group" aria-label="分组方式">
+              <button
+                v-for="opt in GROUP_BY_OPTIONS"
+                :key="opt.value"
+                type="button"
+                class="fyra-cb-vo-pill"
+                :class="{ 'is-active': effectiveGroupBy === opt.value }"
+                :data-chatbox-group-by="opt.value"
+                :aria-pressed="effectiveGroupBy === opt.value ? 'true' : 'false'"
+                @click="selectGroupBy(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
+
+          <div class="fyra-cb-vo-section">
+            <div class="fyra-cb-vo-label">排序方式</div>
+            <div class="fyra-cb-vo-segment" role="group" aria-label="排序方式">
+              <button
+                v-for="opt in SORT_BY_OPTIONS"
+                :key="opt.value"
+                type="button"
+                class="fyra-cb-vo-pill"
+                :class="{ 'is-active': sidebarSortBy === opt.value }"
+                :data-chatbox-sort-by="opt.value"
+                :aria-pressed="sidebarSortBy === opt.value ? 'true' : 'false'"
+                @click="selectSortBy(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="allowArchive" class="fyra-cb-vo-switch-row">
+            <span class="fyra-cb-vo-switch-label">
+              <span>仅看已归档</span>
+              <span v-if="normalizedArchivedSessions.length > 0" class="fyra-cb-vo-count">
+                {{ normalizedArchivedSessions.length }}
+              </span>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              class="fyra-cb-switch"
+              :class="{ 'is-checked': showArchivedOnly }"
+              :aria-checked="showArchivedOnly ? 'true' : 'false'"
+              aria-label="仅看已归档"
+              data-chatbox-archived-toggle="true"
+              @click="toggleShowArchivedOnly"
+            >
+              <span class="fyra-cb-switch-thumb" aria-hidden="true"></span>
+            </button>
+          </div>
+
+          <div class="fyra-cb-vo-divider" aria-hidden="true"></div>
+
+          <div class="fyra-cb-vo-advanced">
+            <button
+              type="button"
+              class="fyra-cb-vo-adv-trigger"
+              data-chatbox-advanced-toggle="true"
+              :aria-expanded="isViewAdvancedOpen ? 'true' : 'false'"
+              @click="isViewAdvancedOpen = !isViewAdvancedOpen"
+            >
+              <span>高级</span>
+              <svg
+                class="fyra-cb-vo-adv-chevron"
+                :class="{ 'is-open': isViewAdvancedOpen }"
+                width="11"
+                height="11"
+                viewBox="0 0 12 12"
+                fill="none"
+                aria-hidden="true"
+              >
+                <path d="M4.25 2.75L7.75 6L4.25 9.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+
+            <div v-if="isViewAdvancedOpen" class="fyra-cb-vo-adv-body">
+              <div class="fyra-cb-vo-switch-row is-compact-row">
+                <span class="fyra-cb-vo-switch-label">显示摘要与标签</span>
+                <button
+                  type="button"
+                  role="switch"
+                  class="fyra-cb-switch"
+                  :class="{ 'is-checked': showSessionDetails }"
+                  :aria-checked="showSessionDetails ? 'true' : 'false'"
+                  aria-label="显示摘要与标签"
+                  data-chatbox-compact-toggle="true"
+                  @click="toggleShowSessionDetails"
+                >
+                  <span class="fyra-cb-switch-thumb" aria-hidden="true"></span>
+                </button>
+              </div>
+              <div v-if="effectiveGroupBy !== 'none' && sessionGroups.length > 0" class="fyra-cb-vo-group-actions">
+                <button
+                  type="button"
+                  class="fyra-cb-vo-link-btn"
+                  data-chatbox-expand-all="true"
+                  @click="expandAllGroups"
+                >
+                  全部展开
+                </button>
+                <button
+                  type="button"
+                  class="fyra-cb-vo-link-btn"
+                  data-chatbox-collapse-all="true"
+                  @click="collapseAllGroups"
+                >
+                  全部折叠
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="fyra-cb-sidebar-search-wrap">
@@ -71,9 +220,9 @@
           :value="sessionSearchQuery"
           type="search"
           class="fyra-cb-sidebar-search"
-          placeholder="搜索会话标题或范围…"
+          placeholder="搜索对话…"
           data-chatbox-session-search="true"
-          aria-label="搜索会话"
+          aria-label="搜索对话"
           @input="handleSessionSearchInput"
         />
         <button
@@ -87,48 +236,37 @@
         </button>
       </div>
 
-      <!-- Active / Archived Tabs when archived sessions exist -->
-      <div
-        v-if="allowArchive && normalizedArchivedSessions.length > 0"
-        class="fyra-cb-sidebar-tabs"
-        role="tablist"
-        aria-label="会话分类"
-      >
+      <!-- Slim Archived Mode Banner -->
+      <div v-if="showArchivedOnly" class="fyra-cb-archived-bar" data-chatbox-archived-banner="true">
+        <span class="fyra-cb-archived-bar-label">已归档对话 ({{ normalizedArchivedSessions.length }})</span>
         <button
           type="button"
-          role="tab"
-          class="fyra-cb-sidebar-tab"
-          :class="{ 'is-active': !showArchivedTab }"
-          :aria-selected="!showArchivedTab"
-          data-chatbox-active-tab="true"
-          @click="showArchivedTab = false"
+          class="fyra-cb-archived-bar-exit"
+          data-chatbox-exit-archived="true"
+          @click="showArchivedOnly = false"
         >
-          活跃 ({{ normalizedSessions.length }})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          class="fyra-cb-sidebar-tab"
-          :class="{ 'is-active': showArchivedTab }"
-          :aria-selected="showArchivedTab"
-          data-chatbox-archived-toggle="true"
-          @click="showArchivedTab = true"
-        >
-          已归档 ({{ normalizedArchivedSessions.length }})
+          返回活跃
         </button>
       </div>
 
-      <div class="fyra-cb-session-list" data-chatbox-session-list="true" role="list">
+      <div
+        class="fyra-cb-session-list"
+        data-chatbox-session-list="true"
+        :data-chatbox-group-mode="effectiveGroupBy"
+        :data-chatbox-density="showSessionDetails ? 'comfortable' : 'compact'"
+        role="list"
+        @scroll="handleSessionListScroll"
+      >
         <div v-if="sessionsLoading && displayedSessions.length === 0" class="fyra-cb-session-empty">
           <span class="fyra-cb-sidebar-spinner" aria-hidden="true"></span>
           <span>正在加载会话…</span>
         </div>
-        <div v-else-if="displayedSessions.length === 0" class="fyra-cb-session-empty" data-chatbox-session-empty="true">
+        <div v-else-if="isSessionListEmpty" class="fyra-cb-session-empty" data-chatbox-session-empty="true">
           <span class="fyra-cb-session-empty-title">
             {{
               sessionSearchQuery.trim()
                 ? '未找到匹配的会话'
-                : showArchivedTab
+                : showArchivedOnly
                   ? '暂无已归档会话'
                   : '暂无历史对话'
             }}
@@ -137,109 +275,274 @@
             {{
               sessionSearchQuery.trim()
                 ? '尝试更换关键词'
-                : showArchivedTab
+                : showArchivedOnly
                   ? '归档的会话会保留在此处，随时可恢复'
                   : '点击上方「+ 新建对话」开始提问'
             }}
           </span>
         </div>
-        <div
-          v-for="sess in displayedSessions"
-          :key="sess.id"
-          role="listitem"
-          class="fyra-cb-session-row"
-          :class="{ 'is-active': !showArchivedTab && sess.id === activeSessionId }"
-          :data-chatbox-session-item="sess.id"
-          :data-chatbox-session-active="!showArchivedTab && sess.id === activeSessionId ? 'true' : undefined"
-        >
-          <button
-            type="button"
-            class="fyra-cb-session-main"
-            :title="sess.title"
-            @click="showArchivedTab ? emit('restore-session', sess.id) : emit('select-session', sess.id)"
+        <template v-else>
+          <div
+            v-for="group in sessionGroups"
+            :key="group.key"
+            class="fyra-cb-session-group"
+            :class="{
+              'is-collapsed': !group.hideHeader && isGroupCollapsed(group.key),
+              'is-flat': group.hideHeader,
+              'is-general': group.isGeneral
+            }"
+            :data-chatbox-session-group="group.hideHeader ? undefined : group.key"
           >
-            <div class="fyra-cb-session-title-line">
-              <span
-                v-if="sess.pinned"
-                class="fyra-cb-session-pin"
-                title="已置顶会话"
-                aria-label="已置顶"
-              >📌</span>
-              <span class="fyra-cb-session-title">{{ sess.title }}</span>
-              <span
-                v-if="sess.forkedFrom"
-                class="fyra-cb-session-fork-badge"
-                :title="`分支自 ${sess.forkedFrom}`"
-              >分支</span>
-              <span
-                v-if="sess.synced"
-                class="fyra-cb-session-sync-dot"
-                title="已云端同步"
-                aria-label="已云端同步"
-              ></span>
+            <div v-if="!group.hideHeader" class="fyra-cb-session-group-head">
+              <button
+                type="button"
+                class="fyra-cb-session-group-toggle"
+                :data-chatbox-group-toggle="group.key"
+                :aria-expanded="!isGroupCollapsed(group.key) ? 'true' : 'false'"
+                @click="toggleGroupCollapsed(group.key)"
+              >
+                <svg class="fyra-cb-group-chevron" width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M4.25 2.75L7.75 6L4.25 9.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <svg
+                  v-if="group.kind === 'project'"
+                  class="fyra-cb-group-icon"
+                  width="13"
+                  height="13"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M2 4.25C2 3.56 2.56 3 3.25 3H6.15C6.53 3 6.89 3.17 7.13 3.47L7.87 4.4C8.11 4.7 8.47 4.87 8.85 4.87H12.75C13.44 4.87 14 5.43 14 6.12V11.75C14 12.44 13.44 13 12.75 13H3.25C2.56 13 2 12.44 2 11.75V4.25Z"
+                    stroke="currentColor"
+                    stroke-width="1.3"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <svg
+                  v-else-if="group.kind === 'general'"
+                  class="fyra-cb-group-icon"
+                  width="13"
+                  height="13"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M3 4.25C3 3.56 3.56 3 4.25 3H11.75C12.44 3 13 3.56 13 4.25V9.25C13 9.94 12.44 10.5 11.75 10.5H6.6L4.1 12.75C3.65 13.15 3 12.83 3 12.23V4.25Z"
+                    stroke="currentColor"
+                    stroke-width="1.3"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <svg
+                  v-else-if="group.kind === 'pinned'"
+                  class="fyra-cb-group-icon is-pin-group"
+                  width="12"
+                  height="12"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M9.8 2.4L13.6 6.2L12.1 7.7L11.2 7.2L8.7 9.7L9.3 11.7L8.2 12.8L5.6 10.2L2.6 13.2L2.8 13.4L5.8 10.4M6.4 4.8L8.9 7.3M9.8 2.4L8.3 3.9L8.8 4.8L6.3 7.3L4.3 6.7L3.2 7.8L5.8 10.4"
+                    stroke="currentColor"
+                    stroke-width="1.25"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <span class="fyra-cb-session-group-label" :title="group.label">{{ group.label }}</span>
+                <span v-if="group.items.length > 0" class="fyra-cb-session-group-count">{{ group.items.length }}</span>
+              </button>
+              <button
+                v-if="effectiveGroupBy === 'project' && !showArchivedOnly"
+                type="button"
+                class="fyra-cb-group-new-btn"
+                :data-chatbox-group-new-session="group.projectId"
+                :disabled="disabled"
+                :title="group.projectId ? `在「${group.label}」下新建对话` : '新建通用对话'"
+                :aria-label="group.projectId ? `在「${group.label}」下新建对话` : '新建通用对话'"
+                @click.stop="emitNewSessionForGroup(group)"
+              >
+                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M6 2.5V9.5M2.5 6H9.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+                </svg>
+              </button>
             </div>
-            <p v-if="sess.preview" class="fyra-cb-session-preview">{{ sess.preview }}</p>
-            <div class="fyra-cb-session-meta">
-              <span v-if="sess.scopeLabel" class="fyra-cb-session-scope">{{ sess.scopeLabel }}</span>
-              <span v-if="sess.messageCount !== null" class="fyra-cb-session-count">
-                {{ sess.messageCount }} 条
-              </span>
-              <span v-if="sess.updatedAt" class="fyra-cb-session-time">
-                {{ formatSessionTime(sess.updatedAt) }}
-              </span>
+
+            <div
+              v-if="(group.hideHeader || !isGroupCollapsed(group.key)) && group.items.length > 0"
+              class="fyra-cb-session-group-items"
+            >
+              <div
+                v-for="sess in group.items"
+                :key="sess.id"
+                role="listitem"
+                class="fyra-cb-session-row"
+                :class="{
+                  'is-active': !showArchivedOnly && sess.id === activeSessionId,
+                  'is-comfortable': showSessionDetails,
+                  'is-menu-open': openSessionMenuId === sess.id,
+                  'is-renaming': renamingSessionId === sess.id
+                }"
+                :data-chatbox-session-item="sess.id"
+                :data-chatbox-session-active="!showArchivedOnly && sess.id === activeSessionId ? 'true' : undefined"
+              >
+                <div v-if="renamingSessionId === sess.id" class="fyra-cb-session-rename-wrap" @click.stop>
+                  <input
+                    ref="renameInputRef"
+                    :value="renameDraft"
+                    type="text"
+                    class="fyra-cb-session-rename-input"
+                    :data-chatbox-rename-input="sess.id"
+                    aria-label="重命名对话"
+                    @input="handleRenameInput"
+                    @keydown.enter.prevent="commitRenameSession"
+                    @keydown.esc.prevent.stop="cancelRenameSession"
+                    @blur="commitRenameSession"
+                  />
+                </div>
+                <button
+                  v-else
+                  type="button"
+                  class="fyra-cb-session-main"
+                  :title="sess.title"
+                  @click="showArchivedOnly ? emit('restore-session', sess.id) : emit('select-session', sess.id)"
+                >
+                  <div class="fyra-cb-session-title-line">
+                    <svg
+                      v-if="sess.pinned"
+                      class="fyra-cb-session-pin"
+                      width="11"
+                      height="11"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      aria-label="已置顶"
+                    >
+                      <title>已置顶对话</title>
+                      <path
+                        d="M9.75 2.5L13.5 6.25L12 7.75L11.1 7.25L8.65 9.7L9.2 11.6L8.15 12.65L5.7 10.2L2.75 13.15M9.75 2.5L8.25 4L8.75 4.9L6.3 7.35L4.4 6.8L3.35 7.85L5.8 10.3"
+                        stroke="currentColor"
+                        stroke-width="1.35"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
+                    </svg>
+                    <svg
+                      v-if="sess.forkedFrom"
+                      class="fyra-cb-session-fork-icon"
+                      data-chatbox-session-forked="true"
+                      width="11"
+                      height="11"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      aria-label="分支对话"
+                    >
+                      <title>{{ `分支自 ${sess.forkedFrom}` }}</title>
+                      <circle cx="4.5" cy="3.5" r="1.6" stroke="currentColor" stroke-width="1.3" />
+                      <circle cx="11.5" cy="3.5" r="1.6" stroke="currentColor" stroke-width="1.3" />
+                      <circle cx="4.5" cy="12.5" r="1.6" stroke="currentColor" stroke-width="1.3" />
+                      <path d="M4.5 5.1V10.9M11.5 5.1C11.5 7.7 8.8 8.3 4.5 8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+                    </svg>
+                    <span class="fyra-cb-session-title">{{ sess.title }}</span>
+                    <span
+                      v-if="sess.updatedAt || sess.createdAt"
+                      class="fyra-cb-session-time"
+                      :title="formatSessionFullTime(sess.updatedAt || sess.createdAt)"
+                    >
+                      {{ formatSessionTime(sess.updatedAt || sess.createdAt) }}
+                    </span>
+                  </div>
+                  <div
+                    v-if="showSessionDetails && (sess.scopeLabel || sess.preview || sess.messageCount !== null)"
+                    class="fyra-cb-session-subline"
+                  >
+                    <span v-if="sess.scopeLabel" class="fyra-cb-session-scope" :title="sess.scopeLabel">
+                      {{ sess.scopeLabel }}
+                    </span>
+                    <span v-if="sess.preview" class="fyra-cb-session-preview" :title="sess.preview">
+                      {{ sess.preview }}
+                    </span>
+                    <span v-else-if="sess.messageCount !== null" class="fyra-cb-session-preview">
+                      {{ sess.messageCount }} 条消息
+                    </span>
+                  </div>
+                </button>
+
+                <!-- Zero-shift absolute overlay actions -->
+                <div v-if="renamingSessionId !== sess.id" class="fyra-cb-session-row-actions">
+                  <template v-if="showArchivedOnly">
+                    <button
+                      type="button"
+                      class="fyra-cb-session-restore"
+                      :data-chatbox-restore-session="sess.id"
+                      :disabled="disabled"
+                      title="恢复至活跃会话"
+                      aria-label="恢复会话"
+                      @click.stop="emit('restore-session', sess.id)"
+                    >
+                      恢复
+                    </button>
+                    <button
+                      type="button"
+                      class="fyra-cb-row-icon-btn is-danger"
+                      :data-chatbox-delete-session="sess.id"
+                      :disabled="disabled"
+                      title="彻底删除会话"
+                      aria-label="彻底删除会话"
+                      @click.stop="requestDeleteSession(sess, true)"
+                    >
+                      ×
+                    </button>
+                  </template>
+                  <template v-else>
+                    <button
+                      v-if="allowPinSession"
+                      type="button"
+                      class="fyra-cb-row-icon-btn"
+                      :class="{ 'is-pinned': sess.pinned }"
+                      :data-chatbox-pin-session="sess.id"
+                      :disabled="disabled"
+                      :title="sess.pinned ? '取消置顶' : '置顶对话'"
+                      :aria-label="sess.pinned ? '取消置顶' : '置顶对话'"
+                      @click.stop="emitPinSession(sess)"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path
+                          d="M9.75 2.5L13.5 6.25L12 7.75L11.1 7.25L8.65 9.7L9.2 11.6L8.15 12.65L5.7 10.2L2.75 13.15M9.75 2.5L8.25 4L8.75 4.9L6.3 7.35L4.4 6.8L3.35 7.85L5.8 10.3"
+                          stroke="currentColor"
+                          stroke-width="1.35"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </button>
+                    <button
+                      type="button"
+                      class="fyra-cb-row-icon-btn"
+                      :class="{ 'is-open': openSessionMenuId === sess.id }"
+                      :data-chatbox-session-menu-trigger="sess.id"
+                      :disabled="disabled"
+                      aria-haspopup="menu"
+                      :aria-expanded="openSessionMenuId === sess.id ? 'true' : 'false'"
+                      title="更多操作"
+                      aria-label="更多会话操作"
+                      @click.stop="toggleSessionMenu(sess, $event)"
+                    >
+                      <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+                        <circle cx="3.25" cy="8" r="1.25" />
+                        <circle cx="8" cy="8" r="1.25" />
+                        <circle cx="12.75" cy="8" r="1.25" />
+                      </svg>
+                    </button>
+                  </template>
+                </div>
+              </div>
             </div>
-          </button>
-          <div class="fyra-cb-session-row-actions">
-            <button
-              v-if="allowCopySessionId"
-              type="button"
-              class="fyra-cb-session-action-btn"
-              :class="{ 'is-copied': copiedSessionId === sess.id }"
-              :data-chatbox-copy-session-id="sess.id"
-              :disabled="disabled"
-              title="复制会话 ID"
-              aria-label="复制会话 ID"
-              @click.stop="handleCopySessionId(sess.id)"
-            >
-              {{ copiedSessionId === sess.id ? '✓ 已复制' : 'ID' }}
-            </button>
-            <button
-              v-if="allowForkSession && !showArchivedTab"
-              type="button"
-              class="fyra-cb-session-action-btn"
-              :data-chatbox-fork-session="sess.id"
-              :disabled="disabled"
-              title="从该会话创建分支"
-              aria-label="从该会话创建分支"
-              @click.stop="emit('fork-session', sess.id)"
-            >
-              ⑂
-            </button>
-            <button
-              v-if="showArchivedTab"
-              type="button"
-              class="fyra-cb-session-restore"
-              :data-chatbox-restore-session="sess.id"
-              :disabled="disabled"
-              title="恢复至活跃会话"
-              aria-label="恢复会话"
-              @click.stop="emit('restore-session', sess.id)"
-            >
-              恢复
-            </button>
-            <button
-              type="button"
-              class="fyra-cb-session-del"
-              :data-chatbox-delete-session="sess.id"
-              :disabled="disabled"
-              :title="showArchivedTab ? '彻底删除会话' : '归档或删除会话'"
-              :aria-label="showArchivedTab ? '彻底删除会话' : '归档或删除会话'"
-              @click.stop="requestDeleteSession(sess, showArchivedTab)"
-            >
-              ×
-            </button>
           </div>
-        </div>
+        </template>
       </div>
 
       <div v-if="showCloudSync" class="fyra-cb-sidebar-foot">
@@ -317,7 +620,7 @@
       </div>
       <div class="fyra-cb-header-right">
         <button
-          v-if="allowCopySessionId && activeSessionId"
+          v-if="showHeaderSessionId && allowCopySessionId && activeSessionId"
           type="button"
           class="fyra-cb-header-action-btn"
           :class="{ 'is-copied': copiedSessionId === activeSessionId }"
@@ -329,17 +632,23 @@
           {{ copiedSessionId === activeSessionId ? '✓ 已复制' : `ID: ${shortSessionId(activeSessionId)}` }}
         </button>
         <button
-          v-if="allowForkSession && activeSessionId"
+          v-if="allowForkSession && showHeaderFork && activeSessionId && messages.length > 0"
           type="button"
-          class="fyra-cb-header-action-btn"
+          class="fyra-cb-header-action-btn is-fork-btn"
           :data-chatbox-fork-session="activeSessionId"
           data-chatbox-header-fork-session="true"
           :disabled="disabled || loading || streaming"
-          title="从该会话创建分支"
+          title="从当前会话创建分支"
           aria-label="从当前会话创建分支"
           @click="emit('fork-session', activeSessionId)"
         >
-          ⑂ 分支
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="4.5" cy="3.5" r="1.6" stroke="currentColor" stroke-width="1.35" />
+            <circle cx="11.5" cy="3.5" r="1.6" stroke="currentColor" stroke-width="1.35" />
+            <circle cx="4.5" cy="12.5" r="1.6" stroke="currentColor" stroke-width="1.35" />
+            <path d="M4.5 5.1V10.9M11.5 5.1C11.5 7.7 8.8 8.3 4.5 8.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+          </svg>
+          <span>分支</span>
         </button>
         <FyraActiveModelPill
           v-if="showModelPill"
@@ -348,7 +657,7 @@
           :compact="mode === 'compact'"
         />
         <span
-          v-if="memoryTurnCount > 0"
+          v-if="showMemoryPill && memoryTurnCount > 0"
           class="fyra-cb-memory-pill"
           data-chatbox-memory="true"
           :title="`已保留 ${memoryTurnCount} 轮多轮上下文记忆`"
@@ -1014,7 +1323,7 @@
             </div>
           </div>
 
-          <!-- Cross-Session @ Reference Picker -->
+          <!-- Cross-Session @ Reference Picker (Icon-only) -->
           <div
             v-if="allowSessionReferences && (normalizedSessions.length > 0 || effectiveReferencedSessionIds.length > 0)"
             ref="refPickerRef"
@@ -1024,16 +1333,32 @@
             <button
               ref="refTriggerRef"
               type="button"
-              class="fyra-cb-tool-btn"
+              class="fyra-cb-tool-btn is-icon-only fyra-cb-ref-icon-btn"
               :class="{ 'is-active': effectiveReferencedSessionIds.length > 0 || isRefPickerOpen }"
               data-chatbox-ref-trigger="true"
               aria-haspopup="dialog"
               :aria-expanded="isRefPickerOpen ? 'true' : 'false'"
               :disabled="disabled"
-              title="跨会话引用历史上下文（最多 4 个）"
+              :title="`引用历史会话（最多 ${normalizedMaxReferencedSessions} 个）`"
+              aria-label="引用历史会话"
               @click.stop="toggleRefPicker"
             >
-              @ 引用会话<template v-if="effectiveReferencedSessionIds.length > 0"> ({{ effectiveReferencedSessionIds.length }}/{{ normalizedMaxReferencedSessions }})</template>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="2.6" stroke="currentColor" stroke-width="1.45" />
+                <path
+                  d="M10.6 8V8.8C10.6 9.85 11.4 10.6 12.35 10.6C13.45 10.6 14.15 9.65 14.15 8C14.15 4.55 11.4 1.85 8 1.85C4.55 1.85 1.85 4.6 1.85 8C1.85 11.45 4.6 14.15 8.15 14.15C9.55 14.15 10.75 13.75 11.7 13.05"
+                  stroke="currentColor"
+                  stroke-width="1.45"
+                  stroke-linecap="round"
+                />
+              </svg>
+              <span
+                v-if="effectiveReferencedSessionIds.length > 0"
+                class="fyra-cb-ref-count-badge"
+                data-chatbox-ref-count="true"
+              >
+                {{ effectiveReferencedSessionIds.length }}
+              </span>
             </button>
 
             <div
@@ -1098,6 +1423,8 @@
             </div>
           </div>
 
+          <slot name="composer-left" />
+
           <!-- Dual-Track Execution Mode & Agent Team Controls -->
           <div
             v-if="showRuntimeControls"
@@ -1145,9 +1472,7 @@
             </button>
           </div>
 
-          <slot name="composer-left" />
-
-          <span class="fyra-cb-hint">Enter 发送 · Shift+Enter 换行 · Ctrl+V 粘贴截图</span>
+          <span v-if="showComposerHint" class="fyra-cb-hint">Enter 发送 · Shift+Enter 换行 · Ctrl+V 粘贴截图</span>
         </div>
 
         <div class="fyra-cb-toolbar-right">
@@ -1186,6 +1511,182 @@
         </div>
       </div>
     </form>
+    </div>
+
+    <!-- Floating Row Overflow Menu (zero-clip, Shadow-DOM safe) -->
+    <div
+      v-if="activeSessionMenuTarget"
+      ref="sessionMenuRef"
+      class="fyra-cb-session-menu"
+      :data-chatbox-session-menu="activeSessionMenuTarget.id"
+      role="menu"
+      aria-label="会话操作菜单"
+      :style="sessionMenuStyle"
+      @click.stop
+    >
+      <button
+        v-if="allowRenameSession"
+        type="button"
+        role="menuitem"
+        class="fyra-cb-menu-item"
+        :data-chatbox-rename-session="activeSessionMenuTarget.id"
+        @click="startRenameSession(activeSessionMenuTarget)"
+      >
+        <svg class="fyra-cb-menu-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M11.3 2.5L13.5 4.7L5.6 12.6L2.8 13.2L3.4 10.4L11.3 2.5Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+        </svg>
+        <span>重命名</span>
+      </button>
+
+      <button
+        v-if="allowPinSession"
+        type="button"
+        role="menuitem"
+        class="fyra-cb-menu-item"
+        :data-chatbox-menu-pin-session="activeSessionMenuTarget.id"
+        @click="handleMenuPinSession(activeSessionMenuTarget)"
+      >
+        <svg class="fyra-cb-menu-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path
+            d="M9.75 2.5L13.5 6.25L12 7.75L11.1 7.25L8.65 9.7L9.2 11.6L8.15 12.65L5.7 10.2L2.75 13.15M9.75 2.5L8.25 4L8.75 4.9L6.3 7.35L4.4 6.8L3.35 7.85L5.8 10.3"
+            stroke="currentColor"
+            stroke-width="1.3"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <span>{{ activeSessionMenuTarget.pinned ? '取消置顶' : '置顶对话' }}</span>
+      </button>
+
+      <template v-if="allowMoveSessionProject && normalizedProjects.length > 0">
+        <button
+          type="button"
+          role="menuitem"
+          class="fyra-cb-menu-item has-sub"
+          :class="{ 'is-expanded': isMoveProjectExpanded }"
+          :data-chatbox-move-project-trigger="activeSessionMenuTarget.id"
+          :aria-expanded="isMoveProjectExpanded ? 'true' : 'false'"
+          @click="isMoveProjectExpanded = !isMoveProjectExpanded"
+        >
+          <svg class="fyra-cb-menu-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M2 4.25C2 3.56 2.56 3 3.25 3H6.15C6.53 3 6.89 3.17 7.13 3.47L7.87 4.4C8.11 4.7 8.47 4.87 8.85 4.87H12.75C13.44 4.87 14 5.43 14 6.12V11.75C14 12.44 13.44 13 12.75 13H3.25C2.56 13 2 12.44 2 11.75V4.25Z"
+              stroke="currentColor"
+              stroke-width="1.3"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span>移动至项目</span>
+          <svg
+            class="fyra-cb-menu-sub-chevron"
+            :class="{ 'is-open': isMoveProjectExpanded }"
+            width="11"
+            height="11"
+            viewBox="0 0 12 12"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path d="M4.25 2.75L7.75 6L4.25 9.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+
+        <div
+          v-if="isMoveProjectExpanded"
+          class="fyra-cb-menu-sublist"
+          :data-chatbox-move-project-list="activeSessionMenuTarget.id"
+          role="group"
+          aria-label="选择目标项目"
+        >
+          <button
+            v-for="proj in normalizedProjects"
+            :key="proj.id"
+            type="button"
+            role="menuitem"
+            class="fyra-cb-menu-subitem"
+            :class="{ 'is-selected': activeSessionMenuTarget.projectId === proj.id }"
+            :data-chatbox-move-project-option="proj.id"
+            @click="handleMoveSessionToProject(activeSessionMenuTarget, proj.id, proj.name)"
+          >
+            <span class="fyra-cb-menu-subitem-label" :title="proj.name">{{ proj.name }}</span>
+            <span v-if="activeSessionMenuTarget.projectId === proj.id" class="fyra-cb-menu-check" aria-hidden="true">✓</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            class="fyra-cb-menu-subitem"
+            :class="{ 'is-selected': !activeSessionMenuTarget.projectId }"
+            data-chatbox-move-project-option=""
+            @click="handleMoveSessionToProject(activeSessionMenuTarget, '', '')"
+          >
+            <span class="fyra-cb-menu-subitem-label">通用对话（无项目）</span>
+            <span v-if="!activeSessionMenuTarget.projectId" class="fyra-cb-menu-check" aria-hidden="true">✓</span>
+          </button>
+        </div>
+      </template>
+
+      <button
+        v-if="allowForkSession && !showArchivedOnly"
+        type="button"
+        role="menuitem"
+        class="fyra-cb-menu-item"
+        :data-chatbox-fork-session="activeSessionMenuTarget.id"
+        @click="handleMenuForkSession(activeSessionMenuTarget)"
+      >
+        <svg class="fyra-cb-menu-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <circle cx="4.5" cy="3.5" r="1.6" stroke="currentColor" stroke-width="1.3" />
+          <circle cx="11.5" cy="3.5" r="1.6" stroke="currentColor" stroke-width="1.3" />
+          <circle cx="4.5" cy="12.5" r="1.6" stroke="currentColor" stroke-width="1.3" />
+          <path d="M4.5 5.1V10.9M11.5 5.1C11.5 7.7 8.8 8.3 4.5 8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+        </svg>
+        <span>创建分支</span>
+      </button>
+
+      <button
+        v-if="allowCopySessionId"
+        type="button"
+        role="menuitem"
+        class="fyra-cb-menu-item"
+        :class="{ 'is-copied': copiedSessionId === activeSessionMenuTarget.id }"
+        :data-chatbox-copy-session-id="activeSessionMenuTarget.id"
+        @click="handleMenuCopySessionId(activeSessionMenuTarget)"
+      >
+        <svg class="fyra-cb-menu-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.3" />
+          <path d="M10.5 5.5V4C10.5 3.17 9.83 2.5 9 2.5H4C3.17 2.5 2.5 3.17 2.5 4V9C2.5 9.83 3.17 10.5 4 10.5H5.5" stroke="currentColor" stroke-width="1.3" />
+        </svg>
+        <span>{{ copiedSessionId === activeSessionMenuTarget.id ? '✓ 已复制' : '复制会话 ID' }}</span>
+      </button>
+
+      <div class="fyra-cb-menu-divider" aria-hidden="true"></div>
+
+      <button
+        v-if="allowArchive && !showArchivedOnly"
+        type="button"
+        role="menuitem"
+        class="fyra-cb-menu-item"
+        :data-chatbox-archive-session="activeSessionMenuTarget.id"
+        @click="handleMenuArchiveSession(activeSessionMenuTarget)"
+      >
+        <svg class="fyra-cb-menu-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="2" y="2.75" width="12" height="2.75" rx="1" stroke="currentColor" stroke-width="1.3" />
+          <path d="M3.25 5.5V12C3.25 12.69 3.81 13.25 4.5 13.25H11.5C12.19 13.25 12.75 12.69 12.75 12V5.5" stroke="currentColor" stroke-width="1.3" />
+          <path d="M6.5 8.25H9.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+        </svg>
+        <span>归档会话</span>
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        class="fyra-cb-menu-item is-danger"
+        :data-chatbox-delete-session="activeSessionMenuTarget.id"
+        @click="handleMenuDeleteSession(activeSessionMenuTarget)"
+      >
+        <svg class="fyra-cb-menu-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M2.75 4.25H13.25M5.75 4.25V3C5.75 2.59 6.09 2.25 6.5 2.25H9.5C9.91 2.25 10.25 2.59 10.25 3V4.25M4.25 4.25L4.9 12.55C4.95 13.09 5.4 13.5 5.95 13.5H10.05C10.6 13.5 11.05 13.09 11.1 12.55L11.75 4.25" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>删除…</span>
+      </button>
     </div>
 
     <!-- Image Lightbox Modal -->
@@ -1362,7 +1863,13 @@ const props = defineProps({
   showSessionSidebar: { type: Boolean, default: false },
   sessions: { type: Array, default: () => [] },
   archivedSessions: { type: Array, default: () => [] },
+  projects: { type: Array, default: () => [] },
+  defaultGroupBy: { type: String, default: '' },
+  sidebarPrefsKey: { type: String, default: 'fyra_cb_sidebar_prefs_v1' },
   allowArchive: { type: Boolean, default: true },
+  allowRenameSession: { type: Boolean, default: true },
+  allowPinSession: { type: Boolean, default: true },
+  allowMoveSessionProject: { type: Boolean, default: true },
   activeSessionId: { type: String, default: '' },
   sessionsLoading: { type: Boolean, default: false },
   showCloudSync: { type: Boolean, default: false },
@@ -1372,6 +1879,10 @@ const props = defineProps({
   scopePickerPlaceholder: { type: String, default: '选择应用/项目上下文' },
   allowCopySessionId: { type: Boolean, default: true },
   allowForkSession: { type: Boolean, default: false },
+  showHeaderSessionId: { type: Boolean, default: false },
+  showHeaderFork: { type: Boolean, default: true },
+  showMemoryPill: { type: Boolean, default: false },
+  showComposerHint: { type: Boolean, default: false },
   allowSessionReferences: { type: Boolean, default: true },
   referencedSessionIds: { type: Array, default: () => [] },
   maxReferencedSessions: { type: Number, default: 4 },
@@ -1394,6 +1905,9 @@ const emit = defineEmits([
   'regenerate',
   'select-session',
   'new-session',
+  'rename-session',
+  'pin-session',
+  'move-session-project',
   'archive-session',
   'restore-session',
   'delete-session',
@@ -1420,10 +1934,81 @@ const copiedMsgId = ref(null);
 const copiedSessionId = ref(null);
 const isNearBottom = ref(true);
 
+const GROUP_BY_OPTIONS = Object.freeze([
+  { value: 'project', label: '按项目' },
+  { value: 'time', label: '按时间' },
+  { value: 'app', label: '按应用' },
+  { value: 'none', label: '不分组' }
+]);
+const SORT_BY_OPTIONS = Object.freeze([
+  { value: 'updated', label: '最近活跃' },
+  { value: 'created', label: '创建时间' },
+  { value: 'title', label: '标题排序' }
+]);
+const VALID_GROUP_BY = new Set(['project', 'time', 'app', 'none']);
+const VALID_SORT_BY = new Set(['updated', 'created', 'title']);
+
+function readSidebarPrefs(storageKey) {
+  if (!storageKey || typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage?.getItem(storageKey);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      groupBy: VALID_GROUP_BY.has(parsed.groupBy) ? parsed.groupBy : null,
+      sortBy: VALID_SORT_BY.has(parsed.sortBy) ? parsed.sortBy : 'updated',
+      showDetails: Boolean(parsed.showDetails),
+      collapsedGroups: Array.isArray(parsed.collapsedGroups)
+        ? parsed.collapsedGroups.map((k) => String(k || '').trim()).filter(Boolean)
+        : []
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeSidebarPrefs(storageKey, prefs) {
+  if (!storageKey || typeof window === 'undefined') return;
+  try {
+    window.localStorage?.setItem(storageKey, JSON.stringify(prefs));
+  } catch {
+    // ignore storage quota / privacy mode failures
+  }
+}
+
+const initialSidebarPrefs = readSidebarPrefs(props.sidebarPrefsKey);
+
 const isSidebarCollapsed = ref(false);
 const sessionSearchQuery = ref('');
-const showArchivedTab = ref(false);
+const showArchivedOnly = ref(false);
 const pendingDeleteSession = ref(null);
+
+const isViewOptionsOpen = ref(false);
+const isViewAdvancedOpen = ref(false);
+const userSelectedGroupBy = ref(initialSidebarPrefs?.groupBy ?? null);
+const sidebarSortBy = ref(initialSidebarPrefs?.sortBy ?? 'updated');
+const showSessionDetails = ref(initialSidebarPrefs?.showDetails ?? false);
+const collapsedGroupKeys = ref(new Set(initialSidebarPrefs?.collapsedGroups ?? []));
+
+const sidebarHeadRef = ref(null);
+const viewOptionsTriggerRef = ref(null);
+const viewOptionsPopoverRef = ref(null);
+let viewOptionsListenersAttached = false;
+
+const openSessionMenuId = ref(null);
+const sessionMenuStyle = ref({});
+const isMoveProjectExpanded = ref(false);
+const sessionMenuRef = ref(null);
+let sessionMenuTriggerEl = null;
+let sessionMenuListenersAttached = false;
+let menuCopyCloseTimerId = null;
+
+const renamingSessionId = ref(null);
+const renameOriginalTitle = ref('');
+const renameDraft = ref('');
+const renameInputRef = ref(null);
+let renameCancelled = false;
 
 const isScopeMenuOpen = ref(false);
 const scopeSearchQuery = ref('');
@@ -1530,6 +2115,15 @@ async function handleCopySessionId(sessionId) {
 
 const isSidebarEnabled = computed(() => Boolean(props.showSessionSidebar && props.mode !== 'compact'));
 
+function eventHitsElement(event, el) {
+  if (!el) return false;
+  if (typeof event?.composedPath === 'function') {
+    const path = event.composedPath();
+    if (Array.isArray(path) && path.includes(el)) return true;
+  }
+  return Boolean(typeof el.contains === 'function' && event?.target && el.contains(event.target));
+}
+
 function normalizeSessionList(list) {
   if (!Array.isArray(list)) return [];
   const out = [];
@@ -1540,17 +2134,40 @@ function normalizeSessionList(list) {
     const title = String(item.title || '').trim() || '新对话';
     const preview = String(item.preview || '').trim();
     const scopeLabel = String(item.scopeLabel || item.scope_label || '').trim();
+    const scopeKey = String(item.scopeKey || item.scope_key || item.appScopeKey || item.app_scope_key || '').trim();
     const appId = String(item.appId || item.app_id || '').trim();
+    const projectId = String(
+      item.projectId || item.workspaceId || item.workspace_id || item.project_id || ''
+    ).trim();
+    const projectName = String(
+      item.projectName || item.workspaceName || item.workspace_name || item.project_name || ''
+    ).trim();
     const rawCount = item.messageCount ?? item.message_count ?? item.turnCount ?? item.turn_count;
     const messageCount =
       typeof rawCount === 'number' && Number.isFinite(rawCount) && rawCount >= 0
         ? Math.floor(rawCount)
         : null;
     const updatedAt = item.updatedAt ?? item.updated_at ?? null;
+    const createdAt = item.createdAt ?? item.created_at ?? null;
     const synced = Boolean(item.synced);
     const pinned = Boolean(item.pinned);
     const forkedFrom = String(item.forkedFrom || item.forked_from || '').trim();
-    out.push({ id, title, preview, scopeLabel, appId, messageCount, updatedAt, synced, pinned, forkedFrom });
+    out.push({
+      id,
+      title,
+      preview,
+      scopeLabel,
+      scopeKey,
+      appId,
+      projectId,
+      projectName,
+      messageCount,
+      updatedAt,
+      createdAt,
+      synced,
+      pinned,
+      forkedFrom
+    });
   }
   return out;
 }
@@ -1558,24 +2175,618 @@ function normalizeSessionList(list) {
 const normalizedSessions = computed(() => normalizeSessionList(props.sessions));
 const normalizedArchivedSessions = computed(() => normalizeSessionList(props.archivedSessions));
 
+const normalizedProjects = computed(() => {
+  if (!Array.isArray(props.projects)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of props.projects) {
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id || item.projectId || item.project_id || '').trim();
+    const name = String(item.name || item.title || item.label || id).trim();
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    const code = String(item.code || '').trim();
+    out.push({ id, name, ...(code ? { code } : {}) });
+  }
+  return out;
+});
+
+const defaultResolvedGroupBy = computed(() => {
+  const explicit = String(props.defaultGroupBy || '').trim();
+  if (VALID_GROUP_BY.has(explicit)) return explicit;
+  if (
+    normalizedProjects.value.length > 0 ||
+    normalizedSessions.value.some((s) => Boolean(s.projectId)) ||
+    normalizedArchivedSessions.value.some((s) => Boolean(s.projectId))
+  ) {
+    return 'project';
+  }
+  return 'time';
+});
+
+const effectiveGroupBy = computed(() => userSelectedGroupBy.value || defaultResolvedGroupBy.value);
+
+const hasActiveViewFilters = computed(
+  () =>
+    showArchivedOnly.value ||
+    effectiveGroupBy.value !== defaultResolvedGroupBy.value ||
+    sidebarSortBy.value !== 'updated' ||
+    showSessionDetails.value
+);
+
+function persistSidebarPrefs() {
+  writeSidebarPrefs(props.sidebarPrefsKey, {
+    groupBy: userSelectedGroupBy.value,
+    sortBy: sidebarSortBy.value,
+    showDetails: showSessionDetails.value,
+    collapsedGroups: Array.from(collapsedGroupKeys.value)
+  });
+}
+
+function selectGroupBy(next) {
+  if (!VALID_GROUP_BY.has(next)) return;
+  userSelectedGroupBy.value = next;
+  persistSidebarPrefs();
+}
+
+function selectSortBy(next) {
+  if (!VALID_SORT_BY.has(next)) return;
+  sidebarSortBy.value = next;
+  persistSidebarPrefs();
+}
+
+function toggleShowArchivedOnly() {
+  showArchivedOnly.value = !showArchivedOnly.value;
+  closeSessionMenu();
+}
+
+function toggleShowSessionDetails() {
+  showSessionDetails.value = !showSessionDetails.value;
+  persistSidebarPrefs();
+}
+
+function isGroupCollapsed(groupKey) {
+  return collapsedGroupKeys.value.has(groupKey);
+}
+
+function toggleGroupCollapsed(groupKey) {
+  const next = new Set(collapsedGroupKeys.value);
+  if (next.has(groupKey)) next.delete(groupKey);
+  else next.add(groupKey);
+  collapsedGroupKeys.value = next;
+  persistSidebarPrefs();
+}
+
+function expandAllGroups() {
+  collapsedGroupKeys.value = new Set();
+  persistSidebarPrefs();
+}
+
+function collapseAllGroups() {
+  const next = new Set();
+  for (const g of sessionGroups.value) {
+    if (!g.hideHeader && g.key) next.add(g.key);
+  }
+  collapsedGroupKeys.value = next;
+  persistSidebarPrefs();
+}
+
 watch(
   () => normalizedArchivedSessions.value.length,
-  (len) => {
-    if (len === 0 && showArchivedTab.value) {
-      showArchivedTab.value = false;
+  (len, prevLen) => {
+    if (prevLen > 0 && len === 0 && showArchivedOnly.value) {
+      showArchivedOnly.value = false;
     }
   }
 );
 
 const displayedSessions = computed(() => {
-  const source = showArchivedTab.value ? normalizedArchivedSessions.value : normalizedSessions.value;
+  const source = showArchivedOnly.value ? normalizedArchivedSessions.value : normalizedSessions.value;
   const q = sessionSearchQuery.value.trim().toLowerCase();
   if (!q) return source;
+  const projectMap = new Map(normalizedProjects.value.map((p) => [p.id, p.name]));
   return source.filter((sess) => {
-    const hay = `${sess.title} ${sess.preview} ${sess.scopeLabel} ${sess.appId}`.toLowerCase();
+    const resolvedProject = sess.projectName || (sess.projectId ? projectMap.get(sess.projectId) || '' : '');
+    const hay = `${sess.title} ${sess.preview} ${sess.scopeLabel} ${sess.appId} ${resolvedProject} ${sess.projectId} ${sess.id}`.toLowerCase();
     return hay.includes(q);
   });
 });
+
+function toEpochMs(ts) {
+  if (!ts) return 0;
+  try {
+    const d = ts instanceof Date ? ts : new Date(ts);
+    const ms = d.getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function sortSessionItems(items, sortBy, includePinnedPriority = true) {
+  return [...items].sort((a, b) => {
+    if (includePinnedPriority) {
+      const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
+    }
+    if (sortBy === 'title') {
+      return a.title.localeCompare(b.title, 'zh-CN');
+    }
+    if (sortBy === 'created') {
+      return toEpochMs(b.createdAt || b.updatedAt) - toEpochMs(a.createdAt || a.updatedAt);
+    }
+    return toEpochMs(b.updatedAt || b.createdAt) - toEpochMs(a.updatedAt || a.createdAt);
+  });
+}
+
+function resolveTimeBucket(ts, now) {
+  const ms = toEpochMs(ts);
+  if (!ms) return { key: 'time:older', label: '更早', order: 4 };
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const DAY_MS = 86_400_000;
+  if (ms >= startOfToday) return { key: 'time:today', label: '今天', order: 0 };
+  if (ms >= startOfToday - DAY_MS) return { key: 'time:yesterday', label: '昨天', order: 1 };
+  if (ms >= startOfToday - 6 * DAY_MS) return { key: 'time:7d', label: '近 7 天', order: 2 };
+  if (ms >= startOfToday - 29 * DAY_MS) return { key: 'time:30d', label: '近 30 天', order: 3 };
+  return { key: 'time:older', label: '更早', order: 4 };
+}
+
+const sessionGroups = computed(() => {
+  const list = displayedSessions.value;
+  const sortBy = sidebarSortBy.value;
+  const mode = effectiveGroupBy.value;
+  const isSearching = sessionSearchQuery.value.trim().length > 0;
+
+  if (mode === 'none') {
+    if (list.length === 0) return [];
+    return [
+      {
+        key: '__flat__',
+        label: '',
+        kind: 'flat',
+        hideHeader: true,
+        projectId: '',
+        isGeneral: false,
+        items: sortSessionItems(list, sortBy, true)
+      }
+    ];
+  }
+
+  if (mode === 'project') {
+    const projectMap = new Map();
+    normalizedProjects.value.forEach((proj, idx) => {
+      projectMap.set(proj.id, {
+        key: `project:${proj.id}`,
+        projectId: proj.id,
+        label: proj.name,
+        kind: 'project',
+        hideHeader: false,
+        isGeneral: false,
+        naturalOrder: idx,
+        latestTs: 0,
+        items: []
+      });
+    });
+
+    const generalItems = [];
+    for (const sess of list) {
+      if (sess.projectId) {
+        let bucket = projectMap.get(sess.projectId);
+        if (!bucket) {
+          bucket = {
+            key: `project:${sess.projectId}`,
+            projectId: sess.projectId,
+            label: sess.projectName || sess.projectId,
+            kind: 'project',
+            hideHeader: false,
+            isGeneral: false,
+            naturalOrder: projectMap.size,
+            latestTs: 0,
+            items: []
+          };
+          projectMap.set(sess.projectId, bucket);
+        }
+        bucket.items.push(sess);
+        const ts = toEpochMs(sess.updatedAt || sess.createdAt);
+        if (ts > bucket.latestTs) bucket.latestTs = ts;
+      } else {
+        generalItems.push(sess);
+      }
+    }
+
+    const projectBuckets = Array.from(projectMap.values())
+      .filter((bucket) => {
+        if (bucket.items.length > 0) return true;
+        return !isSearching && !showArchivedOnly.value;
+      })
+      .map((bucket) => ({
+        ...bucket,
+        items: sortSessionItems(bucket.items, sortBy, true)
+      }))
+      .sort((a, b) => {
+        const aHas = a.items.length > 0 ? 1 : 0;
+        const bHas = b.items.length > 0 ? 1 : 0;
+        if (aHas !== bHas) return bHas - aHas;
+        if (aHas && bHas && b.latestTs !== a.latestTs) return b.latestTs - a.latestTs;
+        return a.naturalOrder - b.naturalOrder;
+      });
+
+    if (generalItems.length > 0) {
+      projectBuckets.push({
+        key: '__general__',
+        projectId: '',
+        label: '通用对话',
+        kind: 'general',
+        hideHeader: false,
+        isGeneral: true,
+        naturalOrder: 999999,
+        latestTs: 0,
+        items: sortSessionItems(generalItems, sortBy, true)
+      });
+    }
+
+    return projectBuckets;
+  }
+
+  if (list.length === 0) return [];
+
+  const pinnedItems = list.filter((s) => s.pinned);
+  const regularItems = list.filter((s) => !s.pinned);
+  const groups = [];
+
+  if (pinnedItems.length > 0) {
+    groups.push({
+      key: `${mode}:__pinned__`,
+      label: '已置顶',
+      kind: 'pinned',
+      hideHeader: false,
+      projectId: '',
+      isGeneral: false,
+      items: sortSessionItems(pinnedItems, sortBy, false)
+    });
+  }
+
+  if (mode === 'time') {
+    const now = new Date();
+    const bucketMap = new Map();
+    for (const sess of regularItems) {
+      const refTs = sortBy === 'created' ? (sess.createdAt || sess.updatedAt) : (sess.updatedAt || sess.createdAt);
+      const info = resolveTimeBucket(refTs, now);
+      let bucket = bucketMap.get(info.key);
+      if (!bucket) {
+        bucket = {
+          key: info.key,
+          label: info.label,
+          order: info.order,
+          kind: 'time',
+          hideHeader: false,
+          projectId: '',
+          isGeneral: false,
+          items: []
+        };
+        bucketMap.set(info.key, bucket);
+      }
+      bucket.items.push(sess);
+    }
+    const timeBuckets = Array.from(bucketMap.values())
+      .sort((a, b) => a.order - b.order)
+      .map((bucket) => ({
+        ...bucket,
+        items: sortSessionItems(bucket.items, sortBy, false)
+      }));
+    return [...groups, ...timeBuckets];
+  }
+
+  // mode === 'app'
+  const appMap = new Map();
+  for (const sess of regularItems) {
+    const label = sess.scopeLabel || sess.appId || '通用对话';
+    const isGeneral = label === '通用对话';
+    const key = `app:${label}`;
+    let bucket = appMap.get(key);
+    if (!bucket) {
+      bucket = {
+        key,
+        label,
+        kind: isGeneral ? 'general' : 'app',
+        hideHeader: false,
+        projectId: '',
+        isGeneral,
+        latestTs: 0,
+        items: []
+      };
+      appMap.set(key, bucket);
+    }
+    bucket.items.push(sess);
+    const ts = toEpochMs(sess.updatedAt || sess.createdAt);
+    if (ts > bucket.latestTs) bucket.latestTs = ts;
+  }
+
+  const appBuckets = Array.from(appMap.values())
+    .sort((a, b) => {
+      if (a.isGeneral !== b.isGeneral) return a.isGeneral ? 1 : -1;
+      if (b.latestTs !== a.latestTs) return b.latestTs - a.latestTs;
+      return a.label.localeCompare(b.label, 'zh-CN');
+    })
+    .map((bucket) => ({
+      ...bucket,
+      items: sortSessionItems(bucket.items, sortBy, false)
+    }));
+
+  return [...groups, ...appBuckets];
+});
+
+const isSessionListEmpty = computed(() => sessionGroups.value.length === 0);
+
+const activeSessionMenuTarget = computed(() => {
+  const id = openSessionMenuId.value;
+  if (!id) return null;
+  return displayedSessions.value.find((s) => s.id === id) || null;
+});
+
+function handleViewOptionsOutsideEvent(event) {
+  if (!isViewOptionsOpen.value) return;
+  if (
+    eventHitsElement(event, viewOptionsPopoverRef.value) ||
+    eventHitsElement(event, viewOptionsTriggerRef.value)
+  ) {
+    return;
+  }
+  closeViewOptions(false);
+}
+
+function handleViewOptionsKeydown(event) {
+  if (!isViewOptionsOpen.value) return;
+  if (event?.key === 'Escape') {
+    closeViewOptions(true);
+  }
+}
+
+function attachViewOptionsListeners() {
+  if (viewOptionsListenersAttached) return;
+  viewOptionsListenersAttached = true;
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('mousedown', handleViewOptionsOutsideEvent);
+    document.addEventListener('click', handleViewOptionsOutsideEvent);
+    document.addEventListener('keydown', handleViewOptionsKeydown);
+  }
+}
+
+function detachViewOptionsListeners() {
+  if (!viewOptionsListenersAttached) return;
+  viewOptionsListenersAttached = false;
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('mousedown', handleViewOptionsOutsideEvent);
+    document.removeEventListener('click', handleViewOptionsOutsideEvent);
+    document.removeEventListener('keydown', handleViewOptionsKeydown);
+  }
+}
+
+function openViewOptions() {
+  closeSessionMenu();
+  isViewOptionsOpen.value = true;
+  attachViewOptionsListeners();
+}
+
+function closeViewOptions(restoreFocus = false) {
+  if (!isViewOptionsOpen.value) return;
+  isViewOptionsOpen.value = false;
+  detachViewOptionsListeners();
+  if (restoreFocus && viewOptionsTriggerRef.value && typeof viewOptionsTriggerRef.value.focus === 'function') {
+    try {
+      viewOptionsTriggerRef.value.focus();
+    } catch {
+      // ignore headless focus errors
+    }
+  }
+}
+
+function toggleViewOptions() {
+  if (isViewOptionsOpen.value) closeViewOptions(false);
+  else openViewOptions();
+}
+
+function handleSessionMenuOutsideEvent(event) {
+  if (!openSessionMenuId.value) return;
+  if (
+    eventHitsElement(event, sessionMenuRef.value) ||
+    eventHitsElement(event, sessionMenuTriggerEl)
+  ) {
+    return;
+  }
+  closeSessionMenu();
+}
+
+function handleSessionMenuKeydown(event) {
+  if (!openSessionMenuId.value) return;
+  if (event?.key === 'Escape') {
+    closeSessionMenu(true);
+  }
+}
+
+function attachSessionMenuListeners() {
+  if (sessionMenuListenersAttached) return;
+  sessionMenuListenersAttached = true;
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('mousedown', handleSessionMenuOutsideEvent);
+    document.addEventListener('click', handleSessionMenuOutsideEvent);
+    document.addEventListener('keydown', handleSessionMenuKeydown);
+  }
+}
+
+function detachSessionMenuListeners() {
+  if (!sessionMenuListenersAttached) return;
+  sessionMenuListenersAttached = false;
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('mousedown', handleSessionMenuOutsideEvent);
+    document.removeEventListener('click', handleSessionMenuOutsideEvent);
+    document.removeEventListener('keydown', handleSessionMenuKeydown);
+  }
+}
+
+function closeSessionMenu(restoreFocus = false) {
+  if (menuCopyCloseTimerId && typeof clearTimeout === 'function') {
+    clearTimeout(menuCopyCloseTimerId);
+    menuCopyCloseTimerId = null;
+  }
+  const trigger = sessionMenuTriggerEl;
+  openSessionMenuId.value = null;
+  isMoveProjectExpanded.value = false;
+  sessionMenuTriggerEl = null;
+  detachSessionMenuListeners();
+  if (restoreFocus && trigger && typeof trigger.focus === 'function') {
+    try {
+      trigger.focus();
+    } catch {
+      // ignore headless focus errors
+    }
+  }
+}
+
+function toggleSessionMenu(sess, event) {
+  if (!sess?.id || props.disabled) return;
+  if (openSessionMenuId.value === sess.id) {
+    closeSessionMenu();
+    return;
+  }
+  closeViewOptions(false);
+  openSessionMenuId.value = sess.id;
+  isMoveProjectExpanded.value = false;
+  const triggerEl = event?.currentTarget || null;
+  sessionMenuTriggerEl = triggerEl;
+
+  const rect = triggerEl && typeof triggerEl.getBoundingClientRect === 'function'
+    ? triggerEl.getBoundingClientRect()
+    : null;
+  if (rect && (rect.width > 0 || rect.height > 0) && typeof window !== 'undefined') {
+    const menuWidth = 192;
+    const estimatedHeight = 256;
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+    const openUp = vh - rect.bottom < estimatedHeight && rect.top > estimatedHeight;
+    const left = Math.max(8, Math.min(rect.right - menuWidth, vw - menuWidth - 8));
+    sessionMenuStyle.value = openUp
+      ? { left: `${left}px`, bottom: `${Math.max(8, vh - rect.top + 4)}px`, top: 'auto' }
+      : { left: `${left}px`, top: `${Math.min(rect.bottom + 4, vh - 40)}px`, bottom: 'auto' };
+  } else {
+    sessionMenuStyle.value = { left: '16px', top: '64px' };
+  }
+  attachSessionMenuListeners();
+}
+
+function handleSessionListScroll() {
+  if (openSessionMenuId.value) {
+    closeSessionMenu();
+  }
+}
+
+function emitNewSessionForGroup(group) {
+  if (props.disabled) return;
+  emit('new-session', {
+    projectId: group?.projectId || '',
+    projectName: group?.projectId ? (group.label || '') : ''
+  });
+}
+
+function emitPinSession(sess) {
+  if (!sess?.id || props.disabled) return;
+  emit('pin-session', { id: sess.id, pinned: !sess.pinned });
+}
+
+function handleMenuPinSession(sess) {
+  emitPinSession(sess);
+  closeSessionMenu();
+}
+
+function handleMoveSessionToProject(sess, projectId, projectName) {
+  if (!sess?.id || props.disabled) return;
+  emit('move-session-project', {
+    id: sess.id,
+    projectId: String(projectId || ''),
+    projectName: String(projectName || '')
+  });
+  closeSessionMenu();
+}
+
+function handleMenuForkSession(sess) {
+  if (!sess?.id || props.disabled) return;
+  emit('fork-session', sess.id);
+  closeSessionMenu();
+}
+
+async function handleMenuCopySessionId(sess) {
+  if (!sess?.id || props.disabled) return;
+  await handleCopySessionId(sess.id);
+  if (menuCopyCloseTimerId && typeof clearTimeout === 'function') {
+    clearTimeout(menuCopyCloseTimerId);
+    menuCopyCloseTimerId = null;
+  }
+  if (typeof setTimeout === 'function') {
+    menuCopyCloseTimerId = setTimeout(() => {
+      menuCopyCloseTimerId = null;
+      if (openSessionMenuId.value === sess.id) {
+        closeSessionMenu();
+      }
+    }, 700);
+  }
+}
+
+function handleMenuArchiveSession(sess) {
+  if (!sess?.id || props.disabled) return;
+  emit('archive-session', sess.id);
+  closeSessionMenu();
+}
+
+function handleMenuDeleteSession(sess) {
+  if (!sess?.id || props.disabled) return;
+  closeSessionMenu();
+  requestDeleteSession(sess, showArchivedOnly.value);
+}
+
+function startRenameSession(sess) {
+  if (!sess?.id || props.disabled) return;
+  closeSessionMenu();
+  renameCancelled = false;
+  renamingSessionId.value = sess.id;
+  renameOriginalTitle.value = sess.title || '';
+  renameDraft.value = sess.title || '';
+  nextTick(() => {
+    const raw = renameInputRef.value;
+    const inputEl = Array.isArray(raw) ? raw[0] : raw;
+    if (inputEl && typeof inputEl.focus === 'function') {
+      try {
+        inputEl.focus();
+        if (typeof inputEl.select === 'function') inputEl.select();
+      } catch {
+        // ignore headless focus errors
+      }
+    }
+  });
+}
+
+function handleRenameInput(event) {
+  renameDraft.value = event?.target?.value ?? '';
+}
+
+function cancelRenameSession() {
+  renameCancelled = true;
+  renamingSessionId.value = null;
+  renameOriginalTitle.value = '';
+  renameDraft.value = '';
+}
+
+function commitRenameSession() {
+  if (renameCancelled || !renamingSessionId.value) return;
+  const id = renamingSessionId.value;
+  const nextTitle = renameDraft.value.trim();
+  const origTitle = renameOriginalTitle.value.trim();
+  renamingSessionId.value = null;
+  renameOriginalTitle.value = '';
+  renameDraft.value = '';
+  if (nextTitle && nextTitle !== origTitle) {
+    emit('rename-session', { id, title: nextTitle });
+  }
+}
 
 function requestDeleteSession(sess, fromArchived = false) {
   if (!sess || !sess.id) return;
@@ -1605,6 +2816,8 @@ function confirmPermanentDeleteSession() {
 }
 
 function toggleSidebar() {
+  closeViewOptions(false);
+  closeSessionMenu();
   isSidebarCollapsed.value = !isSidebarCollapsed.value;
 }
 
@@ -1619,20 +2832,33 @@ function formatSessionTime(ts) {
     if (Number.isNaN(d.getTime())) return '';
     const now = new Date();
     const diffMs = now.getTime() - d.getTime();
-    if (diffMs >= 0 && diffMs < 60_000) return '刚刚';
+    if (diffMs > -60_000 && diffMs < 60_000) return '刚刚';
     if (diffMs >= 60_000 && diffMs < 3_600_000) {
-      return `${Math.floor(diffMs / 60_000)}分钟前`;
+      return `${Math.floor(diffMs / 60_000)}m`;
+    }
+    if (diffMs >= 3_600_000 && diffMs < 86_400_000) {
+      return `${Math.floor(diffMs / 3_600_000)}h`;
+    }
+    if (diffMs >= 86_400_000 && diffMs < 30 * 86_400_000) {
+      return `${Math.floor(diffMs / 86_400_000)}d`;
     }
     const pad = (v) => String(v).padStart(2, '0');
-    const sameYear = d.getFullYear() === now.getFullYear();
-    const sameDay = sameYear && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-    if (sameDay) {
-      return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-    }
-    if (sameYear) {
+    if (d.getFullYear() === now.getFullYear()) {
       return `${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
     }
-    return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())}`;
+    return `${String(d.getFullYear()).slice(-2)}/${pad(d.getMonth() + 1)}`;
+  } catch {
+    return '';
+  }
+}
+
+function formatSessionFullTime(ts) {
+  if (!ts) return '';
+  try {
+    const d = ts instanceof Date ? ts : new Date(ts);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (v) => String(v).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   } catch {
     return '';
   }
@@ -2979,6 +4205,12 @@ watch(
 onBeforeUnmount(() => {
   detachScopeListeners();
   detachRefPickerListeners();
+  detachViewOptionsListeners();
+  detachSessionMenuListeners();
+  if (menuCopyCloseTimerId && typeof clearTimeout === 'function') {
+    clearTimeout(menuCopyCloseTimerId);
+    menuCopyCloseTimerId = null;
+  }
   if (hintTimerId && typeof clearTimeout === 'function') {
     clearTimeout(hintTimerId);
     hintTimerId = null;
@@ -3001,10 +4233,17 @@ defineExpose({
   attachmentError,
   isNearBottom,
   isSidebarCollapsed,
+  isViewOptionsOpen,
+  effectiveGroupBy,
+  sidebarSortBy,
+  showSessionDetails,
+  showArchivedOnly,
   isScopeMenuOpen,
   isRefPickerOpen,
   copiedSessionId,
   toggleSidebar,
+  closeViewOptions,
+  closeSessionMenu,
   closeScopeMenu,
   closeRefPicker,
   copyTextToClipboard,
@@ -3045,6 +4284,10 @@ defineExpose({
   --cb-notice-bg: #fffbeb;
   --cb-notice-border: #fde68a;
   --cb-notice-text: #b45309;
+  --cb-row-hover-bg: #eef2f7;
+  --cb-row-active-bg: #e8f1ff;
+  --cb-row-active-border: rgba(56, 127, 252, 0.24);
+  --cb-row-overlay-bg: var(--cb-row-hover-bg);
 
   position: relative;
   display: flex;
@@ -3102,6 +4345,10 @@ defineExpose({
   --cb-notice-bg: rgba(217, 119, 6, 0.16);
   --cb-notice-border: rgba(251, 191, 36, 0.35);
   --cb-notice-text: #fcd34d;
+  --cb-row-hover-bg: #172338;
+  --cb-row-active-bg: #16294a;
+  --cb-row-active-border: rgba(96, 165, 250, 0.34);
+  --cb-row-overlay-bg: var(--cb-row-hover-bg);
 }
 
 .fyra-chatbox.is-dragging {
@@ -3955,12 +5202,15 @@ defineExpose({
 
 /* Composer */
 .fyra-cb-composer {
+  position: relative;
+  z-index: 10;
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding: 10px 14px 12px;
   border-top: 1px solid var(--cb-border);
   background: var(--cb-bg);
+  overflow: visible;
   flex-shrink: 0;
 }
 
@@ -4022,12 +5272,14 @@ defineExpose({
 }
 
 .fyra-cb-toolbar {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
   padding-top: 6px;
+  overflow: visible;
 }
 
 .fyra-cb-toolbar-left,
@@ -4037,6 +5289,7 @@ defineExpose({
   flex-wrap: wrap;
   gap: 5px;
   min-width: 0;
+  overflow: visible;
 }
 
 .fyra-cb-toolbar-right {
@@ -4079,6 +5332,46 @@ defineExpose({
 .fyra-cb-tool-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.fyra-cb-tool-btn.is-icon-only {
+  position: relative;
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.fyra-chatbox.is-compact .fyra-cb-tool-btn.is-icon-only {
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+}
+
+.fyra-cb-tool-btn.is-active {
+  border-color: var(--cb-user-border);
+  background: var(--cb-primary-soft);
+  color: var(--cb-primary);
+}
+
+.fyra-cb-ref-count-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--cb-primary);
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  box-shadow: 0 0 0 1.5px var(--cb-bg);
 }
 
 .fyra-cb-hint {
@@ -4268,12 +5561,13 @@ defineExpose({
 }
 
 .fyra-cb-sidebar {
+  position: relative;
   display: flex;
   flex-direction: column;
-  width: 256px;
+  width: 260px;
   flex-shrink: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow: visible;
   background: var(--cb-surface-subtle);
   border-right: 1px solid var(--cb-border);
 }
@@ -4283,10 +5577,11 @@ defineExpose({
   border-right-color: #1f2d42;
 }
 
-.fyra-cb-sidebar-top {
+.fyra-cb-sidebar-head {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   padding: 10px 10px 8px;
   flex-shrink: 0;
 }
@@ -4331,6 +5626,7 @@ defineExpose({
 }
 
 .fyra-cb-sidebar-icon-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -4344,6 +5640,276 @@ defineExpose({
   cursor: pointer;
   flex-shrink: 0;
   transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.fyra-cb-sidebar-icon-btn.is-active {
+  border-color: var(--cb-user-border);
+  color: var(--cb-primary);
+  background: var(--cb-primary-soft);
+}
+
+.fyra-cb-filter-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--cb-primary);
+  pointer-events: none;
+}
+
+/* View Options Popover */
+.fyra-cb-view-popover {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 10px;
+  z-index: 45;
+  width: 240px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--cb-border-strong);
+  background: var(--cb-surface-elevated);
+  color: var(--cb-text);
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.fyra-chatbox.is-dark .fyra-cb-view-popover {
+  background: #131c2e;
+  border-color: #2e3d56;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.56), 0 4px 12px rgba(0, 0, 0, 0.34);
+}
+
+.fyra-cb-vo-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.fyra-cb-vo-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cb-text-muted);
+}
+
+.fyra-cb-vo-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.fyra-cb-vo-segment {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.fyra-cb-vo-pill {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--cb-border);
+  background: var(--cb-surface-subtle);
+  color: var(--cb-text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.fyra-cb-vo-pill:hover {
+  border-color: var(--cb-border-strong);
+  color: var(--cb-text);
+}
+
+.fyra-cb-vo-pill.is-active {
+  border-color: var(--cb-user-border);
+  background: var(--cb-primary-soft);
+  color: var(--cb-primary);
+}
+
+.fyra-cb-vo-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.fyra-cb-vo-switch-row.is-compact-row {
+  padding: 4px 0 2px;
+}
+
+.fyra-cb-vo-switch-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--cb-text);
+}
+
+.fyra-cb-vo-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  color: var(--cb-text-secondary);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fyra-cb-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 30px;
+  height: 17px;
+  padding: 2px;
+  border: none;
+  border-radius: 999px;
+  background: var(--cb-border-strong);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease;
+}
+
+.fyra-cb-switch.is-checked {
+  background: var(--cb-primary);
+}
+
+.fyra-cb-switch-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25);
+  transform: translateX(0);
+  transition: transform 0.15s ease;
+}
+
+.fyra-cb-switch.is-checked .fyra-cb-switch-thumb {
+  transform: translateX(13px);
+}
+
+.fyra-cb-vo-divider {
+  height: 1px;
+  background: var(--cb-border);
+}
+
+.fyra-cb-vo-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fyra-cb-vo-adv-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--cb-text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.fyra-cb-vo-adv-trigger:hover {
+  color: var(--cb-text);
+}
+
+.fyra-cb-vo-adv-chevron {
+  transition: transform 0.14s ease;
+}
+
+.fyra-cb-vo-adv-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.fyra-cb-vo-adv-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fyra-cb-vo-group-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.fyra-cb-vo-link-btn {
+  flex: 1 1 0;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid var(--cb-border);
+  background: transparent;
+  color: var(--cb-text-secondary);
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.fyra-cb-vo-link-btn:hover {
+  border-color: var(--cb-primary);
+  color: var(--cb-primary);
+  background: var(--cb-primary-soft);
+}
+
+/* Slim Archived Mode Bar */
+.fyra-cb-archived-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 28px;
+  margin: 0 10px 6px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--cb-user-border);
+  background: var(--cb-primary-soft);
+  flex-shrink: 0;
+}
+
+.fyra-cb-archived-bar-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cb-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fyra-cb-archived-bar-exit {
+  border: none;
+  background: transparent;
+  color: var(--cb-primary);
+  font-size: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.fyra-cb-archived-bar-exit:hover {
+  text-decoration: underline;
 }
 
 .fyra-cb-sidebar-icon-btn.is-reopen {
@@ -4429,11 +5995,12 @@ defineExpose({
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
   padding: 2px 8px 10px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   scrollbar-width: thin;
   scrollbar-color: rgba(148, 163, 184, 0.36) transparent;
 }
@@ -4483,13 +6050,150 @@ defineExpose({
   animation: fyra-cb-spin 0.8s linear infinite;
 }
 
+/* Multi-dimensional Session Groups */
+.fyra-cb-session-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.fyra-cb-session-group:not(.is-flat) + .fyra-cb-session-group:not(.is-flat) {
+  margin-top: 6px;
+}
+
+.fyra-cb-session-group.is-general:not(:first-child) {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--cb-border);
+}
+
+.fyra-cb-session-group-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 4px 0 2px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.fyra-cb-session-group-head:hover {
+  background: rgba(148, 163, 184, 0.08);
+}
+
+.fyra-cb-session-group-toggle {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 5px;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--cb-text-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fyra-cb-session-group-toggle:hover {
+  color: var(--cb-text-secondary);
+}
+
+.fyra-cb-group-chevron {
+  flex-shrink: 0;
+  transform: rotate(90deg);
+  transition: transform 0.14s ease;
+  opacity: 0.72;
+}
+
+.fyra-cb-session-group.is-collapsed .fyra-cb-group-chevron {
+  transform: rotate(0deg);
+}
+
+.fyra-cb-group-icon {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.fyra-cb-group-icon.is-pin-group {
+  color: var(--cb-primary);
+}
+
+.fyra-cb-session-group-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fyra-cb-session-group-count {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--cb-text-muted);
+  opacity: 0.8;
+}
+
+.fyra-cb-group-new-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cb-text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+.fyra-cb-session-group-head:hover .fyra-cb-group-new-btn,
+.fyra-cb-session-group-head:focus-within .fyra-cb-group-new-btn {
+  opacity: 1;
+}
+
+.fyra-cb-group-new-btn:hover:not(:disabled) {
+  background: var(--cb-primary-soft);
+  color: var(--cb-primary);
+}
+
+.fyra-cb-group-new-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.fyra-cb-session-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Zero-Jitter Session Rows (Antigravity-inspired) */
 .fyra-cb-session-row {
   position: relative;
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
+  height: 34px;
+  box-sizing: border-box;
   border-radius: 8px;
   border: 1px solid transparent;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
+  flex-shrink: 0;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.fyra-cb-session-row.is-comfortable {
+  height: 52px;
 }
 
 .fyra-cb-session-row::before {
@@ -4501,16 +6205,19 @@ defineExpose({
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: transparent;
-  transition: background-color 0.14s ease;
+  pointer-events: none;
+  transition: background-color 0.12s ease;
 }
 
 .fyra-cb-session-row:hover {
-  background: rgba(148, 163, 184, 0.11);
+  background: var(--cb-row-hover-bg);
+  --cb-row-overlay-bg: var(--cb-row-hover-bg);
 }
 
 .fyra-cb-session-row.is-active {
-  background: var(--cb-primary-soft);
-  border-color: var(--cb-user-border);
+  background: var(--cb-row-active-bg);
+  border-color: var(--cb-row-active-border);
+  --cb-row-overlay-bg: var(--cb-row-active-bg);
 }
 
 .fyra-cb-session-row.is-active::before {
@@ -4518,12 +6225,13 @@ defineExpose({
 }
 
 .fyra-cb-session-main {
-  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 8px 26px 8px 10px;
+  justify-content: center;
+  padding: 0 10px;
   border: none;
   background: transparent;
   color: inherit;
@@ -4532,68 +6240,86 @@ defineExpose({
   font-family: inherit;
 }
 
+.fyra-cb-session-row.is-comfortable .fyra-cb-session-main {
+  padding: 6px 10px;
+  gap: 3px;
+}
+
 .fyra-cb-session-title-line {
   display: flex;
   align-items: center;
-  gap: 5px;
+  flex-wrap: nowrap;
+  gap: 6px;
+  width: 100%;
   min-width: 0;
 }
 
+.fyra-cb-session-pin {
+  flex-shrink: 0;
+  color: var(--cb-primary);
+  opacity: 0.85;
+}
+
+.fyra-cb-session-fork-icon {
+  flex-shrink: 0;
+  color: #7c3aed;
+  opacity: 0.85;
+}
+
+.fyra-chatbox.is-dark .fyra-cb-session-fork-icon {
+  color: #c4b5fd;
+}
+
 .fyra-cb-session-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--cb-text);
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  flex: 1 1 auto;
-  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--cb-text);
 }
 
 .fyra-cb-session-row.is-active .fyra-cb-session-title {
   color: var(--cb-primary);
+  font-weight: 500;
 }
 
-.fyra-cb-session-sync-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #10b981;
+.fyra-cb-session-time {
   flex-shrink: 0;
-}
-
-.fyra-cb-session-preview {
-  margin: 0;
   font-size: 11px;
-  line-height: 1.4;
-  color: var(--cb-text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  line-height: 1;
+  color: var(--cb-text-muted);
 }
 
-.fyra-cb-session-meta {
+.fyra-cb-session-subline {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 6px;
-  margin-top: 1px;
-  font-size: 10.5px;
-  color: var(--cb-text-muted);
+  flex-wrap: nowrap;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .fyra-cb-session-scope {
   display: inline-flex;
   align-items: center;
-  max-width: 118px;
+  max-width: 88px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 1px 6px;
-  border-radius: 999px;
+  flex-shrink: 0;
   background: rgba(56, 127, 252, 0.1);
   color: var(--cb-primary);
-  font-weight: 600;
+  font-weight: 500;
   font-size: 10px;
 }
 
@@ -4602,24 +6328,74 @@ defineExpose({
   color: #93c5fd;
 }
 
-.fyra-cb-session-count,
-.fyra-cb-session-time {
+.fyra-cb-session-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--cb-text-muted);
 }
 
-.fyra-cb-session-time {
-  margin-left: auto;
+/* Inline Rename Input */
+.fyra-cb-session-rename-wrap {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
 }
 
-.fyra-cb-session-del {
+.fyra-cb-session-rename-input {
+  width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--cb-primary);
+  background: var(--cb-bg);
+  color: var(--cb-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(56, 127, 252, 0.16);
+}
+
+/* Zero-Shift Absolute Overlay Actions */
+.fyra-cb-session-row-actions {
   position: absolute;
-  top: 6px;
-  right: 5px;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding-left: 20px;
+  padding-right: 2px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, transparent 0%, var(--cb-row-overlay-bg) 32%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.fyra-cb-session-row:hover .fyra-cb-session-row-actions,
+.fyra-cb-session-row:focus-within .fyra-cb-session-row-actions,
+.fyra-cb-session-row.is-menu-open .fyra-cb-session-row-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.fyra-cb-row-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: none;
   border-radius: 5px;
@@ -4628,31 +6404,161 @@ defineExpose({
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-.fyra-cb-session-row:hover .fyra-cb-session-del,
-.fyra-cb-session-row:focus-within .fyra-cb-session-del {
-  opacity: 1;
+.fyra-cb-row-icon-btn:hover:not(:disabled),
+.fyra-cb-row-icon-btn.is-open {
+  background: rgba(148, 163, 184, 0.22);
+  color: var(--cb-text);
 }
 
-.fyra-cb-session-row.is-active .fyra-cb-session-del {
-  opacity: 0.55;
+.fyra-cb-row-icon-btn.is-pinned {
+  color: var(--cb-primary);
 }
 
-.fyra-cb-session-row.is-active:hover .fyra-cb-session-del,
-.fyra-cb-session-del:focus-visible {
-  opacity: 1;
-}
-
-.fyra-cb-session-del:hover:not(:disabled) {
+.fyra-cb-row-icon-btn.is-danger:hover:not(:disabled) {
   background: var(--cb-error-bg);
   color: var(--cb-error-text);
 }
 
-.fyra-cb-session-del:disabled {
+.fyra-cb-row-icon-btn:disabled {
+  opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* Floating Row Overflow Popover Menu */
+.fyra-cb-session-menu {
+  position: fixed;
+  z-index: 2050;
+  width: 192px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--cb-border-strong);
+  background: var(--cb-surface-elevated);
+  color: var(--cb-text);
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.fyra-chatbox.is-dark .fyra-cb-session-menu {
+  background: #131c2e;
+  border-color: #2e3d56;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.58), 0 4px 12px rgba(0, 0, 0, 0.36);
+}
+
+.fyra-cb-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 29px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cb-text);
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.fyra-cb-menu-item:hover {
+  background: var(--cb-surface-subtle);
+}
+
+.fyra-cb-menu-item.is-copied {
+  color: #059669;
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.fyra-cb-menu-item.is-danger {
+  color: var(--cb-error-text);
+}
+
+.fyra-cb-menu-item.is-danger:hover {
+  background: var(--cb-error-bg);
+}
+
+.fyra-cb-menu-icon {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.fyra-cb-menu-sub-chevron {
+  margin-left: auto;
+  opacity: 0.65;
+  transition: transform 0.14s ease;
+}
+
+.fyra-cb-menu-sub-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.fyra-cb-menu-sublist {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 152px;
+  overflow-y: auto;
+  margin: 2px 0 3px 10px;
+  padding: 3px 0 3px 6px;
+  border-left: 1px solid var(--cb-border);
+}
+
+.fyra-cb-menu-subitem {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 26px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cb-text-secondary);
+  font-size: 11.5px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fyra-cb-menu-subitem:hover {
+  background: var(--cb-surface-subtle);
+  color: var(--cb-text);
+}
+
+.fyra-cb-menu-subitem.is-selected {
+  color: var(--cb-primary);
+  background: var(--cb-primary-soft);
+}
+
+.fyra-cb-menu-subitem-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fyra-cb-menu-check {
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--cb-primary);
+}
+
+.fyra-cb-menu-divider {
+  height: 1px;
+  margin: 4px 4px;
+  background: var(--cb-border);
 }
 
 .fyra-cb-sidebar-foot {
@@ -4939,117 +6845,10 @@ defineExpose({
   color: var(--cb-primary);
 }
 
-/* Sidebar Active / Archived Tabs */
-.fyra-cb-sidebar-tabs {
-  display: flex;
-  gap: 4px;
-  padding: 0 10px 8px;
-}
-
-.fyra-cb-sidebar-tab {
-  flex: 1 1 0;
-  height: 26px;
-  border-radius: 7px;
-  border: 1px solid var(--cb-border);
-  background: transparent;
-  color: var(--cb-text-secondary);
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-  font-family: inherit;
-  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
-}
-
-.fyra-cb-sidebar-tab:hover {
-  background: var(--cb-surface-subtle);
-  color: var(--cb-text);
-}
-
-.fyra-cb-sidebar-tab.is-active {
-  background: var(--cb-primary-soft);
-  border-color: rgba(56, 127, 252, 0.35);
-  color: var(--cb-primary);
-  font-weight: 600;
-}
-
-.fyra-cb-session-row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 6px 5px 0 0;
-  flex-shrink: 0;
-}
-
-.fyra-cb-session-row-actions .fyra-cb-session-del {
-  position: static;
-}
-
-.fyra-cb-session-action-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 20px;
-  min-width: 20px;
-  padding: 0 5px;
-  border: 1px solid transparent;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--cb-text-muted);
-  font-size: 10.5px;
-  font-weight: 600;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.14s ease, background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-}
-
-.fyra-cb-session-row:hover .fyra-cb-session-action-btn,
-.fyra-cb-session-row:focus-within .fyra-cb-session-action-btn,
-.fyra-cb-session-action-btn.is-copied {
-  opacity: 1;
-}
-
-.fyra-cb-session-row.is-active .fyra-cb-session-action-btn {
-  opacity: 0.65;
-}
-
-.fyra-cb-session-row.is-active:hover .fyra-cb-session-action-btn,
-.fyra-cb-session-action-btn:focus-visible {
-  opacity: 1;
-}
-
-.fyra-cb-session-action-btn:hover:not(:disabled) {
-  background: var(--cb-primary-soft);
-  color: var(--cb-primary);
-  border-color: var(--cb-user-border);
-}
-
-.fyra-cb-session-action-btn.is-copied {
-  color: #059669;
-  background: rgba(16, 185, 129, 0.12);
-}
-
-.fyra-cb-session-pin {
-  font-size: 10px;
-  flex-shrink: 0;
-}
-
-.fyra-cb-session-fork-badge {
-  padding: 0 5px;
-  border-radius: 999px;
-  font-size: 9.5px;
-  font-weight: 600;
-  background: rgba(124, 58, 237, 0.12);
-  color: #7c3aed;
-  flex-shrink: 0;
-}
-
-.fyra-chatbox.is-dark .fyra-cb-session-fork-badge {
-  background: rgba(167, 139, 250, 0.18);
-  color: #c4b5fd;
-}
-
 .fyra-cb-header-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 3px 8px;
   border-radius: 6px;
   border: 1px solid var(--cb-border-strong);
@@ -5062,6 +6861,11 @@ defineExpose({
   flex-shrink: 0;
   cursor: pointer;
   transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.fyra-cb-header-action-btn.is-fork-btn {
+  font-family: inherit;
+  padding: 3px 9px;
 }
 
 .fyra-cb-header-action-btn:hover:not(:disabled) {

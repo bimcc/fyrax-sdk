@@ -491,9 +491,15 @@ describe('@fyraopen/ai-chat-widget (<fyra-ai-chat>)', () => {
       expect(shadow?.querySelector('[data-chatbox-runtime-controls="true"]')).not.toBeNull();
       expect(shadow?.querySelector('[data-chatbox-ref-trigger="true"]')).not.toBeNull();
 
-      // 1. Click header copy session ID -> dispatches composed fyra-chat:copy-session-id
+      // 1. Open sidebar row ··· menu & click 复制会话 ID -> dispatches composed fyra-chat:copy-session-id
+      const menuTrigger = shadow?.querySelector(
+        '[data-chatbox-session-menu-trigger="sess-w103-main"]',
+      ) as HTMLButtonElement | null;
+      expect(menuTrigger).not.toBeNull();
+      menuTrigger?.click();
+      await flush();
       const copyBtn = shadow?.querySelector(
-        '[data-chatbox-header-copy-session-id="sess-w103-main"]',
+        '[data-chatbox-copy-session-id="sess-w103-main"]',
       ) as HTMLButtonElement | null;
       expect(copyBtn).not.toBeNull();
       copyBtn?.click();
