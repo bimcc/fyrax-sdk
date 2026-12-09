@@ -69,3 +69,7 @@ export type {
 } from "./auth-qr-totp.js";
 export { OPENAPI_V2_CORE_VERSION, OPENAPI_V2_CORE_PATH_COUNT } from "./generated-schema.js";
 export type { OpenAPIV2CorePath, OpenAPISchemas } from "./generated-schema.js";
+export {
+  resolveEffectiveMobileSurface,
+  resolveEffectiveWorkspaceMode,
+} from "./surface-policy.js";

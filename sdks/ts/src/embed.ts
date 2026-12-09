@@ -46,6 +46,8 @@ export interface FyraEmbedInitContext {
   locale: string;
   verifyEndpoint: string;
   platform?: string;
+  surface?: "web" | "desktop" | "mobile";
+  mobileMode?: "native" | "dedicated_h5" | "responsive_web" | "desktop_only";
   hostCapabilities?: readonly string[];
 }
 
@@ -162,6 +164,15 @@ function parseContextFields(p: Record<string, unknown>): FyraEmbedInitContext {
     locale: typeof p.locale === "string" ? p.locale : "zh-CN",
     verifyEndpoint: typeof p.verifyEndpoint === "string" ? p.verifyEndpoint : "",
     ...(typeof p.platform === "string" && p.platform.trim() ? { platform: p.platform.trim() } : {}),
+    ...(p.surface === "web" || p.surface === "desktop" || p.surface === "mobile"
+      ? { surface: p.surface }
+      : {}),
+    ...(p.mobileMode === "native" ||
+    p.mobileMode === "dedicated_h5" ||
+    p.mobileMode === "responsive_web" ||
+    p.mobileMode === "desktop_only"
+      ? { mobileMode: p.mobileMode }
+      : {}),
     ...(rawCaps ? { hostCapabilities: rawCaps } : {}),
   };
 }
@@ -303,6 +314,10 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
           locale: parsed.locale || prev.locale,
           verifyEndpoint: parsed.verifyEndpoint || prev.verifyEndpoint,
           ...(parsed.platform || prev.platform ? { platform: parsed.platform || prev.platform } : {}),
+          ...(parsed.surface || prev.surface ? { surface: parsed.surface || prev.surface } : {}),
+          ...(parsed.mobileMode || prev.mobileMode
+            ? { mobileMode: parsed.mobileMode || prev.mobileMode }
+            : {}),
           ...(parsed.hostCapabilities || prev.hostCapabilities
             ? { hostCapabilities: parsed.hostCapabilities || prev.hostCapabilities }
             : {}),

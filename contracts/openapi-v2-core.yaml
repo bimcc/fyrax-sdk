@@ -6065,6 +6065,73 @@ paths:
         "404": { description: Workspace not found in active tenant }
         "503": { description: FileBox capacity store unavailable }
 
+  /api/v1/tenant/app-surface-policies:
+    get:
+      tags: [App & Action Registry]
+      operationId: listTenantAppSurfacePolicies
+      summary: List per-app surface delivery (Web/Desktop/Mobile) and workspaceMode overrides for the current tenant (ADR-012)
+      security: [{ tenantSessionCookie: [] }]
+      responses:
+        "200":
+          description: Active tenant app surface & scope override policies
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantAppSurfacePolicyListResponse"
+        "401": { description: Login required }
+        "403": { description: Tenant account required }
+
+  /api/v1/tenant/app-surface-policies/{appKey}:
+    put:
+      tags: [App & Action Registry]
+      operationId: upsertTenantAppSurfacePolicy
+      summary: Upsert per-app mobile/desktop/web delivery toggle, dedicated mobile H5 URL, or workspaceMode override (ADR-012)
+      security: [{ tenantSessionCookie: [] }]
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpsertTenantAppSurfacePolicyRequest"
+      responses:
+        "200":
+          description: Saved tenant app surface policy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TenantAppSurfacePolicy"
+        "400": { description: Invalid policy payload or unsafe URL }
+        "401": { description: Login required }
+        "403": { description: Tenant admin or delegated app admin permission required }
+    delete:
+      tags: [App & Action Registry]
+      operationId: deleteTenantAppSurfacePolicy
+      summary: Reset per-app surface & scope overrides back to platform catalog defaults (ADR-012)
+      security: [{ tenantSessionCookie: [] }]
+      parameters:
+        - name: appKey
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "200":
+          description: Policy deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted, appKey]
+                properties:
+                  deleted: { type: boolean }
+                  appKey: { type: string }
+        "401": { description: Login required }
+        "403": { description: Tenant admin or delegated app admin permission required }
+
   /api/v1/platform/commerce/overview:
     get:
       tags: [Resource & AI Gateway]
@@ -10587,6 +10654,9 @@ components:
         icon: { type: string, maxLength: 128 }
         accent: { type: string, maxLength: 64 }
         passWorkspaceParam: { type: boolean }
+        workspaceMode: { type: string, enum: ["", not_required, optional, required] }
+        surfaces:
+          $ref: "#/components/schemas/PortalAppSurfaces"
         tags:
           type: array
           maxItems: 16
@@ -10594,6 +10664,65 @@ components:
         desktopDownloadUrl: { type: string, maxLength: 1024 }
         desktopProtocolUrl: { type: string, maxLength: 512 }
         personalPurchaseAppKey: { type: string, maxLength: 64 }
+    PortalAppSurfaceWeb:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+    PortalAppSurfaceDesktop:
+      type: object
+      additionalProperties: false
+      properties:
+        enabled: { type: boolean }
+        launchUrl: { type: string, maxLength: 1024 }
+        protocolUrl: { type: string, maxLength: 512 }
+        downloadUrl: { type: string, maxLength: 1024 }
+    PortalAppSurfaceMobile:
+      type: object
+      additionalProperties: false
+      properties:
+        mode: { type: string, enum: ["", native, dedicated_h5, responsive_web, desktop_only] }
+        enabled: { type: boolean }
+        launchUrl: { type: string, maxLength: 1024 }
+    PortalAppSurfaces:
+      type: object
+      additionalProperties: false
+      properties:
+        web: { $ref: "#/components/schemas/PortalAppSurfaceWeb" }
+        desktop: { $ref: "#/components/schemas/PortalAppSurfaceDesktop" }
+        mobile: { $ref: "#/components/schemas/PortalAppSurfaceMobile" }
+    TenantAppSurfacePolicy:
+      type: object
+      additionalProperties: false
+      required: [tenantId, appKey, updatedAt]
+      properties:
+        tenantId: { type: string, format: uuid }
+        appKey: { type: string, maxLength: 64 }
+        workspaceModeOverride: { type: string, enum: ["", not_required, optional, required] }
+        webEnabled: { type: boolean }
+        desktopEnabled: { type: boolean }
+        mobileEnabled: { type: boolean }
+        mobileLaunchUrl: { type: string, maxLength: 1024 }
+        updatedBy: { type: integer, format: int64 }
+        updatedUsername: { type: string }
+        updatedAt: { type: string, format: date-time }
+    TenantAppSurfacePolicyListResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TenantAppSurfacePolicy" }
+    UpsertTenantAppSurfacePolicyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        workspaceModeOverride: { type: string, enum: ["", not_required, optional, required] }
+        webEnabled: { type: boolean }
+        desktopEnabled: { type: boolean }
+        mobileEnabled: { type: boolean }
+        mobileLaunchUrl: { type: string, maxLength: 1024 }
     PortalCatalogConfig:
       type: object
       additionalProperties: false

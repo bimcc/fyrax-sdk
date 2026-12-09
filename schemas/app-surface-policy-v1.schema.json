@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fyrax.bimcc.com/schemas/app-surface-policy-v1.schema.json",
+  "title": "FyraX App Scope & Multi-Surface Delivery Policy (ADR-012)",
+  "description": "Canonical contract separating Tenant Entitlement, Workspace Scope (not_required | optional | required), RBAC, and Client Surface Delivery (web | desktop | mobile).",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "appKey": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "workspaceMode": {
+      "type": "string",
+      "enum": ["not_required", "optional", "required"],
+      "description": "Whether the application requires a workspace context prior to launch."
+    },
+    "surfaces": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "web": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" }
+          }
+        },
+        "desktop": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "launchUrl": { "type": "string", "format": "uri" },
+            "protocolUrl": { "type": "string" },
+            "downloadUrl": { "type": "string", "format": "uri" }
+          }
+        },
+        "mobile": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": ["native", "dedicated_h5", "responsive_web", "desktop_only"]
+            },
+            "enabled": {
+              "type": "boolean",
+              "description": "Explicit visibility override for mobile. Defaults to mode != desktop_only."
+            },
+            "launchUrl": {
+              "type": "string",
+              "format": "uri",
+              "description": "Optional dedicated Mobile H5 entry URL opened by FyraX-Mobile instead of desktop launchUrl."
+            }
+          }
+        }
+      }
+    }
+  }
+}

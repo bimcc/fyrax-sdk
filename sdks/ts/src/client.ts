@@ -218,6 +218,9 @@ import {
   type TenantAppPublishingSnapshot,
   type TenantAppResourceGovernanceSnapshot,
   type TenantAppResourceManagementSummary,
+  type TenantAppSurfacePolicy,
+  type TenantAppSurfacePolicyListResponse,
+  type UpsertTenantAppSurfacePolicyRequest,
   type TenantCapabilityGrant,
   type TenantCapabilityGrantList,
   type TenantGovernanceProfile,
@@ -1258,6 +1261,15 @@ export class FyraxbaseClient {
       input: UpsertPlatformModelPriceInput,
       options?: CommerceStepUpOptions
     ) => Promise<UpsertPlatformModelPriceResponse>;
+  };
+
+  readonly tenantAppSurfacePolicies: {
+    list: () => Promise<TenantAppSurfacePolicyListResponse>;
+    upsert: (
+      appKey: string,
+      input: UpsertTenantAppSurfacePolicyRequest
+    ) => Promise<TenantAppSurfacePolicy>;
+    remove: (appKey: string) => Promise<{ deleted: boolean; appKey: string }>;
   };
 
   constructor(options: FyraxbaseClientOptions) {
@@ -3226,6 +3238,30 @@ export class FyraxbaseClient {
           extraHeaders
         );
       },
+    };
+
+    this.tenantAppSurfacePolicies = {
+      list: () =>
+        this.requestJson<TenantAppSurfacePolicyListResponse>(
+          "GET",
+          "/api/v1/tenant/app-surface-policies",
+          undefined,
+          true
+        ),
+      upsert: (appKey, input) =>
+        this.requestJson<TenantAppSurfacePolicy>(
+          "PUT",
+          `/api/v1/tenant/app-surface-policies/${encodeURIComponent(appKey.trim().toLowerCase())}`,
+          input,
+          true
+        ),
+      remove: (appKey) =>
+        this.requestJson<{ deleted: boolean; appKey: string }>(
+          "DELETE",
+          `/api/v1/tenant/app-surface-policies/${encodeURIComponent(appKey.trim().toLowerCase())}`,
+          undefined,
+          true
+        ),
     };
 
     this.commerce = {

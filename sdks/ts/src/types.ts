@@ -2694,3 +2694,21 @@ export interface UpsertPlatformModelPriceInput
   extends OpenAPISchemas.PlatformUpsertModelCreditPriceRequest {
   stepUpTotpHeader?: string;
 }
+
+// --- ADR-012: Four-Layer Orthogonal App Scope & Client Surface Delivery ---
+
+export type AppWorkspaceMode = "" | "not_required" | "optional" | "required";
+export type MobileSurfaceMode = "" | "native" | "dedicated_h5" | "responsive_web" | "desktop_only";
+export type PortalAppSurfaceWeb = OpenAPISchemas.PortalAppSurfaceWeb;
+export type PortalAppSurfaceDesktop = OpenAPISchemas.PortalAppSurfaceDesktop;
+export type PortalAppSurfaceMobile = OpenAPISchemas.PortalAppSurfaceMobile;
+export type PortalAppSurfaces = OpenAPISchemas.PortalAppSurfaces;
+export type TenantAppSurfacePolicy = OpenAPISchemas.TenantAppSurfacePolicy;
+export type TenantAppSurfacePolicyListResponse = OpenAPISchemas.TenantAppSurfacePolicyListResponse;
+export type UpsertTenantAppSurfacePolicyRequest = OpenAPISchemas.UpsertTenantAppSurfacePolicyRequest;
+
+export interface EffectiveMobileSurface {
+  mode: "native" | "dedicated_h5" | "responsive_web" | "desktop_only";
+  enabled: boolean;
+  launchUrl: string;
+}
