@@ -1,6 +1,6 @@
 {
   "name": "@fyraopen/ai-chat-vue",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "license": "MIT",
   "type": "module",
   "description": "FyraX Enterprise AI Chat Vue 3 Component Library, Safe Markdown Renderer, Active Model Pill, and Decoupled Harness/Custom-Transport SSE Client",

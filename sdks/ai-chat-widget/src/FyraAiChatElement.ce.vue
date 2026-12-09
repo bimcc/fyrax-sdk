@@ -54,6 +54,7 @@
           mode="compact"
           :theme="normalizedTheme"
           :title="title"
+          :assistant-name="assistantName"
           :subtitle="subtitle"
           :show-header="true"
           :show-model-pill="resolvedShowModelPill"
@@ -124,6 +125,7 @@
         :mode="normalizedMode === 'compact' ? 'compact' : 'full'"
         :theme="normalizedTheme"
         :title="title"
+        :assistant-name="assistantName"
         :subtitle="subtitle"
         :show-header="true"
         :show-model-pill="resolvedShowModelPill"
@@ -209,6 +211,8 @@ const props = withDefaults(
     theme?: 'light' | 'dark' | string;
     mode?: 'drawer' | 'inline' | 'compact' | string;
     title?: string;
+    /** Optional assistant speaker name shown inside assistant message cards (defaults to title). */
+    assistantName?: string;
     subtitle?: string;
     position?: 'right' | 'left' | string;
     open?: boolean | string;
@@ -268,6 +272,7 @@ const props = withDefaults(
     theme: 'light',
     mode: 'drawer',
     title: 'FyraX AI 助手',
+    assistantName: '',
     subtitle: '',
     position: 'right',
     open: false,

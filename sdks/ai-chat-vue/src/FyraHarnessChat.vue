@@ -45,6 +45,7 @@
       :mode="mode"
       :theme="theme"
       :title="title"
+      :assistant-name="assistantName"
       :subtitle="subtitle"
       :memory-turn-count="memoryTurnCount"
       :placeholder="placeholder"
@@ -223,6 +224,7 @@ import {
 
 export type ChatSessionGroupBy = 'project' | 'time' | 'app' | 'none';
 export type ChatSessionSortBy = 'updated' | 'created' | 'title';
+export type ChatSessionStatus = 'running' | 'awaiting' | 'completed' | 'error' | 'idle' | 'draft';
 
 export interface ChatSessionProject {
   readonly id: string;
@@ -262,6 +264,9 @@ export interface ChatSessionItem {
   readonly appId?: string;
   readonly projectId?: string;
   readonly projectName?: string;
+  readonly status?: ChatSessionStatus;
+  readonly unread?: boolean;
+  readonly hasUnread?: boolean;
   readonly messageCount?: number;
   readonly synced?: boolean;
   readonly pinned?: boolean;
@@ -390,6 +395,7 @@ const props = withDefaults(
     mode?: 'compact' | 'full';
     theme?: 'light' | 'dark';
     title?: string;
+    assistantName?: string;
     subtitle?: string;
     showHeader?: boolean;
     showModelPill?: boolean;
@@ -458,6 +464,7 @@ const props = withDefaults(
     mode: 'compact',
     theme: 'light',
     title: 'FyraX AI 助手',
+    assistantName: '',
     subtitle: '',
     showHeader: true,
     showModelPill: false,
@@ -692,6 +699,8 @@ function mapSummaryToSessionItem(summary: HarnessSessionSummary): ChatSessionIte
     ...(summary.appId ? { appId: summary.appId } : {}),
     ...(summary.projectId ? { projectId: summary.projectId } : {}),
     ...(summary.projectName ? { projectName: summary.projectName } : {}),
+    ...(summary.status ? { status: summary.status } : {}),
+    ...(summary.unread !== undefined ? { unread: summary.unread } : {}),
     messageCount: summary.messageCount ?? summary.turnCount,
     ...(summary.synced !== undefined ? { synced: summary.synced } : {}),
     ...(summary.pinned !== undefined ? { pinned: summary.pinned } : {}),
@@ -798,6 +807,7 @@ function upsertManagedSessionAfterRun(prompt: string, reply: string): void {
     updatedAt: new Date().toISOString(),
     ...(scopeLabel ? { scopeLabel } : {}),
     appId: activeSelectedScope.value?.appId || props.appId,
+    status: 'completed',
     messageCount: messages.value.length,
     synced: isCustomTransport.value ? false : (existing?.synced ?? true),
   };

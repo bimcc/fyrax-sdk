@@ -2382,13 +2382,13 @@ describe('@fyraopen/ai-chat-vue', () => {
       await flush();
       expect(mounted.el.querySelectorAll('[data-chatbox-session-item]').length).toBe(4);
 
-      // Switch to app grouping -> 已置顶 + 移动端 + 网盘 + Harness
+      // Switch to app grouping -> 已置顶 + 移动端 + FyraFileBox 网盘 + Harness
       (mounted.el.querySelector('[data-chatbox-group-by="app"]') as HTMLButtonElement)?.click();
       await flush();
       const appGroups = Array.from(mounted.el.querySelectorAll('[data-chatbox-session-group]')).map((el) =>
         el.getAttribute('data-chatbox-session-group'),
       );
-      expect(appGroups).toEqual(['app:__pinned__', 'app:移动端', 'app:网盘', 'app:Harness']);
+      expect(appGroups).toEqual(['app:__pinned__', 'app:移动端', 'app:FyraFileBox 网盘', 'app:Harness']);
 
       // Switch to none (flat) + sort by created -> pinned first, then s-general (newest createdAt)
       (mounted.el.querySelector('[data-chatbox-group-by="none"]') as HTMLButtonElement)?.click();
@@ -2625,6 +2625,208 @@ describe('@fyraopen/ai-chat-vue', () => {
       if (now.getTime() - sameYearOlder.getTime() >= 30 * 86_400_000) {
         expect(getTime('t-same-year')?.textContent?.trim()).toBe('01/05');
       }
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('30. Unified 14px linear SVG icons across project/app/time/general groups, pretty app labels & SVG composer icons', async () => {
+    const now = new Date().toISOString();
+    const projects: ChatSessionProject[] = [{ id: 'p-1', name: 'fyraharness' }];
+    const sessions: ChatSessionItem[] = [
+      { id: 's-mob', title: '移动端联调', appId: 'fyrax-mobile', projectId: 'p-1', updatedAt: now },
+      { id: 's-chat', title: '消息频道汇总', appId: 'fyrachat', updatedAt: now },
+      { id: 's-3d', title: 'BIM 视口检查', appId: 'fyraspan', updatedAt: now },
+      { id: 's-files', title: '图纸资料归档', appId: 'fyrafilebox', updatedAt: now },
+      { id: 's-ai', title: '工作台问答', appId: 'fyrax-web', updatedAt: now },
+      { id: 's-custom', title: '自定义应用', appId: 'custom-erp', scopeLabel: 'ERP 审批', updatedAt: now },
+      { id: 's-gen', title: '无应用对话', updatedAt: now },
+    ];
+
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: 'full',
+        showModelPill: false,
+        showSessionSidebar: true,
+        projects,
+        sessions,
+      }),
+    );
+
+    try {
+      await flush();
+
+      // 1. Project mode: project folder icon + general icon
+      expect(
+        mounted.el.querySelector('[data-chatbox-session-group="project:p-1"] svg[data-chatbox-group-icon="project"]'),
+      ).not.toBeNull();
+      expect(
+        mounted.el.querySelector('[data-chatbox-session-group="__general__"] svg[data-chatbox-group-icon="general"]'),
+      ).not.toBeNull();
+
+      // 2. App mode: pretty display names + matching linear SVG icons on EVERY app group
+      (mounted.el.querySelector('[data-chatbox-view-options-trigger="true"]') as HTMLButtonElement)?.click();
+      await flush();
+      (mounted.el.querySelector('[data-chatbox-group-by="app"]') as HTMLButtonElement)?.click();
+      await flush();
+
+      const assertAppGroup = (label: string, iconKind: string) => {
+        const groupEl = mounted.el.querySelector(`[data-chatbox-session-group="app:${label}"]`);
+        expect(groupEl).not.toBeNull();
+        expect(groupEl?.querySelector(`svg[data-chatbox-group-icon="${iconKind}"]`)).not.toBeNull();
+      };
+      assertAppGroup('FyraX Mobile', 'mobile');
+      assertAppGroup('FyraChat 消息', 'chat');
+      assertAppGroup('FyraSpan 3D', '3d');
+      assertAppGroup('FyraFileBox 网盘', 'files');
+      assertAppGroup('AI 对话', 'ai');
+      assertAppGroup('ERP 审批', 'app');
+      assertAppGroup('通用对话', 'general');
+
+      // 3. Time mode: clock SVG icon
+      (mounted.el.querySelector('[data-chatbox-group-by="time"]') as HTMLButtonElement)?.click();
+      await flush();
+      expect(
+        mounted.el.querySelector('[data-chatbox-session-group="time:today"] svg[data-chatbox-group-icon="time"]'),
+      ).not.toBeNull();
+
+      // 4. Composer screenshot & attach buttons use crisp SVG icons (no raw emoji)
+      const shotBtn = mounted.el.querySelector('[data-chatbox-action="screenshot"]');
+      const attBtn = mounted.el.querySelector('[data-chatbox-action="attach-file"]');
+      expect(shotBtn?.querySelector('svg')).not.toBeNull();
+      expect(shotBtn?.textContent).not.toContain('📷');
+      expect(attBtn?.querySelector('svg')).not.toBeNull();
+      expect(attBtn?.textContent).not.toContain('📎');
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('31. Fixed sidebar agent status slot renders running/awaiting/completed/error/idle/draft + live active overrides', async () => {
+    const now = new Date().toISOString();
+    const streaming = ref(false);
+    const pendingApproval = ref<Record<string, unknown> | null>(null);
+    const sessions = ref<ChatSessionItem[]>([
+      { id: 'st-run', title: '正在运行任务', status: 'running', updatedAt: now },
+      { id: 'st-wait', title: '等待审批任务', status: 'awaiting', updatedAt: now },
+      { id: 'st-done', title: '已完成且未读', status: 'completed', unread: true, updatedAt: now },
+      { id: 'st-err', title: '执行失败任务', status: 'error', updatedAt: now },
+      { id: 'st-idle', title: '历史空闲任务', messageCount: 4, updatedAt: now },
+      { id: 'st-draft', title: '空白草稿对话', messageCount: 0, updatedAt: now },
+    ]);
+
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: 'full',
+        showModelPill: false,
+        showSessionSidebar: true,
+        defaultGroupBy: 'none',
+        sessions: sessions.value,
+        activeSessionId: 'st-idle',
+        streaming: streaming.value,
+        pendingApproval: pendingApproval.value,
+      }),
+    );
+
+    try {
+      await flush();
+
+      const row = (id: string) => mounted.el.querySelector(`[data-chatbox-session-item="${id}"]`);
+      expect(row('st-run')?.querySelector('[data-chatbox-session-status="running"] svg.fyra-cb-status-spinner')).not.toBeNull();
+      expect(row('st-run')?.querySelector('[data-chatbox-session-live-tag="running"]')?.textContent?.trim()).toBe('运行中');
+
+      expect(row('st-wait')?.querySelector('[data-chatbox-session-status="awaiting"] .fyra-cb-status-amber-dot')).not.toBeNull();
+      expect(row('st-wait')?.querySelector('[data-chatbox-session-live-tag="awaiting"]')?.textContent?.trim()).toBe('待确认');
+
+      const doneSlot = row('st-done')?.querySelector('[data-chatbox-session-status="completed"]');
+      expect(doneSlot).not.toBeNull();
+      expect(doneSlot?.classList.contains('is-unread')).toBe(true);
+
+      expect(row('st-err')?.querySelector('[data-chatbox-session-status="error"]')).not.toBeNull();
+      expect(row('st-idle')?.querySelector('[data-chatbox-session-status="idle"]')).not.toBeNull();
+      expect(row('st-draft')?.querySelector('[data-chatbox-session-status="draft"]')).not.toBeNull();
+
+      // Active session transitions dynamically when streaming / awaiting approval
+      streaming.value = true;
+      await flush();
+      expect(row('st-idle')?.querySelector('[data-chatbox-session-status="running"]')).not.toBeNull();
+      expect(row('st-idle')?.querySelector('[data-chatbox-session-live-tag="running"]')).not.toBeNull();
+
+      pendingApproval.value = { approvalId: 'a1', toolName: 'deploy_preview', summary: '确认发布' };
+      await flush();
+      expect(row('st-idle')?.querySelector('[data-chatbox-session-status="awaiting"]')).not.toBeNull();
+      expect(row('st-idle')?.querySelector('[data-chatbox-session-live-tag="awaiting"]')).not.toBeNull();
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('32. Main header live status (draft/running/awaiting/error/completed), message status indicators, and assistantName prop', async () => {
+    const messages = ref<Array<Record<string, unknown>>>([]);
+    const streaming = ref(false);
+    const streamingStatusText = ref('');
+    const errorMessage = ref('');
+    const pendingApproval = ref<Record<string, unknown> | null>(null);
+
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: 'full',
+        showModelPill: false,
+        title: '你都项目名称是什么',
+        assistantName: 'FyraX AI',
+        messages: messages.value,
+        streaming: streaming.value,
+        streamingStatusText: streamingStatusText.value,
+        errorMessage: errorMessage.value,
+        pendingApproval: pendingApproval.value,
+      }),
+    );
+
+    try {
+      await flush();
+      // 1. Draft when empty
+      expect(mounted.el.querySelector('[data-chatbox-header-status="draft"]')).not.toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-header-status-pill]')).toBeNull();
+
+      // 2. Running while streaming
+      streaming.value = true;
+      streamingStatusText.value = '正在检索项目列表…';
+      messages.value = [
+        { id: 'u1', role: 'user', content: '你都项目名称是什么' },
+        { id: 'a1', role: 'assistant', content: '正在查询', streaming: true, statusText: '调用工具中…' },
+      ];
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-header-status="running"]')).not.toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-header-status-pill="running"]')?.textContent?.trim()).toBe('正在检索项目列表…');
+      // Assistant speaker name uses assistantName ("FyraX AI"), NOT conversation title!
+      const assistantEl = mounted.el.querySelector('[data-chatbox-msg-role="assistant"]');
+      expect(assistantEl?.querySelector('.fyra-cb-msg-author')?.textContent?.trim()).toBe('FyraX AI');
+      expect(assistantEl?.querySelector('[data-chatbox-msg-status="running"]')?.textContent).toContain('调用工具中…');
+
+      // 3. Awaiting when approval pending
+      pendingApproval.value = { approvalId: 'ap-1', toolName: 'fs_write' };
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-header-status="awaiting"]')).not.toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-header-status-pill="awaiting"]')?.textContent?.trim()).toBe('待确认');
+
+      // 4. Error when errorMessage set
+      pendingApproval.value = null;
+      streaming.value = false;
+      errorMessage.value = '网关超时';
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-header-status="error"]')).not.toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-header-status-pill="error"]')?.textContent?.trim()).toBe('执行异常');
+
+      // 5. Completed when messages exist & no error/streaming
+      errorMessage.value = '';
+      messages.value = [
+        { id: 'u1', role: 'user', content: '你都项目名称是什么' },
+        { id: 'a1', role: 'assistant', content: '共有 3 个项目：fyraharness、fyrasheetx、fyrax-mobile。' },
+      ];
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-header-status="completed"]')).not.toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-header-status-pill]')).toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-msg-role="assistant"] [data-chatbox-msg-status="completed"]')).not.toBeNull();
     } finally {
       mounted.unmount();
     }

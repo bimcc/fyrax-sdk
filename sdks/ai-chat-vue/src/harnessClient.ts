@@ -148,6 +148,8 @@ export interface HarnessSessionPatchResult {
   readonly session?: HarnessSessionSummary;
 }
 
+export type HarnessSessionStatus = 'running' | 'awaiting' | 'completed' | 'error' | 'idle' | 'draft';
+
 export interface HarnessSessionSummary {
   readonly sessionId: string;
   readonly appId?: string;
@@ -158,6 +160,8 @@ export interface HarnessSessionSummary {
   readonly scopeKey?: string;
   readonly projectId?: string;
   readonly projectName?: string;
+  readonly status?: HarnessSessionStatus;
+  readonly unread?: boolean;
   readonly archived?: boolean;
   readonly pinned?: boolean;
   readonly forkedFrom?: string;
@@ -1968,6 +1972,24 @@ function normalizeSessionSummary(raw: unknown): HarnessSessionSummary | null {
   const scopeKey = readString(raw, 'scope_key', 'scopeKey', 'app_scope_key', 'appScopeKey');
   const projectId = readString(raw, 'project_id', 'projectId', 'workspace_id', 'workspaceId');
   const projectName = readString(raw, 'project_name', 'projectName', 'workspace_name', 'workspaceName');
+  const rawStatus = readString(raw, 'status').toLowerCase();
+  const status: HarnessSessionStatus | undefined =
+    rawStatus === 'running' ||
+    rawStatus === 'awaiting' ||
+    rawStatus === 'completed' ||
+    rawStatus === 'error' ||
+    rawStatus === 'idle' ||
+    rawStatus === 'draft'
+      ? rawStatus
+      : undefined;
+  const unread =
+    typeof raw.unread === 'boolean'
+      ? raw.unread
+      : typeof raw.has_unread === 'boolean'
+        ? raw.has_unread
+        : typeof raw.hasUnread === 'boolean'
+          ? raw.hasUnread
+          : undefined;
   const archived = typeof raw.archived === 'boolean' ? raw.archived : undefined;
   const pinned = typeof raw.pinned === 'boolean' ? raw.pinned : undefined;
   const forkedFrom = readString(raw, 'forked_from', 'forkedFrom');
@@ -2003,6 +2025,8 @@ function normalizeSessionSummary(raw: unknown): HarnessSessionSummary | null {
     ...(scopeKey ? { scopeKey } : {}),
     ...(projectId ? { projectId } : {}),
     ...(projectName ? { projectName } : {}),
+    ...(status ? { status } : {}),
+    ...(unread !== undefined ? { unread } : {}),
     ...(archived !== undefined ? { archived } : {}),
     ...(pinned !== undefined ? { pinned } : {}),
     ...(forkedFrom ? { forkedFrom } : {}),

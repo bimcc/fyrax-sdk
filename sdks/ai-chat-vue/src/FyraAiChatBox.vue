@@ -301,14 +301,16 @@
                 :aria-expanded="!isGroupCollapsed(group.key) ? 'true' : 'false'"
                 @click="toggleGroupCollapsed(group.key)"
               >
-                <svg class="fyra-cb-group-chevron" width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M4.25 2.75L7.75 6L4.25 9.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                <svg class="fyra-cb-group-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                  <path d="M4.25 2.75L7.75 6L4.25 9.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
+                <!-- Unified 14px Linear SVG Icon System (stroke-width 1.5, rounded caps/joins) -->
                 <svg
-                  v-if="group.kind === 'project'"
+                  v-if="group.iconKind === 'project'"
                   class="fyra-cb-group-icon"
-                  width="13"
-                  height="13"
+                  data-chatbox-group-icon="project"
+                  width="14"
+                  height="14"
                   viewBox="0 0 16 16"
                   fill="none"
                   aria-hidden="true"
@@ -316,15 +318,184 @@
                   <path
                     d="M2 4.25C2 3.56 2.56 3 3.25 3H6.15C6.53 3 6.89 3.17 7.13 3.47L7.87 4.4C8.11 4.7 8.47 4.87 8.85 4.87H12.75C13.44 4.87 14 5.43 14 6.12V11.75C14 12.44 13.44 13 12.75 13H3.25C2.56 13 2 12.44 2 11.75V4.25Z"
                     stroke="currentColor"
-                    stroke-width="1.3"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
                     stroke-linejoin="round"
                   />
                 </svg>
                 <svg
-                  v-else-if="group.kind === 'general'"
+                  v-else-if="group.iconKind === 'time'"
                   class="fyra-cb-group-icon"
-                  width="13"
-                  height="13"
+                  data-chatbox-group-icon="time"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.5" />
+                  <path d="M8 4.75V8.25L10.35 9.65" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <svg
+                  v-else-if="group.iconKind === 'pinned'"
+                  class="fyra-cb-group-icon is-pin-group"
+                  data-chatbox-group-icon="pinned"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M9.75 2.5L13.5 6.25L12 7.75L11.1 7.25L8.65 9.7L9.2 11.6L8.15 12.65L5.7 10.2L2.75 13.15M9.75 2.5L8.25 4L8.75 4.9L6.3 7.35L4.4 6.8L3.35 7.85L5.8 10.3"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <svg
+                  v-else-if="group.iconKind === 'ai'"
+                  class="fyra-cb-group-icon"
+                  data-chatbox-group-icon="ai"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M8 2L9.45 6.55L14 8L9.45 9.45L8 14L6.55 9.45L2 8L6.55 6.55L8 2Z"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <svg
+                  v-else-if="group.iconKind === 'chat'"
+                  class="fyra-cb-group-icon"
+                  data-chatbox-group-icon="chat"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M13.5 7.75C13.5 10.78 11.04 13.25 8 13.25C7.02 13.25 6.1 12.99 5.3 12.54L2.5 13.35L3.32 10.65C2.8 9.8 2.5 8.81 2.5 7.75C2.5 4.72 4.96 2.25 8 2.25C11.04 2.25 13.5 4.72 13.5 7.75Z"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <svg
+                  v-else-if="group.iconKind === 'files'"
+                  class="fyra-cb-group-icon"
+                  data-chatbox-group-icon="files"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M4.6 12.75H11.85C13.18 12.75 14.25 11.68 14.25 10.35C14.25 9.1 13.3 8.07 12.08 7.96C11.66 5.65 9.64 3.9 7.22 3.9C4.5 3.9 2.3 6.1 2.3 8.82C2.3 8.92 2.3 9.02 2.31 9.12C1.96 9.52 1.75 10.05 1.75 10.62C1.75 11.8 2.7 12.75 3.88 12.75H4.6Z"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <svg
+                  v-else-if="group.iconKind === '3d'"
+                  class="fyra-cb-group-icon"
+                  data-chatbox-group-icon="3d"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M8 2.1L13.25 5.1V10.9L8 13.9L2.75 10.9V5.1L8 2.1Z"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                  <path d="M2.95 5.25L8 8.15L13.05 5.25M8 8.15V13.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <svg
+                  v-else-if="group.iconKind === 'mobile'"
+                  class="fyra-cb-group-icon"
+                  data-chatbox-group-icon="mobile"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <rect x="4.5" y="2" width="7" height="12" rx="1.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M7.25 11.75H8.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                </svg>
+                <svg
+                  v-else-if="group.iconKind === 'code'"
+                  class="fyra-cb-group-icon"
+                  data-chatbox-group-icon="code"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path d="M5.25 4.75L2 8L5.25 11.25M10.75 4.75L14 8L10.75 11.25M9 3.5L7 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <svg
+                  v-else-if="group.iconKind === 'convert'"
+                  class="fyra-cb-group-icon"
+                  data-chatbox-group-icon="convert"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <path d="M13 6.25A5.25 5.25 0 0 0 3.7 4.75M3 2.5V5.25H5.75M3 9.75A5.25 5.25 0 0 0 12.3 11.25M13 13.5V10.75H10.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <svg
+                  v-else-if="group.iconKind === 'chron'"
+                  class="fyra-cb-group-icon"
+                  data-chatbox-group-icon="chron"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <rect x="2.25" y="3.5" width="11.5" height="10.25" rx="1.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M5.25 2V4.5M10.75 2V4.5M2.25 6.75H13.75M5.5 9.75H10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                </svg>
+                <svg
+                  v-else-if="group.iconKind === 'sheet'"
+                  class="fyra-cb-group-icon"
+                  data-chatbox-group-icon="sheet"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M2.25 6.5H13.75M2.25 10H13.75M6.5 6.5V13.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                </svg>
+                <svg
+                  v-else-if="group.iconKind === 'general'"
+                  class="fyra-cb-group-icon"
+                  data-chatbox-group-icon="general"
+                  width="14"
+                  height="14"
                   viewBox="0 0 16 16"
                   fill="none"
                   aria-hidden="true"
@@ -332,26 +503,25 @@
                   <path
                     d="M3 4.25C3 3.56 3.56 3 4.25 3H11.75C12.44 3 13 3.56 13 4.25V9.25C13 9.94 12.44 10.5 11.75 10.5H6.6L4.1 12.75C3.65 13.15 3 12.83 3 12.23V4.25Z"
                     stroke="currentColor"
-                    stroke-width="1.3"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
                     stroke-linejoin="round"
                   />
                 </svg>
                 <svg
-                  v-else-if="group.kind === 'pinned'"
-                  class="fyra-cb-group-icon is-pin-group"
-                  width="12"
-                  height="12"
+                  v-else
+                  class="fyra-cb-group-icon"
+                  data-chatbox-group-icon="app"
+                  width="14"
+                  height="14"
                   viewBox="0 0 16 16"
                   fill="none"
                   aria-hidden="true"
                 >
-                  <path
-                    d="M9.8 2.4L13.6 6.2L12.1 7.7L11.2 7.2L8.7 9.7L9.3 11.7L8.2 12.8L5.6 10.2L2.6 13.2L2.8 13.4L5.8 10.4M6.4 4.8L8.9 7.3M9.8 2.4L8.3 3.9L8.8 4.8L6.3 7.3L4.3 6.7L3.2 7.8L5.8 10.4"
-                    stroke="currentColor"
-                    stroke-width="1.25"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  />
+                  <rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.5" />
+                  <rect x="9" y="2.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.5" />
+                  <rect x="2.5" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.5" />
+                  <rect x="9" y="9" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.5" />
                 </svg>
                 <span class="fyra-cb-session-group-label" :title="group.label">{{ group.label }}</span>
                 <span v-if="group.items.length > 0" class="fyra-cb-session-group-count">{{ group.items.length }}</span>
@@ -412,6 +582,70 @@
                   @click="showArchivedOnly ? emit('restore-session', sess.id) : emit('select-session', sess.id)"
                 >
                   <div class="fyra-cb-session-title-line">
+                    <!-- Fixed 16x16 Agent Status Indicator Slot (0px horizontal shift) -->
+                    <span
+                      class="fyra-cb-session-status"
+                      :class="[`is-${resolveSessionStatus(sess)}`, { 'is-unread': sess.unread }]"
+                      :data-chatbox-session-status="resolveSessionStatus(sess)"
+                      :title="formatSessionStatusLabel(resolveSessionStatus(sess))"
+                      aria-hidden="true"
+                    >
+                      <svg
+                        v-if="resolveSessionStatus(sess) === 'running'"
+                        class="fyra-cb-status-spinner"
+                        width="13"
+                        height="13"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                      >
+                        <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.75" opacity="0.22" />
+                        <path d="M13.75 8A5.75 5.75 0 0 0 8 2.25" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+                      </svg>
+                      <span v-else-if="resolveSessionStatus(sess) === 'awaiting'" class="fyra-cb-status-amber-dot"></span>
+                      <svg
+                        v-else-if="resolveSessionStatus(sess) === 'completed'"
+                        class="fyra-cb-status-glyph"
+                        width="13"
+                        height="13"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                      >
+                        <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.5" />
+                        <path d="M5.5 8.15L7.25 9.9L10.75 6.35" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                      <svg
+                        v-else-if="resolveSessionStatus(sess) === 'error'"
+                        class="fyra-cb-status-glyph"
+                        width="13"
+                        height="13"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                      >
+                        <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.5" />
+                        <path d="M8 5.1V8.35M8 10.65H8.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                      </svg>
+                      <svg
+                        v-else-if="resolveSessionStatus(sess) === 'draft'"
+                        class="fyra-cb-status-glyph"
+                        width="13"
+                        height="13"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                      >
+                        <circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.4 2.4" />
+                      </svg>
+                      <svg
+                        v-else
+                        class="fyra-cb-status-glyph"
+                        width="13"
+                        height="13"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                      >
+                        <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.45" />
+                        <path d="M5.65 8.15L7.25 9.75L10.6 6.4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </span>
                     <svg
                       v-if="sess.pinned"
                       class="fyra-cb-session-pin"
@@ -448,7 +682,21 @@
                     </svg>
                     <span class="fyra-cb-session-title">{{ sess.title }}</span>
                     <span
-                      v-if="sess.updatedAt || sess.createdAt"
+                      v-if="resolveSessionStatus(sess) === 'running'"
+                      class="fyra-cb-session-live-tag is-running"
+                      data-chatbox-session-live-tag="running"
+                    >
+                      运行中
+                    </span>
+                    <span
+                      v-else-if="resolveSessionStatus(sess) === 'awaiting'"
+                      class="fyra-cb-session-live-tag is-awaiting"
+                      data-chatbox-session-live-tag="awaiting"
+                    >
+                      待确认
+                    </span>
+                    <span
+                      v-else-if="sess.updatedAt || sess.createdAt"
                       class="fyra-cb-session-time"
                       :title="formatSessionFullTime(sess.updatedAt || sess.createdAt)"
                     >
@@ -597,10 +845,85 @@
             </svg>
           </button>
           <div class="fyra-cb-title-group">
-          <span class="fyra-cb-brand-dot" aria-hidden="true"></span>
-          <span class="fyra-cb-title">{{ title }}</span>
-          <span v-if="subtitle && mode !== 'compact'" class="fyra-cb-subtitle" :title="subtitle">{{ subtitle }}</span>
-        </div>
+            <span
+              class="fyra-cb-header-status-icon"
+              :class="`is-${activeHeaderStatus}`"
+              :data-chatbox-header-status="activeHeaderStatus"
+              :title="formatSessionStatusLabel(activeHeaderStatus)"
+              aria-hidden="true"
+            >
+              <svg
+                v-if="activeHeaderStatus === 'running'"
+                class="fyra-cb-status-spinner"
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+              >
+                <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.75" opacity="0.22" />
+                <path d="M13.75 8A5.75 5.75 0 0 0 8 2.25" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+              </svg>
+              <span v-else-if="activeHeaderStatus === 'awaiting'" class="fyra-cb-status-amber-dot"></span>
+              <svg
+                v-else-if="activeHeaderStatus === 'error'"
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+              >
+                <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.5" />
+                <path d="M8 5.1V8.35M8 10.65H8.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+              <svg
+                v-else-if="activeHeaderStatus === 'completed'"
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+              >
+                <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.5" />
+                <path d="M5.5 8.15L7.25 9.9L10.75 6.35" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <svg
+                v-else
+                width="14"
+                height="14"
+                viewBox="0 0 16 16"
+                fill="none"
+              >
+                <path
+                  d="M8 2L9.45 6.55L14 8L9.45 9.45L8 14L6.55 9.45L2 8L6.55 6.55L8 2Z"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </span>
+            <span class="fyra-cb-title">{{ title }}</span>
+            <span
+              v-if="activeHeaderStatus === 'running'"
+              class="fyra-cb-header-status-pill is-running"
+              data-chatbox-header-status-pill="running"
+            >
+              {{ streamingStatusText || '执行中…' }}
+            </span>
+            <span
+              v-else-if="activeHeaderStatus === 'awaiting'"
+              class="fyra-cb-header-status-pill is-awaiting"
+              data-chatbox-header-status-pill="awaiting"
+            >
+              待确认
+            </span>
+            <span
+              v-else-if="activeHeaderStatus === 'error'"
+              class="fyra-cb-header-status-pill is-error"
+              data-chatbox-header-status-pill="error"
+            >
+              执行异常
+            </span>
+            <span v-if="subtitle && mode !== 'compact'" class="fyra-cb-subtitle" :title="subtitle">{{ subtitle }}</span>
+          </div>
         <span
           v-if="subtitle && mode === 'compact'"
           class="fyra-cb-subtitle is-compact-sub"
@@ -732,7 +1055,35 @@
           <div class="fyra-cb-msg-head">
             <div class="fyra-cb-msg-meta">
               <span class="fyra-cb-msg-author">
-                {{ msg.role === 'user' ? '我' : (title || 'FyraHarness AI 助手') }}
+                {{ msg.role === 'user' ? '我' : (assistantName || title || 'FyraHarness AI 助手') }}
+              </span>
+              <span
+                v-if="msg.role !== 'user' && msg.streaming"
+                class="fyra-cb-msg-status is-running"
+                data-chatbox-msg-status="running"
+              >
+                <svg class="fyra-cb-status-spinner" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.8" opacity="0.24" />
+                  <path d="M13.75 8A5.75 5.75 0 0 0 8 2.25" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                </svg>
+                <span>{{ msg.statusText || '正在执行…' }}</span>
+              </span>
+              <span
+                v-else-if="msg.role !== 'user' && !msg.streaming && msg.content"
+                class="fyra-cb-msg-status-icon"
+                :class="msg.kind === 'error' ? 'is-error' : 'is-completed'"
+                :data-chatbox-msg-status="msg.kind === 'error' ? 'error' : 'completed'"
+                :title="msg.kind === 'error' ? '执行异常' : '已完成'"
+                aria-hidden="true"
+              >
+                <svg v-if="msg.kind === 'error'" width="12" height="12" viewBox="0 0 16 16" fill="none">
+                  <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.5" />
+                  <path d="M8 5.1V8.35M8 10.65H8.01" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                </svg>
+                <svg v-else width="12" height="12" viewBox="0 0 16 16" fill="none">
+                  <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.5" />
+                  <path d="M5.5 8.15L7.25 9.9L10.75 6.35" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
               </span>
               <span
                 v-if="msg.role === 'assistant' && msg.engine"
@@ -1213,7 +1564,11 @@
             title="截取当前页面或窗口画面"
             @click="captureScreenshot"
           >
-            📷 {{ capturingScreenshot ? '截图中…' : '截图' }}
+            <svg class="fyra-cb-tool-svg" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2.25 5.5C2.25 4.67 2.92 4 3.75 4H5.1L6 2.75H10L10.9 4H12.25C13.08 4 13.75 4.67 13.75 5.5V11.75C13.75 12.58 13.08 13.25 12.25 13.25H3.75C2.92 13.25 2.25 12.58 2.25 11.75V5.5Z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              <circle cx="8" cy="8.6" r="2.15" stroke="currentColor" stroke-width="1.5" />
+            </svg>
+            <span>{{ capturingScreenshot ? '截图中…' : '截图' }}</span>
           </button>
 
           <button
@@ -1225,7 +1580,10 @@
             title="上传图片、文本代码或文档附件"
             @click="triggerFilePicker"
           >
-            📎 附件<template v-if="pendingAttachments.length > 0"> ({{ pendingAttachments.length }}/{{ normalizedMaxAttachments }})</template>
+            <svg class="fyra-cb-tool-svg" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M12.65 7.4L7.45 12.6C6.15 13.9 4.05 13.9 2.75 12.6C1.45 11.3 1.45 9.2 2.75 7.9L8.35 2.3C9.22 1.43 10.63 1.43 11.5 2.3C12.37 3.17 12.37 4.58 11.5 5.45L6.15 10.8C5.72 11.23 5.02 11.23 4.58 10.8C4.15 10.37 4.15 9.67 4.58 9.23L9.45 4.35" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>附件<template v-if="pendingAttachments.length > 0"> ({{ pendingAttachments.length }}/{{ normalizedMaxAttachments }})</template></span>
           </button>
 
           <!-- Application / Project Context Scope Picker -->
@@ -1840,6 +2198,7 @@ const props = defineProps({
   mode: { type: String, default: 'full' },
   theme: { type: String, default: 'light' },
   title: { type: String, default: 'FyraHarness AI 助手' },
+  assistantName: { type: String, default: '' },
   subtitle: { type: String, default: '' },
   statsText: { type: String, default: '' },
   memoryTurnCount: { type: Number, default: 0 },
@@ -2124,6 +2483,87 @@ function eventHitsElement(event, el) {
   return Boolean(typeof el.contains === 'function' && event?.target && el.contains(event.target));
 }
 
+const VALID_SESSION_STATUSES = new Set(['running', 'awaiting', 'completed', 'error', 'idle', 'draft']);
+
+function resolveAppGroupMeta(appId, scopeLabel) {
+  const rawScope = String(scopeLabel || '').trim();
+  const rawApp = String(appId || '').trim();
+  const primary = rawScope || (rawApp.toLowerCase() === 'generic' ? '' : rawApp);
+  if (!primary || primary === '通用对话') {
+    return { label: '通用对话', iconKind: 'general', isGeneral: true };
+  }
+  const candidates = [rawScope.toLowerCase(), rawApp.toLowerCase()].filter(Boolean);
+  const hasAny = (tokens) =>
+    candidates.some((c) => tokens.some((t) => c === t || c.includes(t)));
+
+  if (hasAny(['fyrachat', '消息'])) {
+    return { label: 'FyraChat 消息', iconKind: 'chat', isGeneral: false };
+  }
+  if (hasAny(['fyrafilebox', '网盘'])) {
+    return { label: 'FyraFileBox 网盘', iconKind: 'files', isGeneral: false };
+  }
+  if (hasAny(['fyraspan'])) {
+    return { label: 'FyraSpan 3D', iconKind: '3d', isGeneral: false };
+  }
+  if (hasAny(['fyrax-mobile', 'fyramobile'])) {
+    return { label: 'FyraX Mobile', iconKind: 'mobile', isGeneral: false };
+  }
+  if (hasAny(['fyraxcode', 'fyrax-code'])) {
+    return { label: 'FyraXCode Studio', iconKind: 'code', isGeneral: false };
+  }
+  if (hasAny(['fyraconvert'])) {
+    return { label: 'FyraConvert', iconKind: 'convert', isGeneral: false };
+  }
+  if (hasAny(['fyrachron'])) {
+    return { label: 'FyraChron', iconKind: 'chron', isGeneral: false };
+  }
+  if (hasAny(['fyrasheetx'])) {
+    return { label: 'FyraSheetX', iconKind: 'sheet', isGeneral: false };
+  }
+  if (hasAny(['fyrax-web', 'home', 'ai 对话', 'ai对话', 'ai 工作台'])) {
+    return { label: 'AI 对话', iconKind: 'ai', isGeneral: false };
+  }
+  return { label: primary, iconKind: 'app', isGeneral: false };
+}
+
+function resolveSessionStatus(sess) {
+  const isActive = Boolean(sess?.id && sess.id === props.activeSessionId);
+  if (isActive) {
+    if (normalizedPendingApproval.value || normalizedPendingQuestion.value) return 'awaiting';
+    if (props.streaming || props.loading) return 'running';
+  }
+  if (sess?.status && VALID_SESSION_STATUSES.has(sess.status)) {
+    return sess.status;
+  }
+  if (sess?.messageCount === 0) return 'draft';
+  return 'idle';
+}
+
+function formatSessionStatusLabel(status) {
+  switch (status) {
+    case 'running':
+      return '智能体正在执行';
+    case 'awaiting':
+      return '等待人工确认';
+    case 'completed':
+      return '已完成';
+    case 'error':
+      return '执行异常';
+    case 'draft':
+      return '空白草稿';
+    default:
+      return '历史对话';
+  }
+}
+
+const activeHeaderStatus = computed(() => {
+  if (normalizedPendingApproval.value || normalizedPendingQuestion.value) return 'awaiting';
+  if (props.streaming || props.loading) return 'running';
+  if (Boolean(props.errorMessage)) return 'error';
+  if (Array.isArray(props.messages) && props.messages.length > 0) return 'completed';
+  return 'draft';
+});
+
 function normalizeSessionList(list) {
   if (!Array.isArray(list)) return [];
   const out = [];
@@ -2147,6 +2587,9 @@ function normalizeSessionList(list) {
       typeof rawCount === 'number' && Number.isFinite(rawCount) && rawCount >= 0
         ? Math.floor(rawCount)
         : null;
+    const rawStatus = String(item.status || '').trim().toLowerCase();
+    const status = VALID_SESSION_STATUSES.has(rawStatus) ? rawStatus : '';
+    const unread = Boolean(item.unread ?? item.hasUnread ?? item.has_unread);
     const updatedAt = item.updatedAt ?? item.updated_at ?? null;
     const createdAt = item.createdAt ?? item.created_at ?? null;
     const synced = Boolean(item.synced);
@@ -2161,6 +2604,8 @@ function normalizeSessionList(list) {
       appId,
       projectId,
       projectName,
+      status,
+      unread,
       messageCount,
       updatedAt,
       createdAt,
@@ -2344,6 +2789,7 @@ const sessionGroups = computed(() => {
         key: '__flat__',
         label: '',
         kind: 'flat',
+        iconKind: 'flat',
         hideHeader: true,
         projectId: '',
         isGeneral: false,
@@ -2360,6 +2806,7 @@ const sessionGroups = computed(() => {
         projectId: proj.id,
         label: proj.name,
         kind: 'project',
+        iconKind: 'project',
         hideHeader: false,
         isGeneral: false,
         naturalOrder: idx,
@@ -2378,6 +2825,7 @@ const sessionGroups = computed(() => {
             projectId: sess.projectId,
             label: sess.projectName || sess.projectId,
             kind: 'project',
+            iconKind: 'project',
             hideHeader: false,
             isGeneral: false,
             naturalOrder: projectMap.size,
@@ -2417,6 +2865,7 @@ const sessionGroups = computed(() => {
         projectId: '',
         label: '通用对话',
         kind: 'general',
+        iconKind: 'general',
         hideHeader: false,
         isGeneral: true,
         naturalOrder: 999999,
@@ -2439,6 +2888,7 @@ const sessionGroups = computed(() => {
       key: `${mode}:__pinned__`,
       label: '已置顶',
       kind: 'pinned',
+      iconKind: 'pinned',
       hideHeader: false,
       projectId: '',
       isGeneral: false,
@@ -2459,6 +2909,7 @@ const sessionGroups = computed(() => {
           label: info.label,
           order: info.order,
           kind: 'time',
+          iconKind: 'time',
           hideHeader: false,
           projectId: '',
           isGeneral: false,
@@ -2480,18 +2931,18 @@ const sessionGroups = computed(() => {
   // mode === 'app'
   const appMap = new Map();
   for (const sess of regularItems) {
-    const label = sess.scopeLabel || sess.appId || '通用对话';
-    const isGeneral = label === '通用对话';
-    const key = `app:${label}`;
+    const meta = resolveAppGroupMeta(sess.appId, sess.scopeLabel);
+    const key = `app:${meta.label}`;
     let bucket = appMap.get(key);
     if (!bucket) {
       bucket = {
         key,
-        label,
-        kind: isGeneral ? 'general' : 'app',
+        label: meta.label,
+        kind: meta.isGeneral ? 'general' : 'app',
+        iconKind: meta.iconKind,
         hideHeader: false,
         projectId: '',
-        isGeneral,
+        isGeneral: meta.isGeneral,
         latestTs: 0,
         items: []
       };
@@ -4284,9 +4735,12 @@ defineExpose({
   --cb-notice-bg: #fffbeb;
   --cb-notice-border: #fde68a;
   --cb-notice-text: #b45309;
-  --cb-row-hover-bg: #eef2f7;
-  --cb-row-active-bg: #e8f1ff;
-  --cb-row-active-border: rgba(56, 127, 252, 0.24);
+  --cb-sidebar-bg: #f8fafc;
+  --cb-row-hover-bg: #edf2f7;
+  --cb-row-active-bg: rgba(56, 127, 252, 0.09);
+  --cb-row-active-solid-bg: #edf4ff;
+  --cb-row-active-border: rgba(56, 127, 252, 0.16);
+  --cb-row-active-text: #1d4ed8;
   --cb-row-overlay-bg: var(--cb-row-hover-bg);
 
   position: relative;
@@ -4321,21 +4775,21 @@ defineExpose({
 }
 
 .fyra-chatbox.is-dark {
-  --cb-bg: #111827;
-  --cb-surface-subtle: #1e293b;
-  --cb-surface-elevated: #0f172a;
-  --cb-border: #273449;
-  --cb-border-strong: #3b4b63;
+  --cb-bg: #0f172a;
+  --cb-surface-subtle: #182234;
+  --cb-surface-elevated: #0b1120;
+  --cb-border: #1e293b;
+  --cb-border-strong: #334155;
   --cb-text: #f1f5f9;
   --cb-text-secondary: #cbd5e1;
   --cb-text-muted: #94a3b8;
-  --cb-primary: #387ffc;
+  --cb-primary: #3b82f6;
   --cb-primary-hover: #60a5fa;
-  --cb-primary-soft: rgba(56, 127, 252, 0.16);
-  --cb-header-bg: linear-gradient(90deg, rgba(56, 127, 252, 0.14), rgba(124, 58, 237, 0.08));
-  --cb-user-bg: rgba(56, 127, 252, 0.16);
-  --cb-user-border: rgba(96, 165, 250, 0.35);
-  --cb-assistant-bg: #182234;
+  --cb-primary-soft: rgba(59, 130, 246, 0.15);
+  --cb-header-bg: linear-gradient(90deg, rgba(59, 130, 246, 0.1), rgba(124, 58, 237, 0.06));
+  --cb-user-bg: rgba(59, 130, 246, 0.15);
+  --cb-user-border: rgba(96, 165, 250, 0.32);
+  --cb-assistant-bg: #151f32;
   --cb-error-bg: rgba(220, 38, 38, 0.14);
   --cb-error-border: rgba(248, 113, 113, 0.35);
   --cb-error-text: #fca5a5;
@@ -4345,9 +4799,12 @@ defineExpose({
   --cb-notice-bg: rgba(217, 119, 6, 0.16);
   --cb-notice-border: rgba(251, 191, 36, 0.35);
   --cb-notice-text: #fcd34d;
-  --cb-row-hover-bg: #172338;
-  --cb-row-active-bg: #16294a;
-  --cb-row-active-border: rgba(96, 165, 250, 0.34);
+  --cb-sidebar-bg: #0b1120;
+  --cb-row-hover-bg: #152036;
+  --cb-row-active-bg: rgba(59, 130, 246, 0.16);
+  --cb-row-active-solid-bg: #132443;
+  --cb-row-active-border: rgba(96, 165, 250, 0.28);
+  --cb-row-active-text: #93c5fd;
   --cb-row-overlay-bg: var(--cb-row-hover-bg);
 }
 
@@ -4442,13 +4899,120 @@ defineExpose({
   max-width: 100%;
 }
 
-.fyra-cb-brand-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--cb-primary);
-  box-shadow: 0 0 0 2px var(--cb-primary-soft);
+.fyra-cb-header-status-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
   flex-shrink: 0;
+  color: var(--cb-primary);
+}
+
+.fyra-cb-header-status-icon.is-running {
+  color: #3b82f6;
+}
+
+.fyra-cb-header-status-icon.is-awaiting {
+  color: #f59e0b;
+}
+
+.fyra-cb-header-status-icon.is-completed {
+  color: #10b981;
+}
+
+.fyra-cb-header-status-icon.is-error {
+  color: #ef4444;
+}
+
+.fyra-cb-header-status-icon.is-draft {
+  color: var(--cb-primary);
+}
+
+.fyra-cb-header-status-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  max-width: 200px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+
+.fyra-cb-header-status-pill.is-running {
+  background: rgba(59, 130, 246, 0.11);
+  color: #2563eb;
+  border: 1px solid rgba(59, 130, 246, 0.22);
+}
+
+.fyra-chatbox.is-dark .fyra-cb-header-status-pill.is-running {
+  background: rgba(59, 130, 246, 0.18);
+  color: #93c5fd;
+  border-color: rgba(96, 165, 250, 0.3);
+}
+
+.fyra-cb-header-status-pill.is-awaiting {
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+
+.fyra-chatbox.is-dark .fyra-cb-header-status-pill.is-awaiting {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.32);
+}
+
+.fyra-cb-header-status-pill.is-error {
+  background: var(--cb-error-bg);
+  color: var(--cb-error-text);
+  border: 1px solid var(--cb-error-border);
+}
+
+.fyra-cb-msg-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  max-width: 240px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #2563eb;
+  background: rgba(59, 130, 246, 0.1);
+  border: 1px solid rgba(59, 130, 246, 0.2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fyra-chatbox.is-dark .fyra-cb-msg-status {
+  color: #93c5fd;
+  background: rgba(59, 130, 246, 0.16);
+  border-color: rgba(96, 165, 250, 0.28);
+}
+
+.fyra-cb-msg-status-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.fyra-cb-msg-status-icon.is-completed {
+  color: #10b981;
+  opacity: 0.85;
+}
+
+.fyra-cb-msg-status-icon.is-error {
+  color: #ef4444;
 }
 
 .fyra-cb-title {
@@ -5263,7 +5827,12 @@ defineExpose({
 
 .fyra-cb-textarea:focus {
   border-color: var(--cb-primary);
-  box-shadow: 0 0 0 2px rgba(56, 127, 252, 0.14);
+  box-shadow: 0 0 0 3px rgba(56, 127, 252, 0.09);
+}
+
+.fyra-cb-tool-svg {
+  flex-shrink: 0;
+  opacity: 0.85;
 }
 
 .fyra-cb-textarea:disabled {
@@ -5568,13 +6137,13 @@ defineExpose({
   flex-shrink: 0;
   min-height: 0;
   overflow: visible;
-  background: var(--cb-surface-subtle);
+  background: var(--cb-sidebar-bg);
   border-right: 1px solid var(--cb-border);
 }
 
 .fyra-chatbox.is-dark .fyra-cb-sidebar {
-  background: #0d1424;
-  border-right-color: #1f2d42;
+  background: var(--cb-sidebar-bg);
+  border-right-color: var(--cb-border);
 }
 
 .fyra-cb-sidebar-head {
@@ -5596,20 +6165,20 @@ defineExpose({
   height: 32px;
   padding: 0 12px;
   border-radius: 8px;
-  border: 1px solid transparent;
-  background: var(--cb-primary);
+  border: 1px solid rgba(37, 99, 235, 0.25);
+  background: linear-gradient(180deg, #4b83fb 0%, #336ef2 100%);
   color: #ffffff;
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.22);
-  transition: background-color 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
+  box-shadow: 0 1px 2px rgba(37, 99, 235, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: filter 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
 }
 
 .fyra-cb-new-session-btn:hover:not(:disabled) {
-  background: var(--cb-primary-hover);
+  filter: brightness(1.04);
   transform: translateY(-0.5px);
-  box-shadow: 0 3px 8px rgba(37, 99, 235, 0.28);
+  box-shadow: 0 3px 10px rgba(37, 99, 235, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
 .fyra-cb-new-session-btn:disabled {
@@ -5639,7 +6208,8 @@ defineExpose({
   color: var(--cb-text-secondary);
   cursor: pointer;
   flex-shrink: 0;
-  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+  box-shadow: 0 1px 1px rgba(15, 23, 42, 0.03);
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .fyra-cb-sidebar-icon-btn.is-active {
@@ -5650,12 +6220,13 @@ defineExpose({
 
 .fyra-cb-filter-dot {
   position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 5px;
-  height: 5px;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--cb-primary);
+  box-shadow: 0 0 0 1.5px var(--cb-bg);
   pointer-events: none;
 }
 
@@ -5927,9 +6498,10 @@ defineExpose({
 }
 
 .fyra-cb-sidebar-icon-btn:hover {
-  border-color: var(--cb-primary);
+  border-color: var(--cb-border-strong);
   color: var(--cb-primary);
-  background: var(--cb-primary-soft);
+  background: var(--cb-bg);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
 }
 
 .fyra-cb-sidebar-search-wrap {
@@ -5951,14 +6523,14 @@ defineExpose({
   width: 100%;
   height: 30px;
   padding: 0 26px 0 28px;
-  border-radius: 7px;
-  border: 1px solid var(--cb-border);
-  background: var(--cb-bg);
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: rgba(148, 163, 184, 0.09);
   color: var(--cb-text);
   font-size: 12px;
   font-family: inherit;
   outline: none;
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
 }
 
 .fyra-cb-sidebar-search::placeholder {
@@ -5967,8 +6539,9 @@ defineExpose({
 }
 
 .fyra-cb-sidebar-search:focus {
+  background: var(--cb-bg);
   border-color: var(--cb-primary);
-  box-shadow: 0 0 0 2px rgba(56, 127, 252, 0.14);
+  box-shadow: 0 0 0 3px rgba(56, 127, 252, 0.09);
 }
 
 .fyra-cb-search-clear {
@@ -6058,12 +6631,12 @@ defineExpose({
 }
 
 .fyra-cb-session-group:not(.is-flat) + .fyra-cb-session-group:not(.is-flat) {
-  margin-top: 6px;
+  margin-top: 10px;
 }
 
 .fyra-cb-session-group.is-general:not(:first-child) {
-  margin-top: 8px;
-  padding-top: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
   border-top: 1px solid var(--cb-border);
 }
 
@@ -6071,14 +6644,15 @@ defineExpose({
   position: relative;
   display: flex;
   align-items: center;
-  height: 26px;
+  height: 28px;
   padding: 0 4px 0 2px;
-  border-radius: 6px;
+  border-radius: 7px;
   flex-shrink: 0;
+  transition: background-color 0.12s ease;
 }
 
 .fyra-cb-session-group-head:hover {
-  background: rgba(148, 163, 184, 0.08);
+  background: rgba(148, 163, 184, 0.1);
 }
 
 .fyra-cb-session-group-toggle {
@@ -6088,13 +6662,14 @@ defineExpose({
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 5px;
+  gap: 6px;
   padding: 0 4px;
   border: none;
   background: transparent;
   color: var(--cb-text-muted);
   font-size: 11.5px;
   font-weight: 600;
+  letter-spacing: 0.01em;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
@@ -6108,7 +6683,7 @@ defineExpose({
   flex-shrink: 0;
   transform: rotate(90deg);
   transition: transform 0.14s ease;
-  opacity: 0.72;
+  opacity: 0.68;
 }
 
 .fyra-cb-session-group.is-collapsed .fyra-cb-group-chevron {
@@ -6117,7 +6692,7 @@ defineExpose({
 
 .fyra-cb-group-icon {
   flex-shrink: 0;
-  opacity: 0.8;
+  opacity: 0.85;
 }
 
 .fyra-cb-group-icon.is-pin-group {
@@ -6138,7 +6713,7 @@ defineExpose({
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--cb-text-muted);
-  opacity: 0.8;
+  opacity: 0.78;
 }
 
 .fyra-cb-group-new-btn {
@@ -6179,6 +6754,10 @@ defineExpose({
   gap: 2px;
 }
 
+.fyra-cb-session-group:not(.is-flat) .fyra-cb-session-group-items {
+  padding-left: 6px;
+}
+
 /* Zero-Jitter Session Rows (Antigravity-inspired) */
 .fyra-cb-session-row {
   position: relative;
@@ -6202,7 +6781,7 @@ defineExpose({
   left: 0;
   top: 7px;
   bottom: 7px;
-  width: 3px;
+  width: 2.5px;
   border-radius: 0 3px 3px 0;
   background: transparent;
   pointer-events: none;
@@ -6217,7 +6796,7 @@ defineExpose({
 .fyra-cb-session-row.is-active {
   background: var(--cb-row-active-bg);
   border-color: var(--cb-row-active-border);
-  --cb-row-overlay-bg: var(--cb-row-active-bg);
+  --cb-row-overlay-bg: var(--cb-row-active-solid-bg);
 }
 
 .fyra-cb-session-row.is-active::before {
@@ -6231,7 +6810,7 @@ defineExpose({
   display: flex;
   flex-direction: column;
   justify-content: center;
-  padding: 0 10px;
+  padding: 0 10px 0 8px;
   border: none;
   background: transparent;
   color: inherit;
@@ -6241,7 +6820,7 @@ defineExpose({
 }
 
 .fyra-cb-session-row.is-comfortable .fyra-cb-session-main {
-  padding: 6px 10px;
+  padding: 6px 10px 6px 8px;
   gap: 3px;
 }
 
@@ -6252,6 +6831,126 @@ defineExpose({
   gap: 6px;
   width: 100%;
   min-width: 0;
+}
+
+/* Fixed 16x16 Agent Status Slot */
+.fyra-cb-session-status {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.fyra-cb-session-status.is-running {
+  color: #3b82f6;
+}
+
+.fyra-cb-session-status.is-awaiting {
+  color: #f59e0b;
+}
+
+.fyra-cb-session-status.is-completed {
+  color: #10b981;
+}
+
+.fyra-cb-session-status.is-completed.is-unread::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45);
+  animation: fyra-cb-emerald-halo 2s ease-out infinite;
+  pointer-events: none;
+}
+
+.fyra-cb-session-status.is-error {
+  color: #ef4444;
+}
+
+.fyra-cb-session-status.is-idle {
+  color: var(--cb-text-muted);
+  opacity: 0.34;
+  transition: opacity 0.14s ease, color 0.14s ease;
+}
+
+.fyra-cb-session-row:hover .fyra-cb-session-status.is-idle,
+.fyra-cb-session-row.is-active .fyra-cb-session-status.is-idle {
+  opacity: 0.62;
+}
+
+.fyra-cb-session-status.is-draft {
+  color: var(--cb-text-muted);
+  opacity: 0.35;
+}
+
+.fyra-cb-status-spinner {
+  display: block;
+  flex-shrink: 0;
+  animation: fyra-cb-spin 0.85s linear infinite;
+}
+
+.fyra-cb-status-glyph {
+  display: block;
+  flex-shrink: 0;
+}
+
+.fyra-cb-status-amber-dot {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.5);
+  animation: fyra-cb-amber-halo 1.8s ease-out infinite;
+}
+
+@keyframes fyra-cb-amber-halo {
+  0% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.5); }
+  70% { box-shadow: 0 0 0 5px rgba(245, 158, 11, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+}
+
+@keyframes fyra-cb-emerald-halo {
+  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45); }
+  70% { box-shadow: 0 0 0 5px rgba(16, 185, 129, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+}
+
+.fyra-cb-session-live-tag {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.fyra-cb-session-live-tag.is-running {
+  color: #3b82f6;
+  animation: fyra-cb-live-pulse 1.6s ease-in-out infinite;
+}
+
+.fyra-chatbox.is-dark .fyra-cb-session-live-tag.is-running {
+  color: #60a5fa;
+}
+
+.fyra-cb-session-live-tag.is-awaiting {
+  color: #d97706;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.13);
+}
+
+.fyra-chatbox.is-dark .fyra-cb-session-live-tag.is-awaiting {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.18);
+}
+
+@keyframes fyra-cb-live-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
 }
 
 .fyra-cb-session-pin {
@@ -6283,7 +6982,7 @@ defineExpose({
 }
 
 .fyra-cb-session-row.is-active .fyra-cb-session-title {
-  color: var(--cb-primary);
+  color: var(--cb-row-active-text);
   font-weight: 500;
 }
 
@@ -6562,7 +7261,7 @@ defineExpose({
 }
 
 .fyra-cb-sidebar-foot {
-  padding: 8px 10px 10px;
+  padding: 6px 10px 8px;
   border-top: 1px solid var(--cb-border);
   flex-shrink: 0;
 }
@@ -6573,20 +7272,19 @@ defineExpose({
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 30px;
+  height: 28px;
   padding: 0 10px;
   border-radius: 7px;
-  border: 1px solid var(--cb-border-strong);
-  background: var(--cb-bg);
-  color: var(--cb-text-secondary);
-  font-size: 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--cb-text-muted);
+  font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+  transition: color 0.14s ease, background-color 0.14s ease;
 }
 
 .fyra-cb-sync-btn:hover:not(:disabled) {
-  border-color: var(--cb-primary);
   color: var(--cb-primary);
   background: var(--cb-primary-soft);
 }
