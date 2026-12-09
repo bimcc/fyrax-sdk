@@ -55,6 +55,8 @@
           :theme="normalizedTheme"
           :title="title"
           :assistant-name="assistantName"
+          :brand-icon-url="brandIconUrl"
+          :app-icon-urls="parsedAppIconUrls"
           :subtitle="subtitle"
           :show-header="true"
           :show-model-pill="resolvedShowModelPill"
@@ -126,6 +128,8 @@
         :theme="normalizedTheme"
         :title="title"
         :assistant-name="assistantName"
+        :brand-icon-url="brandIconUrl"
+        :app-icon-urls="parsedAppIconUrls"
         :subtitle="subtitle"
         :show-header="true"
         :show-model-pill="resolvedShowModelPill"
@@ -213,6 +217,10 @@ const props = withDefaults(
     title?: string;
     /** Optional assistant speaker name shown inside assistant message cards (defaults to title). */
     assistantName?: string;
+    /** Optional safe official brand icon URL (relative /..., http(s)://, or data:image/svg+xml|png). */
+    brandIconUrl?: string;
+    /** Optional mapping of appId/iconKind to safe official brand icon URL (JS object or JSON attribute). */
+    appIconUrls?: string | Readonly<Record<string, string>> | null;
     subtitle?: string;
     position?: 'right' | 'left' | string;
     open?: boolean | string;
@@ -273,6 +281,8 @@ const props = withDefaults(
     mode: 'drawer',
     title: 'FyraX AI 助手',
     assistantName: '',
+    brandIconUrl: '',
+    appIconUrls: null,
     subtitle: '',
     position: 'right',
     open: false,
@@ -406,6 +416,18 @@ const parsedAuthHeaders = computed<Readonly<Record<string, string>> | undefined>
     }
   }
   return Object.keys(out).length > 0 ? out : undefined;
+});
+
+const parsedAppIconUrls = computed<Readonly<Record<string, string>>>(() => {
+  const raw = parseJsonObjectAttr(props.appIconUrls);
+  if (!raw) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (k.trim() && typeof v === 'string' && v.trim()) {
+      out[k] = v.trim();
+    }
+  }
+  return out;
 });
 
 const resolvedGetAuthHeaders = computed<WidgetAuthHeadersProvider | null>(() =>

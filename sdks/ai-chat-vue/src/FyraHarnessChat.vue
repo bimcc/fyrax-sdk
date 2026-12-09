@@ -46,6 +46,8 @@
       :theme="theme"
       :title="title"
       :assistant-name="assistantName"
+      :brand-icon-url="brandIconUrl"
+      :app-icon-urls="appIconUrls"
       :subtitle="subtitle"
       :memory-turn-count="memoryTurnCount"
       :placeholder="placeholder"
@@ -281,6 +283,7 @@ export interface ChatContextScope {
   readonly projectKey?: string;
   readonly description?: string;
   readonly badge?: string;
+  readonly iconUrl?: string;
   readonly [key: string]: unknown;
 }
 
@@ -396,6 +399,8 @@ const props = withDefaults(
     theme?: 'light' | 'dark';
     title?: string;
     assistantName?: string;
+    brandIconUrl?: string;
+    appIconUrls?: Readonly<Record<string, string>>;
     subtitle?: string;
     showHeader?: boolean;
     showModelPill?: boolean;
@@ -465,6 +470,8 @@ const props = withDefaults(
     theme: 'light',
     title: 'FyraX AI 助手',
     assistantName: '',
+    brandIconUrl: '',
+    appIconUrls: () => ({}),
     subtitle: '',
     showHeader: true,
     showModelPill: false,

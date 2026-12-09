@@ -2831,4 +2831,108 @@ describe('@fyraopen/ai-chat-vue', () => {
       mounted.unmount();
     }
   });
+
+  it('33. Official brandIconUrl & appIconUrls render sanitized brand <img> in empty/header/messages/app-groups/scope-picker and block unsafe URLs', async () => {
+    const brandIconUrl = ref('/brand-icons/fyrax.svg');
+    const messages = ref<Array<Record<string, unknown>>>([]);
+    const now = new Date().toISOString();
+    const sessions: ChatSessionItem[] = [
+      { id: 'b-chat', title: '消息协作', appId: 'fyrachat', updatedAt: now },
+      { id: 'b-3d', title: '三维审查', appId: 'fyraspan', updatedAt: now },
+      { id: 'b-erp', title: '未映射应用', appId: 'custom-erp', scopeLabel: 'ERP 系统', updatedAt: now },
+    ];
+    const scopes: ChatContextScope[] = [
+      { id: 'sc-chat', label: 'FyraChat 消息', group: '业务应用', appId: 'fyrachat' },
+      { id: 'sc-custom', label: '自定义', group: '业务应用', iconUrl: 'https://cdn.example.com/custom.svg' },
+      { id: 'sc-bad', label: '非法图标', group: '业务应用', iconUrl: 'javascript:alert(1)' },
+    ];
+    const appIconUrls: Record<string, string> = {
+      fyrachat: '/brand-icons/fyrachat.svg',
+      fyraspan: '/brand-icons/fyraspan.svg',
+      'custom-erp': 'javascript:alert(1)',
+    };
+
+    const mounted = mountVue(() =>
+      h(FyraAiChatBox, {
+        mode: 'full',
+        showModelPill: false,
+        showSessionSidebar: true,
+        defaultGroupBy: 'app',
+        title: '新建对话',
+        assistantName: 'FyraX AI',
+        brandIconUrl: brandIconUrl.value,
+        appIconUrls,
+        sessions,
+        contextScopes: scopes,
+        selectedScopeId: 'sc-chat',
+        messages: messages.value,
+      }),
+    );
+
+    try {
+      await flush();
+
+      // 1. Empty screen & draft header show official brand <img>
+      const emptyImg = mounted.el.querySelector('[data-chatbox-empty-brand-icon="true"]') as HTMLImageElement | null;
+      const headerImg = mounted.el.querySelector('[data-chatbox-header-brand-icon="true"]') as HTMLImageElement | null;
+      expect(emptyImg?.getAttribute('src')).toBe('/brand-icons/fyrax.svg');
+      expect(headerImg?.getAttribute('src')).toBe('/brand-icons/fyrax.svg');
+
+      // 2. App groups render official brand <img> for mapped safe URLs and fall back to linear SVG for unsafe/unmapped
+      const chatGroupImg = mounted.el.querySelector(
+        '[data-chatbox-session-group="app:FyraChat 消息"] img[data-chatbox-group-brand-icon="true"]',
+      ) as HTMLImageElement | null;
+      const spanGroupImg = mounted.el.querySelector(
+        '[data-chatbox-session-group="app:FyraSpan 3D"] img[data-chatbox-group-brand-icon="true"]',
+      ) as HTMLImageElement | null;
+      expect(chatGroupImg?.getAttribute('src')).toBe('/brand-icons/fyrachat.svg');
+      expect(spanGroupImg?.getAttribute('src')).toBe('/brand-icons/fyraspan.svg');
+
+      const erpGroup = mounted.el.querySelector('[data-chatbox-session-group="app:ERP 系统"]');
+      expect(erpGroup?.querySelector('img[data-chatbox-group-brand-icon="true"]')).toBeNull();
+      expect(erpGroup?.querySelector('svg[data-chatbox-group-icon="app"]')).not.toBeNull();
+
+      // 3. Scope picker trigger & dropdown options render sanitized brand <img>
+      const triggerImg = mounted.el.querySelector('[data-chatbox-scope-trigger-icon="true"]') as HTMLImageElement | null;
+      expect(triggerImg?.getAttribute('src')).toBe('/brand-icons/fyrachat.svg');
+      (mounted.el.querySelector('[data-chatbox-scope-picker="true"]') as HTMLButtonElement)?.click();
+      await flush();
+      expect(
+        mounted.el
+          .querySelector('[data-chatbox-scope-option="sc-custom"] img[data-chatbox-scope-option-icon="true"]')
+          ?.getAttribute('src'),
+      ).toBe('https://cdn.example.com/custom.svg');
+      expect(
+        mounted.el.querySelector('[data-chatbox-scope-option="sc-bad"] img[data-chatbox-scope-option-icon="true"]'),
+      ).toBeNull();
+
+      // 4. Assistant message header shows brand <img>, user message does NOT
+      messages.value = [
+        { id: 'u1', role: 'user', content: '你好' },
+        { id: 'a1', role: 'assistant', content: '您好，我是 FyraX AI。' },
+      ];
+      await flush();
+      expect(
+        mounted.el.querySelector('[data-chatbox-msg-role="user"] [data-chatbox-msg-brand-icon="true"]'),
+      ).toBeNull();
+      expect(
+        mounted.el
+          .querySelector('[data-chatbox-msg-role="assistant"] [data-chatbox-msg-brand-icon="true"]')
+          ?.getAttribute('src'),
+      ).toBe('/brand-icons/fyrax.svg');
+
+      // 5. Reject unsafe brandIconUrl (javascript:, protocol-relative //)
+      messages.value = [];
+      brandIconUrl.value = 'javascript:alert(1)';
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-empty-brand-icon="true"]')).toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-header-brand-icon="true"]')).toBeNull();
+
+      brandIconUrl.value = '//evil.example/logo.svg';
+      await flush();
+      expect(mounted.el.querySelector('[data-chatbox-empty-brand-icon="true"]')).toBeNull();
+    } finally {
+      mounted.unmount();
+    }
+  });
 });

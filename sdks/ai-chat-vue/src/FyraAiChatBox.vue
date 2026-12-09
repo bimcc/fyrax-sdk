@@ -304,9 +304,18 @@
                 <svg class="fyra-cb-group-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                   <path d="M4.25 2.75L7.75 6L4.25 9.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
                 </svg>
-                <!-- Unified 14px Linear SVG Icon System (stroke-width 1.5, rounded caps/joins) -->
+                <!-- Official Brand Icon (when appIconUrls matches) or Unified 14px Linear SVG Icon -->
+                <img
+                  v-if="group.brandIconUrl"
+                  :src="group.brandIconUrl"
+                  alt=""
+                  class="fyra-cb-group-brand-img"
+                  data-chatbox-group-brand-icon="true"
+                  draggable="false"
+                  aria-hidden="true"
+                />
                 <svg
-                  v-if="group.iconKind === 'project'"
+                  v-else-if="group.iconKind === 'project'"
                   class="fyra-cb-group-icon"
                   data-chatbox-group-icon="project"
                   width="14"
@@ -847,7 +856,7 @@
           <div class="fyra-cb-title-group">
             <span
               class="fyra-cb-header-status-icon"
-              :class="`is-${activeHeaderStatus}`"
+              :class="[`is-${activeHeaderStatus}`, { 'has-brand': activeHeaderStatus === 'draft' && Boolean(resolvedBrandIconUrl) }]"
               :data-chatbox-header-status="activeHeaderStatus"
               :title="formatSessionStatusLabel(activeHeaderStatus)"
               aria-hidden="true"
@@ -884,6 +893,14 @@
                 <circle cx="8" cy="8" r="5.75" stroke="currentColor" stroke-width="1.5" />
                 <path d="M5.5 8.15L7.25 9.9L10.75 6.35" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
               </svg>
+              <img
+                v-else-if="resolvedBrandIconUrl"
+                :src="resolvedBrandIconUrl"
+                alt=""
+                class="fyra-cb-header-brand-img"
+                data-chatbox-header-brand-icon="true"
+                draggable="false"
+              />
               <svg
                 v-else
                 width="14"
@@ -1008,7 +1025,16 @@
       <!-- Empty starter state -->
       <div v-if="messages.length === 0" class="fyra-cb-empty">
         <slot name="empty" :starters="starters" :select-starter="handleStarterClick">
-          <div class="fyra-cb-empty-badge" aria-hidden="true">✨</div>
+          <div v-if="resolvedBrandIconUrl" class="fyra-cb-empty-badge is-brand" aria-hidden="true">
+            <img
+              :src="resolvedBrandIconUrl"
+              alt=""
+              class="fyra-cb-empty-brand-img"
+              data-chatbox-empty-brand-icon="true"
+              draggable="false"
+            />
+          </div>
+          <div v-else class="fyra-cb-empty-badge" aria-hidden="true">✨</div>
           <h2 class="fyra-cb-empty-title">{{ emptyTitle }}</h2>
           <p v-if="resolvedEmptySub" class="fyra-cb-empty-sub">{{ resolvedEmptySub }}</p>
           <div v-if="starters.length > 0" class="fyra-cb-starters">
@@ -1055,7 +1081,16 @@
           <div class="fyra-cb-msg-head">
             <div class="fyra-cb-msg-meta">
               <span class="fyra-cb-msg-author">
-                {{ msg.role === 'user' ? '我' : (assistantName || title || 'FyraHarness AI 助手') }}
+                <img
+                  v-if="msg.role !== 'user' && resolvedBrandIconUrl"
+                  :src="resolvedBrandIconUrl"
+                  alt=""
+                  class="fyra-cb-msg-brand-img"
+                  data-chatbox-msg-brand-icon="true"
+                  draggable="false"
+                  aria-hidden="true"
+                />
+                <span>{{ msg.role === 'user' ? '我' : (assistantName || title || 'FyraHarness AI 助手') }}</span>
               </span>
               <span
                 v-if="msg.role !== 'user' && msg.streaming"
@@ -1606,7 +1641,16 @@
               :title="activeScopeItem ? (activeScopeItem.description || activeScopeItem.label) : scopePickerPlaceholder"
               @click.stop="toggleScopeMenu"
             >
-              <svg class="fyra-cb-scope-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <img
+                v-if="activeScopeItem && activeScopeItem.resolvedIconUrl"
+                :src="activeScopeItem.resolvedIconUrl"
+                alt=""
+                class="fyra-cb-scope-brand-img is-trigger"
+                data-chatbox-scope-trigger-icon="true"
+                draggable="false"
+                aria-hidden="true"
+              />
+              <svg v-else class="fyra-cb-scope-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                 <path d="M8 2L14 5.2L8 8.4L2 5.2L8 2Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
                 <path d="M2 8.4L8 11.6L14 8.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
                 <path d="M2 11.4L8 14.4L14 11.4" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
@@ -1667,6 +1711,15 @@
                   >
                     <span class="fyra-cb-scope-option-main">
                       <span class="fyra-cb-scope-option-top">
+                        <img
+                          v-if="scope.resolvedIconUrl"
+                          :src="scope.resolvedIconUrl"
+                          alt=""
+                          class="fyra-cb-scope-brand-img"
+                          data-chatbox-scope-option-icon="true"
+                          draggable="false"
+                          aria-hidden="true"
+                        />
                         <span class="fyra-cb-scope-option-label">{{ scope.label }}</span>
                         <span v-if="scope.badge" class="fyra-cb-scope-option-badge">{{ scope.badge }}</span>
                       </span>
@@ -2199,6 +2252,8 @@ const props = defineProps({
   theme: { type: String, default: 'light' },
   title: { type: String, default: 'FyraHarness AI 助手' },
   assistantName: { type: String, default: '' },
+  brandIconUrl: { type: String, default: '' },
+  appIconUrls: { type: Object, default: () => ({}) },
   subtitle: { type: String, default: '' },
   statsText: { type: String, default: '' },
   memoryTurnCount: { type: Number, default: 0 },
@@ -2483,6 +2538,59 @@ function eventHitsElement(event, el) {
   return Boolean(typeof el.contains === 'function' && event?.target && el.contains(event.target));
 }
 
+const SAFE_BRAND_ROOT_PATH_RE = /^\/(?!\/)[^\s"'<>\\]*$/;
+const SAFE_BRAND_HTTP_URL_RE = /^https?:\/\/[^\s"'<>\\]+$/i;
+const SAFE_BRAND_DATA_PNG_RE = /^data:image\/png;base64,[A-Za-z0-9+/=\s]+$/i;
+const SAFE_BRAND_DATA_SVG_RE = /^data:image\/svg\+xml(?:;charset=[^;,]+)?(?:;base64,[A-Za-z0-9+/=\s]+|,[^"'<>]*)$/i;
+
+function safeBrandIconUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (UNSAFE_SCHEME_RE.test(trimmed)) {
+    UNSAFE_SCHEME_RE.lastIndex = 0;
+    return '';
+  }
+  UNSAFE_SCHEME_RE.lastIndex = 0;
+  if (SAFE_BRAND_ROOT_PATH_RE.test(trimmed)) return trimmed;
+  if (SAFE_BRAND_HTTP_URL_RE.test(trimmed)) return trimmed;
+  if (SAFE_BRAND_DATA_PNG_RE.test(trimmed)) return trimmed;
+  if (SAFE_BRAND_DATA_SVG_RE.test(trimmed)) {
+    const lower = trimmed.toLowerCase();
+    if (lower.includes('<script') || lower.includes('javascript:')) return '';
+    return trimmed;
+  }
+  return '';
+}
+
+const resolvedBrandIconUrl = computed(() => safeBrandIconUrl(props.brandIconUrl));
+
+const normalizedAppIconUrls = computed(() => {
+  const out = new Map();
+  const src = props.appIconUrls;
+  if (!src || typeof src !== 'object') return out;
+  for (const [key, val] of Object.entries(src)) {
+    const k = String(key || '').trim().toLowerCase();
+    const safeUrl = safeBrandIconUrl(val);
+    if (k && safeUrl) {
+      out.set(k, safeUrl);
+    }
+  }
+  return out;
+});
+
+function lookupAppIconUrl(candidates) {
+  const map = normalizedAppIconUrls.value;
+  if (map.size === 0) return '';
+  for (const rawKey of candidates) {
+    const k = String(rawKey || '').trim().toLowerCase();
+    if (!k) continue;
+    const hit = map.get(k);
+    if (hit) return hit;
+  }
+  return '';
+}
+
 const VALID_SESSION_STATUSES = new Set(['running', 'awaiting', 'completed', 'error', 'idle', 'draft']);
 
 function resolveAppGroupMeta(appId, scopeLabel) {
@@ -2490,40 +2598,57 @@ function resolveAppGroupMeta(appId, scopeLabel) {
   const rawApp = String(appId || '').trim();
   const primary = rawScope || (rawApp.toLowerCase() === 'generic' ? '' : rawApp);
   if (!primary || primary === '通用对话') {
-    return { label: '通用对话', iconKind: 'general', isGeneral: true };
+    return { label: '通用对话', iconKind: 'general', canonicalAppKey: 'general', isGeneral: true };
   }
   const candidates = [rawScope.toLowerCase(), rawApp.toLowerCase()].filter(Boolean);
   const hasAny = (tokens) =>
     candidates.some((c) => tokens.some((t) => c === t || c.includes(t)));
 
   if (hasAny(['fyrachat', '消息'])) {
-    return { label: 'FyraChat 消息', iconKind: 'chat', isGeneral: false };
+    return { label: 'FyraChat 消息', iconKind: 'chat', canonicalAppKey: 'fyrachat', isGeneral: false };
   }
   if (hasAny(['fyrafilebox', '网盘'])) {
-    return { label: 'FyraFileBox 网盘', iconKind: 'files', isGeneral: false };
+    return { label: 'FyraFileBox 网盘', iconKind: 'files', canonicalAppKey: 'fyrafilebox', isGeneral: false };
   }
   if (hasAny(['fyraspan'])) {
-    return { label: 'FyraSpan 3D', iconKind: '3d', isGeneral: false };
+    return { label: 'FyraSpan 3D', iconKind: '3d', canonicalAppKey: 'fyraspan', isGeneral: false };
   }
   if (hasAny(['fyrax-mobile', 'fyramobile'])) {
-    return { label: 'FyraX Mobile', iconKind: 'mobile', isGeneral: false };
+    return { label: 'FyraX Mobile', iconKind: 'mobile', canonicalAppKey: 'fyrax-mobile', isGeneral: false };
   }
   if (hasAny(['fyraxcode', 'fyrax-code'])) {
-    return { label: 'FyraXCode Studio', iconKind: 'code', isGeneral: false };
+    return { label: 'FyraXCode Studio', iconKind: 'code', canonicalAppKey: 'fyraxcode', isGeneral: false };
   }
   if (hasAny(['fyraconvert'])) {
-    return { label: 'FyraConvert', iconKind: 'convert', isGeneral: false };
+    return { label: 'FyraConvert', iconKind: 'convert', canonicalAppKey: 'fyraconvert', isGeneral: false };
   }
   if (hasAny(['fyrachron'])) {
-    return { label: 'FyraChron', iconKind: 'chron', isGeneral: false };
+    return { label: 'FyraChron', iconKind: 'chron', canonicalAppKey: 'fyrachron', isGeneral: false };
   }
   if (hasAny(['fyrasheetx'])) {
-    return { label: 'FyraSheetX', iconKind: 'sheet', isGeneral: false };
+    return { label: 'FyraSheetX', iconKind: 'sheet', canonicalAppKey: 'fyrasheetx', isGeneral: false };
   }
   if (hasAny(['fyrax-web', 'home', 'ai 对话', 'ai对话', 'ai 工作台'])) {
-    return { label: 'AI 对话', iconKind: 'ai', isGeneral: false };
+    return { label: 'AI 对话', iconKind: 'ai', canonicalAppKey: 'fyrax-web', isGeneral: false };
   }
-  return { label: primary, iconKind: 'app', isGeneral: false };
+  return { label: primary, iconKind: 'app', canonicalAppKey: rawApp.toLowerCase() || primary.toLowerCase(), isGeneral: false };
+}
+
+function resolveGroupBrandIconUrl(group) {
+  if (!group) return '';
+  if (group.kind === 'general') {
+    return lookupAppIconUrl(['general']);
+  }
+  if (group.kind !== 'app') return '';
+  const keys = [
+    ...(Array.isArray(group.rawAppIds) ? group.rawAppIds : []),
+    group.canonicalAppKey,
+    group.iconKind,
+    ...(group.iconKind === 'ai' ? ['fyrax', 'fyrax-web'] : []),
+    ...(group.iconKind === 'mobile' ? ['fyrax'] : []),
+    group.label
+  ];
+  return lookupAppIconUrl(keys);
 }
 
 function resolveSessionStatus(sess) {
@@ -2940,6 +3065,8 @@ const sessionGroups = computed(() => {
         label: meta.label,
         kind: meta.isGeneral ? 'general' : 'app',
         iconKind: meta.iconKind,
+        canonicalAppKey: meta.canonicalAppKey,
+        rawAppIds: [],
         hideHeader: false,
         projectId: '',
         isGeneral: meta.isGeneral,
@@ -2947,6 +3074,9 @@ const sessionGroups = computed(() => {
         items: []
       };
       appMap.set(key, bucket);
+    }
+    if (sess.appId && !bucket.rawAppIds.includes(sess.appId)) {
+      bucket.rawAppIds.push(sess.appId);
     }
     bucket.items.push(sess);
     const ts = toEpochMs(sess.updatedAt || sess.createdAt);
@@ -2961,6 +3091,7 @@ const sessionGroups = computed(() => {
     })
     .map((bucket) => ({
       ...bucket,
+      brandIconUrl: resolveGroupBrandIconUrl(bucket),
       items: sortSessionItems(bucket.items, sortBy, false)
     }));
 
@@ -3323,14 +3454,28 @@ const normalizedContextScopes = computed(() => {
     const id = String(item.id || '').trim();
     const label = String(item.label || '').trim();
     if (!id || !label) continue;
+    const group = String(item.group || '').trim();
+    const appId = String(item.appId || item.app_id || '').trim();
+    const explicitIcon = safeBrandIconUrl(item.iconUrl || item.icon_url || '');
+    let resolvedIconUrl = explicitIcon || lookupAppIconUrl([appId, id]);
+    if (!resolvedIconUrl && appId) {
+      const meta = resolveAppGroupMeta(appId, label);
+      resolvedIconUrl = lookupAppIconUrl([
+        meta.canonicalAppKey,
+        meta.iconKind,
+        ...(meta.iconKind === 'ai' ? ['fyrax', 'fyrax-web'] : [])
+      ]);
+    }
     out.push({
       id,
       label,
-      group: String(item.group || '').trim(),
-      appId: String(item.appId || item.app_id || '').trim(),
+      group,
+      appId,
       projectKey: String(item.projectKey || item.project_key || '').trim(),
       description: String(item.description || '').trim(),
       badge: String(item.badge || '').trim(),
+      iconUrl: explicitIcon,
+      resolvedIconUrl,
       raw: item
     });
   }
@@ -4929,6 +5074,20 @@ defineExpose({
   color: var(--cb-primary);
 }
 
+.fyra-cb-header-status-icon.has-brand {
+  width: 18px;
+  height: 18px;
+}
+
+.fyra-cb-header-brand-img {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  object-fit: cover;
+  display: block;
+  flex-shrink: 0;
+}
+
 .fyra-cb-header-status-pill {
   display: inline-flex;
   align-items: center;
@@ -5164,6 +5323,29 @@ defineExpose({
   box-shadow: 0 2px 8px rgba(56, 127, 252, 0.1);
 }
 
+.fyra-cb-empty-badge.is-brand {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.fyra-cb-empty-brand-img {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  object-fit: cover;
+  display: block;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+}
+
+.fyra-chatbox.is-dark .fyra-cb-empty-brand-img {
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+}
+
 .fyra-chatbox.is-dark .fyra-cb-empty-badge {
   border-color: rgba(96, 165, 250, 0.32);
   background: linear-gradient(135deg, rgba(56, 127, 252, 0.24), rgba(124, 58, 237, 0.18));
@@ -5392,9 +5574,21 @@ defineExpose({
 }
 
 .fyra-cb-msg-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   font-weight: 700;
   color: var(--cb-text-secondary);
+}
+
+.fyra-cb-msg-brand-img {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  object-fit: cover;
+  display: block;
+  flex-shrink: 0;
 }
 
 .fyra-cb-engine-pill {
@@ -6693,6 +6887,29 @@ defineExpose({
 .fyra-cb-group-icon {
   flex-shrink: 0;
   opacity: 0.85;
+}
+
+.fyra-cb-group-brand-img {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  object-fit: cover;
+  display: block;
+  flex-shrink: 0;
+}
+
+.fyra-cb-scope-brand-img {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  object-fit: cover;
+  display: block;
+  flex-shrink: 0;
+}
+
+.fyra-cb-scope-brand-img.is-trigger {
+  width: 15px;
+  height: 15px;
 }
 
 .fyra-cb-group-icon.is-pin-group {
