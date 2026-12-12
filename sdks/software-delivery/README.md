@@ -35,7 +35,32 @@ if (update.updateAvailable) {
 
 `GET /api/v1/updates/check` 按 `package`、`platform`（`windows` / `linux` / `macos`）、`arch`（`x64` / `arm64`）、`channel`（默认 `stable`，可显式选 `beta`）和 `version`（例如 `1.0.0`）检查。发布中心按语义化版本比较。无更新返回 `{updateAvailable:false}`，有更新返回 `{updateAvailable:true,release}`。接口失败应显示“检查失败”，不能当作“已是最新版”。
 
-客户端仅在用户决定下载时请求 `downloadUrl`。官网读取 `GET /api/v1/catalog` 的 `releases`，下载来源用 `source=website`。下载请求数与安装成功数分开统计。临时存储跳转地址不能持久化。更新说明仅按文本渲染。安装前由宿主核对文件大小、SHA-256（小写十六进制）、SHA-512（Base64）和受信任的发布者签名。SDK 仅查询元数据，不执行下载或安装。
+客户端仅在用户决定下载时请求 `downloadUrl`。官网读取 `GET /api/v1/catalog` 的 `releases`，下载来源用 `source=website`。下载请求数与安装成功数分开统计。临时存储跳转地址不能持久化。更新说明仅按文本渲染。`checkForUpdate` 仅查询元数据；自行下载时核对文件大小、SHA-256（小写十六进制）和 SHA-512（Base64）。
+
+### Node.js / Electron 主进程下载
+
+在主进程中使用 Node.js 20+ 的原生 `fetch`。从应用可信配置读取发布中心、对象存储来源和本地目录，勿让渲染进程直接指定文件路径或下载来源。
+
+```js
+import { downloadUpdate } from "@fyraopen/software-delivery/node";
+
+const controller = new AbortController(); // 用户取消时调用 controller.abort()
+const result = await downloadUpdate({
+  origin: "https://releases.example", package: "fyraxconvert-desktop", version: installedVersion,
+  platform: "windows", arch: "x64", channel: "stable", directory: privateUpdateDirectory,
+  allowedDownloadOrigins: ["https://objects.example"], signal: controller.signal,
+});
+if (result.updateAvailable) {
+  // result.path 为已核验文件的绝对路径，result.release 为本次下载对应的公开版本。
+  await verifyPublisherSignature(result.path); // 宿主提供平台签名校验
+}
+```
+
+`downloadUpdate` 会重新查更，无更新返回 `{updateAvailable:false}`。有更新时，通过 `source=client` 匿名下载，流式核对大小和两种摘要，成功返回 `{updateAvailable:true,release,path}`。只保存文件，不执行安装。请按实际下载的版本展示信息，安装前由宿主校验受信任的发布者签名。
+
+- 发布中心直下可省略 `allowedDownloadOrigins`。RustFS 等签名下载仅允许一次跳转，目标来源须精确列入数组，包括协议、主机和非默认端口。填写实际文件来源（按桶域名访问时须包括桶名），不填路径、查询参数或管理控制台地址。HTTPS 不允许降级为 HTTP；本机开发可用 `http://127.0.0.1:端口`。
+- 使用应用专属且支持硬链接的本地目录。文件校验通过后才以 `release.filename` 原子创建，不覆盖已有文件。重名时由宿主选择其他目录或处理旧文件。失败、取消或校验错误会清理本次临时文件。
+- 默认查更超时 10 秒，文件传输超时 15 分钟。传入 `signal` 时由调用方控制整个操作的取消和超时；取消会抛出 `AbortError`。对象存储签名跳转地址不出现在返回结果或错误消息中。
 
 ## 2. 已登录用户的在线权益
 

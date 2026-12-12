@@ -8,7 +8,8 @@
   "sideEffects": false,
   "engines": { "node": ">=20" },
   "exports": {
-    ".": { "types": "./src/index.d.ts", "import": "./src/index.mjs" }
+    ".": { "types": "./src/index.d.ts", "import": "./src/index.mjs" },
+    "./node": { "types": "./src/node.d.ts", "import": "./src/node.mjs" }
   },
-  "scripts": { "test": "node --test test/updates.test.mjs test/rewards.test.mjs" }
+  "scripts": { "test": "node --test test/updates.test.mjs test/rewards.test.mjs test/download.test.mjs" }
 }

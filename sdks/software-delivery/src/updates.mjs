@@ -32,5 +32,10 @@ export async function checkForUpdate({ origin, package: pkg, platform, arch, cha
       typeof r.notes?.zh !== "string" || typeof r.notes.en !== "string" || !timestamp(r.publishedAt)) {
     throw new TypeError("Invalid or mismatched public release");
   }
-  return { updateAvailable: true, release: r };
+  // Only expose the public contract, even when an upstream adds internal fields.
+  const { id, appKey, version, filename, size, sha256, sha512, publishedAt, downloadUrl } = r;
+  return { updateAvailable: true, release: {
+    id, appKey, package: pkg, platform, arch, channel, version, filename, size, sha256, sha512,
+    notes: { zh: r.notes.zh, en: r.notes.en }, publishedAt, downloadUrl,
+  } };
 }
