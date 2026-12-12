@@ -1,0 +1,14 @@
+{
+  "name": "@fyraopen/software-delivery",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fyra public desktop update checks and authenticated online module benefits.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": { "node": ">=20" },
+  "exports": {
+    ".": { "types": "./src/index.d.ts", "import": "./src/index.mjs" }
+  },
+  "scripts": { "test": "node --test test/updates.test.mjs test/rewards.test.mjs" }
+}
