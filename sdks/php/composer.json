@@ -1,0 +1,20 @@
+{
+  "name": "fyraopen/fyrax-sdk",
+  "description": "Zero-dependency PHP 8.1+ backend integration SDK for FyraBase (OIDC RS256 JWKS, Embed Tickets, Module Sync, Notifications) and FyraHarness Server Mode (Trusted-BFF HMAC v1/v2, MCP Streamable HTTP & OBO Assertion).",
+  "type": "library",
+  "license": "MIT",
+  "require": {
+    "php": ">=8.1",
+    "ext-hash": "*",
+    "ext-json": "*",
+    "ext-openssl": "*"
+  },
+  "autoload": {
+    "psr-4": {
+      "FyraOpen\\FyraxSdk\\": "src/"
+    }
+  },
+  "scripts": {
+    "test": "php tests/verify_php_sdk.php"
+  }
+}

@@ -2,6 +2,8 @@ import { defineCustomElement } from 'vue';
 import aiChatVueCss from '@fyraopen/ai-chat-vue/style.css?inline';
 import FyraAiChatElement from './FyraAiChatElement.ce.vue';
 import type {
+  WidgetApprovalDecisionInput,
+  WidgetApprovalDecisionResult,
   WidgetApprovalRequiredEvent,
   WidgetAttachment,
   WidgetAuthHeadersProvider,
@@ -11,12 +13,18 @@ import type {
   WidgetClientToolOutput,
   WidgetClientToolPolicy,
   WidgetClientToolRequiredEvent,
+  WidgetContextProvider,
   WidgetCustomTransport,
   WidgetErrorEvent,
   WidgetExecutionMode,
+  WidgetForkSessionOptions,
+  WidgetForkSessionResult,
   WidgetImperativeApi,
   WidgetProposal,
   WidgetQuestionRequiredEvent,
+  WidgetQuestionResponseInput,
+  WidgetQuestionResponseResult,
+  WidgetReasoningEffort,
   WidgetSubagentEvent,
   WidgetSuggestedPrompt,
   WidgetTeamTaskUpdatedEvent,
@@ -125,6 +133,32 @@ export class FyraAiChatCustomElement extends BaseFyraAiChatElement {
     const api = this._resolveApi();
     return api?.getSessionId() ?? this.getAttribute('session-id') ?? '';
   }
+
+  async forkSession(
+    sourceSessionIdOrOptions?: string | WidgetForkSessionOptions,
+    options?: WidgetForkSessionOptions,
+  ): Promise<WidgetForkSessionResult | null> {
+    const api = this._resolveApi();
+    return api ? await api.forkSession(sourceSessionIdOrOptions, options) : null;
+  }
+
+  async respondToApproval(
+    approvalId: string,
+    input: WidgetApprovalDecisionInput,
+    runId?: string,
+  ): Promise<WidgetApprovalDecisionResult | null> {
+    const api = this._resolveApi();
+    return api ? await api.respondToApproval(approvalId, input, runId) : null;
+  }
+
+  async respondToQuestion(
+    requestId: string,
+    input: WidgetQuestionResponseInput,
+    runId?: string,
+  ): Promise<WidgetQuestionResponseResult | null> {
+    const api = this._resolveApi();
+    return api ? await api.respondToQuestion(requestId, input, runId) : null;
+  }
 }
 
 /**
@@ -149,6 +183,8 @@ export function autoRegister(tagName: string = DEFAULT_WIDGET_TAG_NAME): string 
 }
 
 export type {
+  WidgetApprovalDecisionInput,
+  WidgetApprovalDecisionResult,
   WidgetApprovalRequiredEvent,
   WidgetAttachment,
   WidgetAuthHeadersProvider,
@@ -158,12 +194,18 @@ export type {
   WidgetClientToolOutput,
   WidgetClientToolPolicy,
   WidgetClientToolRequiredEvent,
+  WidgetContextProvider,
   WidgetCustomTransport,
   WidgetErrorEvent,
   WidgetExecutionMode,
+  WidgetForkSessionOptions,
+  WidgetForkSessionResult,
   WidgetImperativeApi,
   WidgetProposal,
   WidgetQuestionRequiredEvent,
+  WidgetQuestionResponseInput,
+  WidgetQuestionResponseResult,
+  WidgetReasoningEffort,
   WidgetSubagentEvent,
   WidgetSuggestedPrompt,
   WidgetTeamTaskUpdatedEvent,

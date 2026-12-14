@@ -36,9 +36,11 @@ export interface FyraEmbedInitContext {
   ticket: string;
   clientId: string;
   moduleKey: string;
+  appKey?: string;
   tenantId: string;
   tenantCode: string;
   workspaceId: string;
+  projectKey?: string;
   userName?: string;
   theme: FyraMfeTheme;
   accentColor?: string;
@@ -49,6 +51,27 @@ export interface FyraEmbedInitContext {
   surface?: "web" | "desktop" | "mobile";
   mobileMode?: "native" | "dedicated_h5" | "responsive_web" | "desktop_only";
   hostCapabilities?: readonly string[];
+}
+
+export interface FyraMfeNavigatePayload {
+  readonly requestId: string;
+  readonly route: string;
+  readonly moduleKey?: string;
+  readonly query?: Readonly<Record<string, unknown>>;
+  readonly replace?: boolean;
+}
+
+export type FyraMfeNavigateHandler = (
+  payload: FyraMfeNavigatePayload,
+  hostOrigin: string
+) => void | boolean | Record<string, unknown> | Promise<void | boolean | Record<string, unknown>>;
+
+export interface FyraMfeAckPayload {
+  readonly requestId: string;
+  readonly ok: boolean;
+  readonly result?: Record<string, unknown>;
+  readonly code?: string;
+  readonly error?: string;
 }
 
 export interface FyraEmbedBridgeOptions {
@@ -62,6 +85,8 @@ export interface FyraEmbedBridgeOptions {
   onInitContext: (ctx: FyraEmbedInitContext, hostOrigin: string) => void | Promise<void>;
   /** Called whenever the host toggles light/dark theme (`MFE_THEME_CHANGE` or context update). */
   onThemeChange?: (theme: FyraMfeTheme, hostOrigin: string, accentColor?: string) => void;
+  /** Optional Host->Guest SPA navigation handler (`fyra:mfe:navigate`); advertises `spa-navigate` capability. */
+  onNavigate?: FyraMfeNavigateHandler;
   /** Optional handshake timeout in milliseconds (default 10000ms). */
   timeoutMs?: number;
   /** Default RPC action timeout in milliseconds (default 8000ms). */
@@ -75,6 +100,8 @@ export interface FyraEmbedBridgeOptions {
 export interface FyraEmbedBridgeHandle {
   /** Sends `fyra:mfe:ready` + legacy `MFE_READY` to each allowed host origin. */
   sendReady: (meta?: { title?: string; height?: number; capabilities?: string[] }) => void;
+  /** Registers a Host->Guest `fyra:mfe:navigate` handler and advertises `spa-navigate` capability. */
+  onNavigate: (handler: FyraMfeNavigateHandler) => () => void;
   /** Reports content height (clamped 1..4000px) to auto-sizing iframe hosts. */
   reportResize: (height: number) => boolean;
   /** Returns the latest received host context snapshot (if any). */
@@ -134,15 +161,30 @@ function normalizeOrigin(raw: string): string | null {
   }
 }
 
+const MAX_SAFE_THEME_TOKENS = 64;
+const UNSAFE_CSS_TOKEN_VALUE_RE =
+  /(?:url\s*\(|image-set\s*\(|expression\s*\(|javascript\s*:|@import|[;{}<>\\]|[\u0000-\u001f\u007f])/i;
+
 function readSafeThemeTokens(raw: unknown): Record<string, string> | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const out: Record<string, string> = {};
+  let count = 0;
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof v === "string" && /^--fyra-[a-z0-9-]+$/i.test(k) && v.trim().length <= 128) {
-      out[k] = v.trim();
+    if (count >= MAX_SAFE_THEME_TOKENS) break;
+    if (typeof v !== "string") continue;
+    const trimmed = v.trim();
+    if (
+      !/^--fyra-[a-z0-9-]+$/i.test(k) ||
+      trimmed.length === 0 ||
+      trimmed.length > 128 ||
+      UNSAFE_CSS_TOKEN_VALUE_RE.test(trimmed)
+    ) {
+      continue;
     }
+    out[k] = trimmed;
+    count += 1;
   }
-  return Object.keys(out).length > 0 ? out : undefined;
+  return count > 0 ? out : undefined;
 }
 
 function parseContextFields(p: Record<string, unknown>): FyraEmbedInitContext {
@@ -154,9 +196,11 @@ function parseContextFields(p: Record<string, unknown>): FyraEmbedInitContext {
     ticket: typeof p.ticket === "string" ? p.ticket.trim() : "",
     clientId: typeof p.clientId === "string" ? p.clientId : "",
     moduleKey: typeof p.moduleKey === "string" ? p.moduleKey : "",
+    ...(typeof p.appKey === "string" && p.appKey.trim() ? { appKey: p.appKey.trim() } : {}),
     tenantId: typeof p.tenantId === "string" ? p.tenantId : "",
     tenantCode: typeof p.tenantCode === "string" ? p.tenantCode : "",
     workspaceId: typeof p.workspaceId === "string" ? p.workspaceId : "",
+    ...(typeof p.projectKey === "string" && p.projectKey.trim() ? { projectKey: p.projectKey.trim() } : {}),
     ...(typeof p.userName === "string" && p.userName.trim() ? { userName: p.userName.trim() } : {}),
     theme: p.theme === "dark" ? "dark" : "light",
     ...(SAFE_HEX_COLOR_RE.test(rawAccent) ? { accentColor: rawAccent } : {}),
@@ -234,6 +278,8 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
   let lastHandledTicket: string | null = null;
   let requestSeq = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let navigateHandler: FyraMfeNavigateHandler | null =
+    typeof options.onNavigate === "function" ? options.onNavigate : null;
 
   const pendingActions = new Map<
     string,
@@ -300,9 +346,11 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
           ticket: parsed.ticket || prev.ticket,
           clientId: parsed.clientId || prev.clientId,
           moduleKey: parsed.moduleKey || prev.moduleKey,
+          ...(parsed.appKey || prev.appKey ? { appKey: parsed.appKey || prev.appKey } : {}),
           tenantId: parsed.tenantId || prev.tenantId,
           tenantCode: parsed.tenantCode || prev.tenantCode,
           workspaceId: parsed.workspaceId || prev.workspaceId,
+          ...(parsed.projectKey || prev.projectKey ? { projectKey: parsed.projectKey || prev.projectKey } : {}),
           ...(parsed.userName || prev.userName ? { userName: parsed.userName || prev.userName } : {}),
           theme: parsed.theme,
           ...(parsed.accentColor || prev.accentColor
@@ -337,12 +385,24 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
   };
 
   const handleMessage = (event: MessageEvent) => {
-    if (destroyed) return;
+    if (destroyed || typeof window === "undefined") return;
+    const isEmbeddedIframe = Boolean(window.parent && window.parent !== window);
+    const hasMobileBridge = Boolean(
+      (window as unknown as Record<string, unknown>).FyraMobileBridge
+    );
+    // Strictly authenticate message source:
+    // - Inside an iframe: MUST originate from window.parent (blocks sibling iframes / popups)
+    // - Top-level native mobile WebView: ONLY allow event.source === window when FyraMobileBridge is present
+    const sourceAllowed = isEmbeddedIframe
+      ? event.source === window.parent
+      : hasMobileBridge && event.source === window;
+    if (!sourceAllowed) return;
+
     const originAllowed =
       allowedSet.has(event.origin) ||
-      (typeof window !== "undefined" &&
-        event.origin === window.location?.origin &&
-        Boolean((window as unknown as Record<string, unknown>).FyraMobileBridge));
+      (!isEmbeddedIframe &&
+        hasMobileBridge &&
+        event.origin === window.location?.origin);
     if (!originAllowed) return;
 
     const data = event.data as Record<string, unknown> | null;
@@ -404,7 +464,86 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
       return;
     }
 
-    // 5. Cross-app event bus (fyra:mfe:event)
+    // 5. Host -> Guest SPA navigate (fyra:mfe:navigate)
+    if (data.type === "fyra:mfe:navigate" && typeof data.requestId === "string") {
+      const requestId = data.requestId.trim();
+      const route = typeof data.route === "string" ? data.route.trim() : "";
+      if (!requestId) return;
+      activeHostOrigin = event.origin;
+
+      const replyAck = (ack: Omit<FyraMfeAckPayload, "requestId">) => {
+        if (destroyed) return;
+        const resolved = resolvePostTarget();
+        if (!resolved) return;
+        try {
+          resolved.targetWindow.postMessage(
+            {
+              protocol: FYRA_MFE_PROTOCOL,
+              type: "fyra:mfe:ack",
+              instanceId,
+              requestId,
+              ok: ack.ok,
+              ...(ack.result ? { result: ack.result } : {}),
+              ...(ack.code ? { code: ack.code } : {}),
+              ...(ack.error ? { error: ack.error } : {}),
+            },
+            event.origin
+          );
+        } catch {
+          // Ignore postMessage failure if parent closed
+        }
+      };
+
+      if (!route) {
+        replyAck({ ok: false, code: "invalid_route", error: "fyra:mfe:navigate requires a non-empty route." });
+        return;
+      }
+      if (!navigateHandler) {
+        replyAck({
+          ok: false,
+          code: "not_supported",
+          error: "Guest application has not registered an onNavigate handler.",
+        });
+        return;
+      }
+
+      const payload: FyraMfeNavigatePayload = {
+        requestId,
+        route,
+        ...(typeof data.moduleKey === "string" && data.moduleKey.trim()
+          ? { moduleKey: data.moduleKey.trim() }
+          : {}),
+        ...(data.query && typeof data.query === "object" && !Array.isArray(data.query)
+          ? { query: data.query as Record<string, unknown> }
+          : {}),
+        ...(typeof data.replace === "boolean" ? { replace: data.replace } : {}),
+      };
+
+      const handlerRef = navigateHandler;
+      void Promise.resolve()
+        .then(() => handlerRef(payload, event.origin))
+        .then((res) => {
+          if (res === false) {
+            replyAck({ ok: false, code: "navigation_declined", error: "Guest declined navigation." });
+            return;
+          }
+          const resultObj =
+            res && typeof res === "object" && !Array.isArray(res)
+              ? (res as Record<string, unknown>)
+              : { route: payload.route, navigated: true };
+          replyAck({ ok: true, result: resultObj });
+        })
+        .catch((err: unknown) => {
+          replyAck({
+            ok: false,
+            code: "navigation_failed",
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+      return;
+    }
+
+    // 6. Cross-app event bus (fyra:mfe:event)
     if (data.type === "fyra:mfe:event" && typeof data.topic === "string") {
       const topic = data.topic.trim();
       if (!SAFE_TOPIC_RE.test(topic)) return;
@@ -422,9 +561,17 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
     }
   };
 
+  const buildCapabilitiesList = (extra?: string[]): string[] => {
+    const set = new Set<string>(extra || options.capabilities || []);
+    if (navigateHandler) {
+      set.add("spa-navigate");
+    }
+    return Array.from(set).slice(0, 32);
+  };
+
   const sendReady = (meta?: { title?: string; height?: number; capabilities?: string[] }) => {
     if (destroyed) return;
-    const caps = (meta?.capabilities || options.capabilities || []).slice(0, 32);
+    const caps = buildCapabilitiesList(meta?.capabilities);
     // Send canonical ADR-011 fyra:mfe:ready + legacy MFE_READY for dual-host compatibility
     postToHost({
       type: "fyra:mfe:ready",
@@ -443,6 +590,21 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
         }
       }
     }
+  };
+
+  const onNavigate = (handler: FyraMfeNavigateHandler): (() => void) => {
+    navigateHandler = handler;
+    if (embedded && !destroyed) {
+      postToHost({
+        type: "fyra:mfe:ready",
+        capabilities: buildCapabilitiesList(),
+      });
+    }
+    return () => {
+      if (navigateHandler === handler) {
+        navigateHandler = null;
+      }
+    };
   };
 
   const reportResize = (height: number): boolean => {
@@ -540,6 +702,7 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
 
   return {
     sendReady,
+    onNavigate,
     reportResize,
     getContext: () => (latestContext ? { ...latestContext } : null),
     hasHostCapability: (capability: string) =>
@@ -573,12 +736,458 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
       }
       pendingActions.clear();
       topicListeners.clear();
+      navigateHandler = null;
       if (typeof window !== "undefined") {
         window.removeEventListener("message", handleMessage);
       }
     },
     get isEmbedded() {
       return embedded;
+    },
+  };
+}
+
+export interface FyraHostIframeLike {
+  readonly contentWindow: Window | null;
+}
+
+export interface FyraHostReadyPayload {
+  readonly instanceId?: string;
+  readonly title?: string;
+  readonly height?: number;
+  readonly capabilities: readonly string[];
+  readonly legacy: boolean;
+}
+
+export interface FyraHostActionMeta {
+  readonly requestId: string;
+  readonly instanceId?: string;
+  readonly guestOrigin: string;
+}
+
+export interface FyraHostNavigateTarget {
+  readonly route: string;
+  readonly moduleKey?: string;
+  readonly query?: Readonly<Record<string, unknown>>;
+  readonly replace?: boolean;
+}
+
+export type FyraHostContextPayload = Partial<FyraEmbedInitContext> & {
+  readonly theme: FyraMfeTheme;
+};
+
+export interface FyraHostBridgeOptions {
+  /** Target guest iframe element (or getter returning its contentWindow). */
+  iframe: FyraHostIframeLike | (() => Window | null);
+  /**
+   * Explicit allowlist of trusted guest http(s) origins.
+   * Wildcard "*" is strictly rejected to prevent cross-origin token/context leakage.
+   */
+  allowedGuestOrigins: string[];
+  /** Invoked when guest sends `fyra:mfe:ready` or legacy `MFE_READY`. */
+  onReady?: (payload: FyraHostReadyPayload, guestOrigin: string) => void;
+  /** Invoked when guest reports auto-height via `fyra:mfe:resize`. */
+  onResize?: (height: number, guestOrigin: string) => void;
+  /** Invoked when guest sends `fyra:mfe:action`; returned object is sent back in `fyra:mfe:ack`. */
+  onAction?: (
+    action: string,
+    payload: Record<string, unknown>,
+    meta: FyraHostActionMeta
+  ) => Record<string, unknown> | void | Promise<Record<string, unknown> | void>;
+  /** Invoked when guest publishes `fyra:mfe:event`. */
+  onEvent?: (topic: string, payload: unknown, guestOrigin: string) => void;
+  /** Default timeout in milliseconds for `navigate()` acks (default 3000ms). */
+  defaultNavigateTimeoutMs?: number;
+}
+
+export interface FyraHostBridgeHandle {
+  /** Sends canonical `fyra:mfe:context` (and optionally legacy `MFE_INIT_CONTEXT`) to the guest iframe. */
+  sendContext: (
+    ctx: FyraHostContextPayload,
+    options?: { includeLegacyAlias?: boolean }
+  ) => boolean;
+  /** Sends theme/token update (`fyra:mfe:context` + legacy `MFE_THEME_CHANGE`) to the guest iframe. */
+  sendTheme: (
+    theme: FyraMfeTheme,
+    options?: { accentColor?: string; themeTokens?: Readonly<Record<string, string>> }
+  ) => boolean;
+  /** Dispatches `fyra:mfe:navigate` and awaits the guest's `fyra:mfe:ack` (or timeout/error ack). */
+  navigate: (
+    target: FyraHostNavigateTarget,
+    options?: { timeoutMs?: number }
+  ) => Promise<FyraMfeAckPayload>;
+  /** Publishes a cross-app `fyra:mfe:event` to the guest iframe. */
+  emitEvent: (topic: string, payload?: unknown) => boolean;
+  /** Checks whether the guest advertised a capability (e.g. `"spa-navigate"`). */
+  hasGuestCapability: (capability: string) => boolean;
+  /** Returns the latest guest capability list announced via `fyra:mfe:ready`. */
+  getGuestCapabilities: () => readonly string[];
+  /** Detaches event listeners and cancels pending navigation timers cleanly. */
+  destroy: () => void;
+}
+
+/**
+ * Host-shell counterpart of `createFyraEmbedBridge` for `FyraX-Web`, `FyraXCode Studio`,
+ * or any container shell mounting `fyra.mfe.v1` iframes.
+ *
+ * Security invariants:
+ * - Strictly validates BOTH `event.origin` (against `allowedGuestOrigins`, never `"*"`)
+ *   AND `event.source === iframe.contentWindow` on every incoming message.
+ * - Never calls `postMessage(..., "*")`.
+ */
+export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBridgeHandle {
+  const normalizedOrigins = Array.from(
+    new Set(
+      (options.allowedGuestOrigins || [])
+        .map(normalizeOrigin)
+        .filter((o): o is string => Boolean(o))
+    )
+  );
+  if (normalizedOrigins.length === 0) {
+    throw new Error(
+      "createFyraHostBridge requires at least one valid http(s) origin in allowedGuestOrigins (wildcard '*' is forbidden)."
+    );
+  }
+  const allowedSet = new Set(normalizedOrigins);
+  const defaultNavTimeoutMs =
+    typeof options.defaultNavigateTimeoutMs === "number" && options.defaultNavigateTimeoutMs >= 50
+      ? Math.min(30_000, Math.round(options.defaultNavigateTimeoutMs))
+      : 3_000;
+
+  let destroyed = false;
+  let activeGuestOrigin: string | null = null;
+  let guestCapabilities: string[] = [];
+  let navSeq = 0;
+
+  const pendingNavigates = new Map<
+    string,
+    {
+      resolve: (ack: FyraMfeAckPayload) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+
+  const resolveTargetWindow = (): Window | null => {
+    if (typeof options.iframe === "function") {
+      return options.iframe();
+    }
+    return options.iframe?.contentWindow ?? null;
+  };
+
+  const postToGuest = (message: Record<string, unknown>, explicitOrigin?: string): boolean => {
+    if (destroyed) return false;
+    const targetWindow = resolveTargetWindow();
+    if (!targetWindow) return false;
+    const targetOrigins = explicitOrigin
+      ? [explicitOrigin]
+      : activeGuestOrigin
+        ? [activeGuestOrigin]
+        : normalizedOrigins;
+    let delivered = false;
+    for (const origin of targetOrigins) {
+      if (!allowedSet.has(origin)) continue;
+      try {
+        targetWindow.postMessage({ protocol: FYRA_MFE_PROTOCOL, ...message }, origin);
+        delivered = true;
+      } catch {
+        // Ignore cross-origin mismatch before handshake completes
+      }
+    }
+    return delivered;
+  };
+
+  const handleMessage = (event: MessageEvent) => {
+    if (destroyed) return;
+    if (!allowedSet.has(event.origin)) return;
+    const targetWindow = resolveTargetWindow();
+    if (!targetWindow || event.source !== targetWindow) return;
+
+    const data = event.data as Record<string, unknown> | null;
+    if (!data || typeof data !== "object" || data.protocol !== FYRA_MFE_PROTOCOL) return;
+
+    // 1. Guest ready handshake
+    if (data.type === "fyra:mfe:ready" || data.type === "MFE_READY") {
+      activeGuestOrigin = event.origin;
+      const legacy = data.type === "MFE_READY";
+      const caps = Array.isArray(data.capabilities)
+        ? data.capabilities
+            .filter((c): c is string => typeof c === "string" && c.trim().length > 0)
+            .slice(0, 32)
+        : guestCapabilities;
+      if (!legacy) {
+        guestCapabilities = caps;
+      }
+      options.onReady?.(
+        {
+          ...(typeof data.instanceId === "string" ? { instanceId: data.instanceId } : {}),
+          ...(typeof data.title === "string" ? { title: data.title } : {}),
+          ...(typeof data.height === "number" && Number.isFinite(data.height)
+            ? { height: Math.max(1, Math.min(4000, Math.round(data.height))) }
+            : {}),
+          capabilities: [...guestCapabilities],
+          legacy,
+        },
+        event.origin
+      );
+      return;
+    }
+
+    // 2. Auto-height resize
+    if (data.type === "fyra:mfe:resize" && typeof data.height === "number" && Number.isFinite(data.height)) {
+      activeGuestOrigin = event.origin;
+      const clamped = Math.max(1, Math.min(4000, Math.round(data.height)));
+      options.onResize?.(clamped, event.origin);
+      return;
+    }
+
+    // 3. Guest -> Host RPC action
+    if (
+      data.type === "fyra:mfe:action" &&
+      typeof data.requestId === "string" &&
+      typeof data.action === "string"
+    ) {
+      activeGuestOrigin = event.origin;
+      const requestId = data.requestId.trim();
+      const action = data.action.trim();
+      if (!requestId || !action) return;
+      const payload =
+        data.payload && typeof data.payload === "object" && !Array.isArray(data.payload)
+          ? (data.payload as Record<string, unknown>)
+          : {};
+      if (!options.onAction) {
+        postToGuest(
+          {
+            type: "fyra:mfe:ack",
+            requestId,
+            ok: false,
+            code: "not_implemented",
+            error: `Host has not registered a handler for action "${action}".`,
+          },
+          event.origin
+        );
+        return;
+      }
+      const meta: FyraHostActionMeta = {
+        requestId,
+        ...(typeof data.instanceId === "string" ? { instanceId: data.instanceId } : {}),
+        guestOrigin: event.origin,
+      };
+      void Promise.resolve()
+        .then(() => options.onAction!(action, payload, meta))
+        .then((res) => {
+          postToGuest(
+            {
+              type: "fyra:mfe:ack",
+              requestId,
+              ok: true,
+              ...(res && typeof res === "object" && !Array.isArray(res) ? { result: res } : {}),
+            },
+            event.origin
+          );
+        })
+        .catch((err: unknown) => {
+          postToGuest(
+            {
+              type: "fyra:mfe:ack",
+              requestId,
+              ok: false,
+              code: "action_failed",
+              error: err instanceof Error ? err.message : String(err),
+            },
+            event.origin
+          );
+        });
+      return;
+    }
+
+    // 4. Guest -> Host ack (for fyra:mfe:navigate)
+    if (data.type === "fyra:mfe:ack" && typeof data.requestId === "string") {
+      const pending = pendingNavigates.get(data.requestId);
+      if (!pending) return;
+      pendingNavigates.delete(data.requestId);
+      clearTimeout(pending.timer);
+      const ack: FyraMfeAckPayload = {
+        requestId: data.requestId,
+        ok: data.ok !== false,
+        ...(data.result && typeof data.result === "object" && !Array.isArray(data.result)
+          ? { result: data.result as Record<string, unknown> }
+          : {}),
+        ...(typeof data.code === "string" ? { code: data.code } : {}),
+        ...(typeof data.error === "string" ? { error: data.error } : {}),
+      };
+      pending.resolve(ack);
+      return;
+    }
+
+    // 5. Guest -> Host cross-app event
+    if (data.type === "fyra:mfe:event" && typeof data.topic === "string") {
+      const topic = data.topic.trim();
+      if (!SAFE_TOPIC_RE.test(topic)) return;
+      options.onEvent?.(topic, data.payload, event.origin);
+    }
+  };
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("message", handleMessage);
+  }
+
+  return {
+    sendContext(ctx, sendOpts) {
+      const safeTokens = readSafeThemeTokens(ctx.themeTokens);
+      const safeAccent =
+        typeof ctx.accentColor === "string" && SAFE_HEX_COLOR_RE.test(ctx.accentColor.trim())
+          ? ctx.accentColor.trim()
+          : undefined;
+      const canonical = {
+        type: "fyra:mfe:context",
+        ...ctx,
+        theme: ctx.theme === "dark" ? "dark" : "light",
+        ...(safeAccent ? { accentColor: safeAccent } : {}),
+        ...(safeTokens ? { themeTokens: safeTokens } : {}),
+      };
+      const ok = postToGuest(canonical);
+      if (sendOpts?.includeLegacyAlias && ctx.ticket) {
+        postToGuest({
+          type: "MFE_INIT_CONTEXT",
+          payload: {
+            ticket: ctx.ticket,
+            clientId: ctx.clientId ?? "",
+            moduleKey: ctx.moduleKey ?? "",
+            ...(ctx.appKey ? { appKey: ctx.appKey } : {}),
+            tenantId: ctx.tenantId ?? "",
+            tenantCode: ctx.tenantCode ?? "",
+            workspaceId: ctx.workspaceId ?? "",
+            ...(ctx.projectKey ? { projectKey: ctx.projectKey } : {}),
+            theme: ctx.theme === "dark" ? "dark" : "light",
+            ...(safeAccent ? { accentColor: safeAccent } : {}),
+            locale: ctx.locale ?? "zh-CN",
+            verifyEndpoint: ctx.verifyEndpoint ?? "",
+            ...(ctx.platform ? { platform: ctx.platform } : {}),
+            ...(ctx.surface ? { surface: ctx.surface } : {}),
+            ...(ctx.mobileMode ? { mobileMode: ctx.mobileMode } : {}),
+            ...(ctx.hostCapabilities ? { hostCapabilities: ctx.hostCapabilities } : {}),
+          },
+        });
+      }
+      return ok;
+    },
+
+    sendTheme(theme, themeOpts) {
+      const normalizedTheme: FyraMfeTheme = theme === "dark" ? "dark" : "light";
+      const safeAccent =
+        typeof themeOpts?.accentColor === "string" &&
+        SAFE_HEX_COLOR_RE.test(themeOpts.accentColor.trim())
+          ? themeOpts.accentColor.trim()
+          : undefined;
+      const safeTokens = readSafeThemeTokens(themeOpts?.themeTokens);
+      const sentCanonical = postToGuest({
+        type: "fyra:mfe:context",
+        theme: normalizedTheme,
+        ...(safeAccent ? { accentColor: safeAccent } : {}),
+        ...(safeTokens ? { themeTokens: safeTokens } : {}),
+      });
+      const sentLegacy = postToGuest({
+        type: "MFE_THEME_CHANGE",
+        theme: normalizedTheme,
+        ...(safeAccent ? { accentColor: safeAccent } : {}),
+      });
+      return sentCanonical || sentLegacy;
+    },
+
+    navigate(target, navOpts) {
+      const route = String(target?.route || "").trim();
+      navSeq += 1;
+      const requestId = `nav-${Date.now().toString(36)}-${navSeq}`;
+      if (destroyed) {
+        return Promise.resolve({
+          requestId,
+          ok: false,
+          code: "bridge_destroyed",
+          error: "Fyra host bridge has been destroyed.",
+        });
+      }
+      if (!route) {
+        return Promise.resolve({
+          requestId,
+          ok: false,
+          code: "invalid_route",
+          error: "navigate requires a non-empty route.",
+        });
+      }
+      const timeoutMs =
+        typeof navOpts?.timeoutMs === "number" && navOpts.timeoutMs >= 50
+          ? Math.min(30_000, Math.round(navOpts.timeoutMs))
+          : defaultNavTimeoutMs;
+
+      return new Promise((resolve) => {
+        const navTimer = setTimeout(() => {
+          if (pendingNavigates.has(requestId)) {
+            pendingNavigates.delete(requestId);
+            resolve({
+              requestId,
+              ok: false,
+              code: "timeout",
+              error: `Guest did not acknowledge fyra:mfe:navigate within ${timeoutMs}ms.`,
+            });
+          }
+        }, timeoutMs);
+
+        pendingNavigates.set(requestId, { resolve, timer: navTimer });
+        const sent = postToGuest({
+          type: "fyra:mfe:navigate",
+          requestId,
+          route,
+          ...(target.moduleKey?.trim() ? { moduleKey: target.moduleKey.trim() } : {}),
+          ...(target.query ? { query: target.query } : {}),
+          ...(typeof target.replace === "boolean" ? { replace: target.replace } : {}),
+        });
+        if (!sent) {
+          clearTimeout(navTimer);
+          pendingNavigates.delete(requestId);
+          resolve({
+            requestId,
+            ok: false,
+            code: "dispatch_failed",
+            error: "Unable to dispatch fyra:mfe:navigate to guest iframe.",
+          });
+        }
+      });
+    },
+
+    emitEvent(topic, payload) {
+      const clean = topic.trim();
+      if (!SAFE_TOPIC_RE.test(clean)) return false;
+      return postToGuest({
+        type: "fyra:mfe:event",
+        topic: clean,
+        payload: payload ?? null,
+        timestamp: new Date().toISOString(),
+      });
+    },
+
+    hasGuestCapability(capability) {
+      return guestCapabilities.includes(capability);
+    },
+
+    getGuestCapabilities() {
+      return [...guestCapabilities];
+    },
+
+    destroy() {
+      destroyed = true;
+      for (const [requestId, pending] of pendingNavigates) {
+        clearTimeout(pending.timer);
+        pending.resolve({
+          requestId,
+          ok: false,
+          code: "bridge_destroyed",
+          error: "Fyra host bridge destroyed before guest ack.",
+        });
+      }
+      pendingNavigates.clear();
+      if (typeof window !== "undefined") {
+        window.removeEventListener("message", handleMessage);
+      }
     },
   };
 }

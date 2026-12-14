@@ -2323,12 +2323,14 @@ test("FyraBox embed bridge rejects wildcard origins and handles fyra.mfe.v1 hand
 
     listeners[0]({
       origin: "https://evil.example.com",
+      source: fakeParent,
       data: { protocol: FYRA_MFE_PROTOCOL, type: "MFE_INIT_CONTEXT", payload: { ticket: "bad" } },
     });
     assert.equal(receivedCtx, null);
 
     listeners[0]({
       origin: "https://fyra.bimcc.com:8444",
+      source: fakeParent,
       data: {
         protocol: FYRA_MFE_PROTOCOL,
         type: "MFE_INIT_CONTEXT",
@@ -2350,6 +2352,7 @@ test("FyraBox embed bridge rejects wildcard origins and handles fyra.mfe.v1 hand
 
     listeners[0]({
       origin: "https://fyra.bimcc.com:8444",
+      source: fakeParent,
       data: { protocol: FYRA_MFE_PROTOCOL, type: "MFE_THEME_CHANGE", theme: "light" },
     });
     assert.equal(receivedTheme, "light");

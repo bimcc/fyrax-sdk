@@ -51,6 +51,7 @@ export type {
   HarnessQuestionRequiredPayload,
   HarnessQuestionResponseInput,
   HarnessQuestionResponseResult,
+  HarnessReasoningEffort,
   HarnessRequestOptions,
   HarnessRunRequest,
   HarnessSessionDetail,

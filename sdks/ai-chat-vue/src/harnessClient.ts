@@ -120,15 +120,38 @@ export interface HarnessPreset {
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
+export type HarnessReasoningEffort =
+  | 'none'
+  | 'minimal'
+  | 'low'
+  | 'medium'
+  | 'high'
+  | 'xhigh'
+  | 'max'
+  | 'ultra';
+
 export interface HarnessModelDescriptor {
   readonly id: string;
   readonly model: string;
+  readonly source?: string;
+  readonly defaultModel?: string;
   readonly deploymentRef?: string;
   readonly displayName?: string;
+  readonly label?: string;
   readonly provider?: string;
+  readonly providerName?: string;
   readonly billingClass?: string;
+  readonly status?: string;
   readonly available?: boolean;
   readonly isDefault?: boolean;
+  readonly contextWindow?: number;
+  readonly maxOutputTokens?: number;
+  readonly supportsTools?: boolean;
+  readonly supportsVision?: boolean;
+  readonly supportsReasoning?: boolean;
+  readonly reasoningEfforts?: readonly string[];
+  readonly defaultReasoningEffort?: string;
+  readonly sortOrder?: number;
   readonly capabilities?: readonly string[];
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
@@ -137,6 +160,9 @@ export interface HarnessSessionPatch {
   readonly title?: string;
   readonly archived?: boolean;
   readonly pinned?: boolean;
+  readonly workspaceId?: string;
+  readonly workspaceName?: string;
+  readonly scopeKey?: string;
 }
 
 export interface HarnessSessionPatchResult {
@@ -145,6 +171,9 @@ export interface HarnessSessionPatchResult {
   readonly title?: string;
   readonly archived?: boolean;
   readonly pinned?: boolean;
+  readonly workspaceId?: string;
+  readonly workspaceName?: string;
+  readonly scopeKey?: string;
   readonly session?: HarnessSessionSummary;
 }
 
@@ -175,7 +204,12 @@ export interface HarnessSessionSummary {
 export type HarnessExecutionMode = 'auto' | 'fast' | 'agent_runtime';
 
 export interface HarnessForkSessionOptions {
+  readonly newSessionId?: string;
   readonly title?: string;
+  readonly upToMessageCount?: number;
+  readonly workspaceId?: string;
+  readonly workspaceName?: string;
+  readonly scopeKey?: string;
   readonly upToMessageId?: string;
   readonly copyMemorySummary?: boolean;
   readonly appId?: string;
@@ -183,14 +217,25 @@ export interface HarnessForkSessionOptions {
 
 export interface HarnessForkSessionResult {
   readonly ok: boolean;
+  readonly sourceSessionId: string;
   readonly sessionId: string;
   readonly forkedFrom: string;
+  readonly forkedMessageCount?: number;
   readonly title?: string;
   readonly copiedMessages?: number;
+  readonly workspaceId?: string;
+  readonly workspaceName?: string;
+  readonly scopeKey?: string;
   readonly session?: HarnessSessionSummary;
 }
 
-export type HarnessApprovalOutcome = 'allow_once' | 'allow_session' | 'deny' | 'approved' | 'rejected';
+export type HarnessApprovalOutcome =
+  | 'allowed-once'
+  | 'allow_once'
+  | 'rejected'
+  | 'deny'
+  | 'cancelled'
+  | 'cancel';
 
 export interface HarnessApprovalRequiredPayload {
   readonly runId: string;
@@ -308,6 +353,7 @@ export interface HarnessSessionDetail extends HarnessSessionSummary {
 export interface HarnessSessionListFilter {
   readonly appId?: string;
   readonly pageId?: string;
+  readonly workspaceId?: string;
   readonly includeArchived?: boolean;
   readonly archived?: boolean;
   readonly limit?: number;
@@ -377,6 +423,7 @@ export interface HarnessChatRequest {
   readonly agentPresetId?: string;
   readonly model?: string;
   readonly deploymentRef?: string;
+  readonly reasoningEffort?: HarnessReasoningEffort;
   readonly pageId?: string;
   readonly selectedNodeId?: string | null;
   readonly attachments?: readonly ChatAttachment[];
@@ -400,6 +447,7 @@ export interface HarnessRunRequest {
   readonly agentPresetId?: string;
   readonly model?: string;
   readonly deploymentRef?: string;
+  readonly reasoningEffort?: HarnessReasoningEffort;
   readonly pageId?: string;
   readonly baseRevision?: number;
   readonly selectedNodeId?: string | null;
@@ -451,6 +499,14 @@ export type HarnessSseEvent =
       readonly model?: string;
     }
   | { readonly type: 'delta'; readonly delta: string; readonly confirmed: false }
+  | { readonly type: 'reasoning.delta'; readonly delta: string; readonly runId?: string }
+  | {
+      readonly type: 'status';
+      readonly phase?: string;
+      readonly message: string;
+      readonly label: string;
+      readonly runId?: string;
+    }
   | { readonly type: 'tool.status'; readonly phase?: string; readonly label: string }
   | {
       readonly type: 'tool.call';
@@ -587,7 +643,10 @@ export interface HarnessClientOptions {
 export interface HarnessClient {
   readonly baseUrl: string;
   listPresets(appId?: string, options?: HarnessRequestOptions): Promise<HarnessPreset[]>;
-  listModels(options?: HarnessRequestOptions): Promise<HarnessModelDescriptor[]>;
+  listModels(
+    workspaceIdOrOptions?: string | (HarnessRequestOptions & { readonly workspaceId?: string }),
+    options?: HarnessRequestOptions,
+  ): Promise<HarnessModelDescriptor[]>;
   listSessions(
     filter?: HarnessSessionListFilter,
     options?: HarnessRequestOptions,
@@ -923,6 +982,24 @@ const IDEMPOTENCY_KEY_RE = /^[\x21-\x7e]{8,128}$/;
 const PROTO_POLLUTION_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_REFERENCED_SESSIONS = 4;
 const EXECUTION_MODE_SET = new Set<HarnessExecutionMode>(['auto', 'fast', 'agent_runtime']);
+const ALLOWED_APPROVAL_OUTCOMES = new Set<HarnessApprovalOutcome>([
+  'allowed-once',
+  'allow_once',
+  'rejected',
+  'deny',
+  'cancelled',
+  'cancel',
+]);
+
+function validateApprovalOutcomeOrThrow(outcome: HarnessApprovalOutcome): HarnessApprovalOutcome {
+  if (!ALLOWED_APPROVAL_OUTCOMES.has(outcome)) {
+    throw new HarnessClientError(
+      'invalid_request_payload',
+      `invalid_approval_outcome: "${String(outcome)}" must be one of "allowed-once", "allow_once", "rejected", "deny", "cancelled", or "cancel".`,
+    );
+  }
+  return outcome;
+}
 
 function serializeReferencedSessionIdsOrThrow(
   ids?: readonly string[],
@@ -1438,6 +1515,28 @@ function parseSseFrameBlock(block: string): HarnessSseEvent | null {
         confirmed: false as const,
       });
 
+    case 'reasoning.delta': {
+      const runId = readString(payload, 'run_id', 'runId');
+      return Object.freeze({
+        type: 'reasoning.delta' as const,
+        delta: readRawString(payload, 'delta', 'text', 'content'),
+        ...(runId ? { runId } : {}),
+      });
+    }
+
+    case 'status': {
+      const runId = readString(payload, 'run_id', 'runId');
+      const phase = readString(payload, 'phase');
+      const label = readString(payload, 'message', 'label', 'status') || '处理中…';
+      return Object.freeze({
+        type: 'status' as const,
+        ...(runId ? { runId } : {}),
+        ...(phase ? { phase } : {}),
+        message: label,
+        label,
+      });
+    }
+
     case 'tool.status':
       return Object.freeze({
         type: 'tool.status' as const,
@@ -1725,6 +1824,7 @@ function parseSseFrameBlock(block: string): HarnessSseEvent | null {
     }
 
     case 'run.completed':
+    case 'message.done':
     case 'completed':
     case 'done': {
       const runId = readString(payload, 'run_id', 'runId');
@@ -1890,12 +1990,16 @@ async function parseErrorMessage(response: Response): Promise<string> {
     try {
       const parsed: unknown = JSON.parse(text);
       if (isRecord(parsed)) {
-        if (isRecord(parsed.error)) {
-          const msg = readString(parsed.error, 'message');
-          if (msg) return msg;
-        }
-        const msg = readString(parsed, 'message', 'error');
+        const nestedError = isRecord(parsed.error) ? parsed.error : undefined;
+        const msg =
+          (nestedError ? readString(nestedError, 'message', 'error') : '') ||
+          readString(parsed, 'message', 'error');
+        const code =
+          (nestedError ? readString(nestedError, 'code') : '') ||
+          readString(parsed, 'code');
+        if (msg && code) return `${code}: ${msg}`;
         if (msg) return msg;
+        if (code) return code;
       }
     } catch {
       // plain text fallback
@@ -1928,15 +2032,23 @@ function normalizePreset(raw: unknown): HarnessPreset | null {
   });
 }
 
-function normalizeModelDescriptor(raw: unknown): HarnessModelDescriptor | null {
+function normalizeModelDescriptor(
+  raw: unknown,
+  catalogMeta?: { readonly source?: string; readonly defaultModel?: string },
+): HarnessModelDescriptor | null {
   if (!isRecord(raw)) return null;
   const id = readString(raw, 'id', 'model', 'deployment_ref', 'deploymentRef');
   const model = readString(raw, 'model', 'id', 'deployment_ref', 'deploymentRef');
   if (!id && !model) return null;
   const deploymentRef = readString(raw, 'deployment_ref', 'deploymentRef');
+  const label = readString(raw, 'label', 'display_name', 'displayName', 'name');
   const displayName = readString(raw, 'display_name', 'displayName', 'label', 'name');
   const provider = readString(raw, 'provider', 'vendor');
+  const providerName = readString(raw, 'provider_name', 'providerName');
   const billingClass = readString(raw, 'billing_class', 'billingClass');
+  const status = readString(raw, 'status');
+  const source = readString(raw, 'source') || catalogMeta?.source || '';
+  const defaultModel = readString(raw, 'default_model', 'defaultModel') || catalogMeta?.defaultModel || '';
   const available = typeof raw.available === 'boolean' ? raw.available : undefined;
   const isDefault =
     typeof raw.is_default === 'boolean'
@@ -1944,18 +2056,76 @@ function normalizeModelDescriptor(raw: unknown): HarnessModelDescriptor | null {
       : typeof raw.isDefault === 'boolean'
         ? raw.isDefault
         : undefined;
+  const contextWindow =
+    typeof raw.context_window === 'number'
+      ? raw.context_window
+      : typeof raw.contextWindow === 'number'
+        ? raw.contextWindow
+        : undefined;
+  const maxOutputTokens =
+    typeof raw.max_output_tokens === 'number'
+      ? raw.max_output_tokens
+      : typeof raw.maxOutputTokens === 'number'
+        ? raw.maxOutputTokens
+        : undefined;
+  const supportsTools =
+    typeof raw.supports_tools === 'boolean'
+      ? raw.supports_tools
+      : typeof raw.supportsTools === 'boolean'
+        ? raw.supportsTools
+        : undefined;
+  const supportsVision =
+    typeof raw.supports_vision === 'boolean'
+      ? raw.supports_vision
+      : typeof raw.supportsVision === 'boolean'
+        ? raw.supportsVision
+        : undefined;
+  const supportsReasoning =
+    typeof raw.supports_reasoning === 'boolean'
+      ? raw.supports_reasoning
+      : typeof raw.supportsReasoning === 'boolean'
+        ? raw.supportsReasoning
+        : undefined;
+  const rawEfforts = Array.isArray(raw.reasoning_efforts)
+    ? raw.reasoning_efforts
+    : Array.isArray(raw.reasoningEfforts)
+      ? raw.reasoningEfforts
+      : undefined;
+  const reasoningEfforts = rawEfforts
+    ? rawEfforts.map((e) => String(e).trim()).filter(Boolean)
+    : undefined;
+  const defaultReasoningEffort = readString(raw, 'default_reasoning_effort', 'defaultReasoningEffort');
+  const sortOrder =
+    typeof raw.sort_order === 'number'
+      ? raw.sort_order
+      : typeof raw.sortOrder === 'number'
+        ? raw.sortOrder
+        : undefined;
   const capabilities = Array.isArray(raw.capabilities)
     ? raw.capabilities.map((c) => String(c)).filter(Boolean)
     : undefined;
   return Object.freeze({
     id: id || model,
     model: model || id,
+    ...(source ? { source } : {}),
+    ...(defaultModel ? { defaultModel } : {}),
     ...(deploymentRef ? { deploymentRef } : {}),
     ...(displayName ? { displayName } : {}),
+    ...(label ? { label } : {}),
     ...(provider ? { provider } : {}),
+    ...(providerName ? { providerName } : {}),
     ...(billingClass ? { billingClass } : {}),
+    ...(status ? { status } : {}),
     ...(available !== undefined ? { available } : {}),
     ...(isDefault !== undefined ? { isDefault } : {}),
+    ...(contextWindow !== undefined ? { contextWindow } : {}),
+    ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
+    ...(supportsTools !== undefined ? { supportsTools } : {}),
+    ...(supportsVision !== undefined ? { supportsVision } : {}),
+    ...(supportsReasoning !== undefined ? { supportsReasoning } : {}),
+    ...(reasoningEfforts ? { reasoningEfforts: Object.freeze(reasoningEfforts) } : {}),
+    ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
+    ...(sortOrder !== undefined ? { sortOrder } : {}),
     ...(capabilities ? { capabilities: Object.freeze(capabilities) } : {}),
     ...(isRecord(raw.metadata) ? { metadata: Object.freeze({ ...raw.metadata }) } : {}),
   });
@@ -2147,11 +2317,21 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
     },
 
     async listModels(
-      requestOptions: HarnessRequestOptions = {},
+      workspaceIdOrOptions:
+        | string
+        | (HarnessRequestOptions & { readonly workspaceId?: string }) = {},
+      optionsArg?: HarnessRequestOptions,
     ): Promise<HarnessModelDescriptor[]> {
+      const workspaceId =
+        typeof workspaceIdOrOptions === 'string'
+          ? workspaceIdOrOptions.trim()
+          : (workspaceIdOrOptions.workspaceId?.trim() ?? '');
+      const requestOptions: HarnessRequestOptions =
+        typeof workspaceIdOrOptions === 'string' ? (optionsArg ?? {}) : workspaceIdOrOptions;
       const fetchFn = getFetch();
       const headers = await resolveHeaders(requestOptions.headers, { Accept: 'application/json' });
-      const response = await fetchFn(`${baseUrl}/models`, {
+      const qs = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : '';
+      const response = await fetchFn(`${baseUrl}/models${qs}`, {
         method: 'GET',
         credentials,
         signal: requestOptions.signal,
@@ -2162,6 +2342,12 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
         throw new HarnessClientError('http_error', `listModels failed: ${msg}`, response.status);
       }
       const payload: unknown = await response.json();
+      const catalogMeta = isRecord(payload)
+        ? {
+            source: readString(payload, 'source') || undefined,
+            defaultModel: readString(payload, 'default_model', 'defaultModel') || undefined,
+          }
+        : undefined;
       const rawList = Array.isArray(payload)
         ? payload
         : isRecord(payload)
@@ -2174,7 +2360,7 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
                 : []
           : [];
       return rawList
-        .map(normalizeModelDescriptor)
+        .map((item) => normalizeModelDescriptor(item, catalogMeta))
         .filter((item): item is HarnessModelDescriptor => item !== null);
     },
 
@@ -2187,6 +2373,7 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
       const params = new URLSearchParams();
       if (filter.appId) params.set('app_id', filter.appId.trim());
       if (filter.pageId) params.set('page_id', filter.pageId.trim());
+      if (filter.workspaceId) params.set('workspace_id', filter.workspaceId.trim());
       if (filter.includeArchived !== undefined) {
         params.set('include_archived', filter.includeArchived ? 'true' : 'false');
       }
@@ -2279,10 +2466,13 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
       if (patch.title !== undefined) body.title = patch.title;
       if (patch.archived !== undefined) body.archived = patch.archived;
       if (patch.pinned !== undefined) body.pinned = patch.pinned;
+      if (patch.workspaceId !== undefined) body.workspace_id = patch.workspaceId;
+      if (patch.workspaceName !== undefined) body.workspace_name = patch.workspaceName;
+      if (patch.scopeKey !== undefined) body.scope_key = patch.scopeKey;
       if (Object.keys(body).length === 0) {
         throw new HarnessClientError(
           'invalid_request_payload',
-          'patchSession requires at least one of title, archived, or pinned.',
+          'patchSession requires at least one of title, archived, pinned, workspaceId, workspaceName, or scopeKey.',
         );
       }
       const headers = await resolveHeaders(requestOptions.headers, {
@@ -2317,12 +2507,24 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
           : typeof patch.pinned === 'boolean'
             ? patch.pinned
             : undefined;
+      const workspaceId =
+        readString(rec, 'workspace_id', 'workspaceId') ||
+        (typeof patch.workspaceId === 'string' ? patch.workspaceId : undefined);
+      const workspaceName =
+        readString(rec, 'workspace_name', 'workspaceName') ||
+        (typeof patch.workspaceName === 'string' ? patch.workspaceName : undefined);
+      const scopeKey =
+        readString(rec, 'scope_key', 'scopeKey') ||
+        (typeof patch.scopeKey === 'string' ? patch.scopeKey : undefined);
       return Object.freeze({
         ok: rec.ok !== false,
         sessionId: readString(rec, 'session_id', 'sessionId') || sid,
         ...(title !== undefined ? { title } : {}),
         ...(archived !== undefined ? { archived } : {}),
         ...(pinned !== undefined ? { pinned } : {}),
+        ...(workspaceId !== undefined ? { workspaceId } : {}),
+        ...(workspaceName !== undefined ? { workspaceName } : {}),
+        ...(scopeKey !== undefined ? { scopeKey } : {}),
         ...(summary ? { session: summary } : {}),
       });
     },
@@ -2348,7 +2550,22 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
         ...(forkOptions.appId?.trim() ? { 'X-Fyra-App-Id': forkOptions.appId.trim() } : {}),
       });
       const body: Record<string, unknown> = {
+        ...(forkOptions.newSessionId?.trim()
+          ? { new_session_id: forkOptions.newSessionId.trim() }
+          : {}),
         ...(forkOptions.title?.trim() ? { title: forkOptions.title.trim() } : {}),
+        ...(typeof forkOptions.upToMessageCount === 'number' &&
+        Number.isInteger(forkOptions.upToMessageCount) &&
+        forkOptions.upToMessageCount > 0
+          ? { up_to_message_count: forkOptions.upToMessageCount }
+          : {}),
+        ...(forkOptions.workspaceId?.trim()
+          ? { workspace_id: forkOptions.workspaceId.trim() }
+          : {}),
+        ...(forkOptions.workspaceName?.trim()
+          ? { workspace_name: forkOptions.workspaceName.trim() }
+          : {}),
+        ...(forkOptions.scopeKey?.trim() ? { scope_key: forkOptions.scopeKey.trim() } : {}),
         ...(forkOptions.upToMessageId?.trim()
           ? { up_to_message_id: forkOptions.upToMessageId.trim() }
           : {}),
@@ -2371,21 +2588,39 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
       const payload: unknown = await response.json().catch(() => ({}));
       const rec = isRecord(payload) ? payload : {};
       const sessionId = readString(rec, 'session_id', 'sessionId');
-      const forkedFrom = readString(rec, 'forked_from', 'forkedFrom') || sid;
+      const sourceSessionId =
+        readString(rec, 'source_session_id', 'sourceSessionId', 'forked_from', 'forkedFrom') || sid;
+      const forkedFrom =
+        readString(rec, 'forked_from', 'forkedFrom', 'source_session_id', 'sourceSessionId') || sid;
       const title = readString(rec, 'title');
-      const copiedMessages =
-        typeof rec.copied_messages === 'number'
-          ? rec.copied_messages
-          : typeof rec.copiedMessages === 'number'
-            ? rec.copiedMessages
-            : undefined;
+      const forkedMessageCount =
+        typeof rec.forked_message_count === 'number'
+          ? rec.forked_message_count
+          : typeof rec.forkedMessageCount === 'number'
+            ? rec.forkedMessageCount
+            : typeof rec.copied_messages === 'number'
+              ? rec.copied_messages
+              : typeof rec.copiedMessages === 'number'
+                ? rec.copiedMessages
+                : undefined;
       const summary = normalizeSessionSummary(rec.summary ?? rec.session);
+      const workspaceId =
+        readString(rec, 'workspace_id', 'workspaceId') || summary?.projectId || '';
+      const workspaceName =
+        readString(rec, 'workspace_name', 'workspaceName') || summary?.projectName || '';
+      const scopeKey = readString(rec, 'scope_key', 'scopeKey') || summary?.scopeKey || '';
       return Object.freeze({
         ok: rec.ok !== false,
+        sourceSessionId,
         sessionId,
         forkedFrom,
         ...(title ? { title } : {}),
-        ...(copiedMessages !== undefined ? { copiedMessages } : {}),
+        ...(forkedMessageCount !== undefined
+          ? { forkedMessageCount, copiedMessages: forkedMessageCount }
+          : {}),
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(workspaceName ? { workspaceName } : {}),
+        ...(scopeKey ? { scopeKey } : {}),
         ...(summary ? { session: summary } : {}),
       });
     },
@@ -2449,6 +2684,9 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
               deployment_ref: request.deploymentRef.trim(),
               deploymentRef: request.deploymentRef.trim(),
             }
+          : {}),
+        ...(request.reasoningEffort?.trim()
+          ? { reasoning_effort: request.reasoningEffort.trim() }
           : {}),
         ...(request.pageId ? { page_id: request.pageId } : {}),
         ...(request.selectedNodeId ? { selected_node_id: request.selectedNodeId } : {}),
@@ -2560,6 +2798,9 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
               deploymentRef: request.deploymentRef.trim(),
             }
           : {}),
+        ...(request.reasoningEffort?.trim()
+          ? { reasoning_effort: request.reasoningEffort.trim() }
+          : {}),
         ...(request.pageId ? { page_id: request.pageId } : {}),
         ...(typeof request.baseRevision === 'number' ? { base_revision: request.baseRevision } : {}),
         ...(request.selectedNodeId ? { selected_node_id: request.selectedNodeId } : {}),
@@ -2661,8 +2902,9 @@ export function createHarnessClient(options: HarnessClientOptions = {}): Harness
         'Content-Type': 'application/json',
         Accept: 'application/json',
       });
+      const outcome = validateApprovalOutcomeOrThrow(input.outcome);
       const body: Record<string, unknown> = {
-        outcome: input.outcome,
+        outcome,
         ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
         ...(input.sessionId?.trim() ? { session_id: input.sessionId.trim() } : {}),
       };

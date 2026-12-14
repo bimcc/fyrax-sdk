@@ -310,6 +310,9 @@ async function handleHarnessProxy(req, res, urlObj) {
     ...signedHeaders,
     ...(outgoingBody ? { 'Content-Type': 'application/json' } : {}),
     ...(req.headers['x-fyra-app-id'] ? { 'X-Fyra-App-Id': String(req.headers['x-fyra-app-id']) } : {}),
+    ...(req.headers['idempotency-key'] ? { 'Idempotency-Key': String(req.headers['idempotency-key']) } : {}),
+    ...(req.headers['x-fyra-data-class'] ? { 'X-Fyra-Data-Class': String(req.headers['x-fyra-data-class']) } : {}),
+    ...(req.headers['x-fyra-scope-key'] ? { 'X-Fyra-Scope-Key': String(req.headers['x-fyra-scope-key']) } : {}),
   };
 
   try {

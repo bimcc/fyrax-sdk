@@ -4,6 +4,7 @@ import type {
   HarnessApplicationDescriptor,
   HarnessApprovalDecisionInput,
   HarnessApprovalDecisionResponse,
+  HarnessApprovalOutcome,
   HarnessApprovalRequiredPayload,
   HarnessAttachment,
   HarnessAuthHeadersProvider,
@@ -18,12 +19,17 @@ import type {
   HarnessControllerState,
   HarnessCredentialsMode,
   HarnessDeleteSessionResponse,
+  HarnessDeleteToolOptions,
+  HarnessDeleteToolResponse,
+  HarnessDiscoverMcpToolsInput,
+  HarnessDiscoverMcpToolsResponse,
   HarnessDualTrackTelemetry,
   HarnessExecutionMode,
   HarnessFetchLike,
   HarnessForkSessionOptions,
   HarnessForkSessionResult,
   HarnessHealthResponse,
+  HarnessListModelsOptions,
   HarnessModelDescriptor,
   HarnessPatchSessionInput,
   HarnessPatchSessionResponse,
@@ -38,6 +44,8 @@ import type {
   HarnessQuestionRequiredPayload,
   HarnessQuestionResponseInput,
   HarnessQuestionResponseResult,
+  HarnessRegisterToolInput,
+  HarnessRegisterToolResponse,
   HarnessRenameSessionResponse,
   HarnessRequestOptions,
   HarnessScopeContext,
@@ -49,6 +57,7 @@ import type {
   HarnessSessionMessage,
   HarnessSessionSummary,
   HarnessSseEvent,
+  HarnessStatusEventPayload,
   HarnessSubagentEventPayload,
   HarnessSyncPullOptions,
   HarnessSyncPullResult,
@@ -66,6 +75,7 @@ import type {
   SubmitToolOutputsParams,
   TrustedBffCanonicalPayload,
   TrustedBffHeaders,
+  TrustedBffSignatureVersion,
 } from './types.js'
 
 export type {
@@ -92,12 +102,17 @@ export type {
   HarnessControllerState,
   HarnessCredentialsMode,
   HarnessDeleteSessionResponse,
+  HarnessDeleteToolOptions,
+  HarnessDeleteToolResponse,
+  HarnessDiscoverMcpToolsInput,
+  HarnessDiscoverMcpToolsResponse,
   HarnessDualTrackTelemetry,
   HarnessExecutionMode,
   HarnessFetchLike,
   HarnessForkSessionOptions,
   HarnessForkSessionResult,
   HarnessHealthResponse,
+  HarnessListModelsOptions,
   HarnessModelDescriptor,
   HarnessPatchSessionInput,
   HarnessPatchSessionResponse,
@@ -118,6 +133,9 @@ export type {
   HarnessQuestionRequiredPayload,
   HarnessQuestionResponseInput,
   HarnessQuestionResponseResult,
+  HarnessReasoningEffort,
+  HarnessRegisterToolInput,
+  HarnessRegisterToolResponse,
   HarnessRenameSessionResponse,
   HarnessRequestOptions,
   HarnessScopeContext,
@@ -129,6 +147,7 @@ export type {
   HarnessSessionMessage,
   HarnessSessionSummary,
   HarnessSseEvent,
+  HarnessStatusEventPayload,
   HarnessStorageTelemetry,
   HarnessSubagentEventPayload,
   HarnessSyncedSession,
@@ -142,6 +161,7 @@ export type {
   HarnessTeamTaskUpdatedPayload,
   HarnessToolDescriptor,
   HarnessToolMode,
+  HarnessToolScope,
   HarnessToolTrace,
   HarnessWebClient,
   HarnessWebClientOptions,
@@ -152,6 +172,7 @@ export type {
   SubmitToolOutputsParams,
   TrustedBffCanonicalPayload,
   TrustedBffHeaders,
+  TrustedBffSignatureVersion,
 } from './types.js'
 
 /**
@@ -282,6 +303,23 @@ const PROTOTYPE_POLLUTION_KEYS = new Set<string>(['__proto__', 'constructor', 'p
 const SAFE_SESSION_REF_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const MAX_REFERENCED_SESSIONS = 4
 const EXECUTION_MODES = new Set<HarnessExecutionMode>(['auto', 'fast', 'agent_runtime'])
+const ALLOWED_APPROVAL_OUTCOMES = new Set<HarnessApprovalOutcome>([
+  'allowed-once',
+  'allow_once',
+  'rejected',
+  'deny',
+  'cancelled',
+  'cancel',
+])
+
+function validateApprovalOutcome(outcome: HarnessApprovalOutcome): HarnessApprovalOutcome {
+  if (!ALLOWED_APPROVAL_OUTCOMES.has(outcome)) {
+    throw new Error(
+      `invalid_approval_outcome: "${String(outcome)}" must be one of "allowed-once", "allow_once", "rejected", "deny", "cancelled", or "cancel".`,
+    )
+  }
+  return outcome
+}
 
 function validateAndSerializeReferencedSessions(
   ids?: readonly string[],
@@ -971,9 +1009,33 @@ export function assertSafeBrowserHeaders(headers?: Readonly<Record<string, strin
   }
 }
 
+const SAFE_TRUSTED_BFF_ROLE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/
+const MAX_TRUSTED_BFF_ROLES = 16
+
+/**
+ * Normalize role list into deterministic sanitized, deduplicated, capped (<=16),
+ * lexicographically sorted comma-joined string for `HARNESS_AUTH_MODE=trusted-bff` v2 signing.
+ */
+export function normalizeTrustedBffRoles(roles?: readonly string[] | string): string {
+  const parts = typeof roles === 'string'
+    ? roles.split(',')
+    : (Array.isArray(roles) ? roles.flatMap(entry => String(entry ?? '').split(',')) : [])
+  const unique: string[] = []
+  const seen = new Set<string>()
+  for (const raw of parts) {
+    if (unique.length >= MAX_TRUSTED_BFF_ROLES) break
+    const clean = String(raw ?? '').trim()
+    if (clean.length === 0 || !SAFE_TRUSTED_BFF_ROLE_RE.test(clean) || seen.has(clean)) continue
+    seen.add(clean)
+    unique.push(clean)
+  }
+  return unique.sort().join(',')
+}
+
 /**
  * Build the deterministic canonical string for `HARNESS_AUTH_MODE=trusted-bff`:
- *   `${timestamp}.${tenant}.${actor}.${METHOD}.${pathname}`
+ * - v1 (default): `${timestamp}.${tenant}.${actor}.${METHOD}.${pathname}`
+ * - v2:           `${timestamp}.${tenant}.${actor}.${normalizedRoles}.${METHOD}.${pathname}`
  */
 export function buildTrustedBffCanonicalPayload(
   input: Omit<SignTrustedBffHeadersInput, 'secret'>,
@@ -985,20 +1047,35 @@ export function buildTrustedBffCanonicalPayload(
   const tenant = String(input.tenant ?? '').trim() || 'default'
   const method = String(input.method ?? 'GET').trim().toUpperCase() || 'GET'
   const rawPath = String(input.pathname ?? '/').trim()
-  const pathOnly = rawPath.split('?')[0]?.split('#')[0] ?? '/'
-  const pathname = pathOnly.startsWith('/') ? pathOnly : `/${pathOnly}`
+  const pathOnly = rawPath.split('?')[0]?.split('#')[0]?.trim() ?? '/'
+  const withLeadingSlash = pathOnly.length === 0
+    ? '/'
+    : (pathOnly.startsWith('/') ? pathOnly : `/${pathOnly}`)
+  const pathname = withLeadingSlash.replace(/\/+$/, '') || '/'
   const timestamp =
     input.timestamp !== undefined && String(input.timestamp).trim().length > 0
       ? String(input.timestamp).trim()
       : String(Math.floor(Date.now() / 1000))
+  const signatureVersion: TrustedBffSignatureVersion = input.signatureVersion === 'v2' ? 'v2' : 'v1'
+  const keyId = typeof input.keyId === 'string' && input.keyId.trim().length > 0
+    ? input.keyId.trim()
+    : undefined
+  const normalizedRoles = normalizeTrustedBffRoles(input.roles)
+
+  const canonical = signatureVersion === 'v2'
+    ? `${timestamp}.${tenant}.${actor}.${normalizedRoles}.${method}.${pathname}`
+    : `${timestamp}.${tenant}.${actor}.${method}.${pathname}`
 
   return {
-    canonical: `${timestamp}.${tenant}.${actor}.${method}.${pathname}`,
+    canonical,
     actor,
     tenant,
     method,
     pathname,
     timestamp,
+    signatureVersion,
+    ...(signatureVersion === 'v2' || normalizedRoles.length > 0 ? { normalizedRoles } : {}),
+    ...(keyId ? { keyId } : {}),
   }
 }
 
@@ -1040,6 +1117,11 @@ export async function signTrustedBffHeaders(
     'X-Fyra-Tenant': built.tenant,
     'X-Fyra-Timestamp': built.timestamp,
     'X-Fyra-Signature': `sha256=${hex}`,
+    ...(built.keyId ? { 'X-Fyra-Key-Id': built.keyId } : {}),
+    ...(built.signatureVersion === 'v2' ? { 'X-Fyra-Signature-Version': 'v2' as const } : {}),
+    ...(built.normalizedRoles && built.normalizedRoles.length > 0
+      ? { 'X-Fyra-Roles': built.normalizedRoles }
+      : {}),
   }
 }
 
@@ -1342,10 +1424,14 @@ function normalizeSessionDetail(raw: unknown): HarnessSessionDetail | undefined 
       const attachments = Array.isArray(entry.attachments)
         ? (entry.attachments.filter(isRecord) as unknown as HarnessAttachment[])
         : undefined
+      const reasoningContent = typeof entry.reasoning_content === 'string'
+        ? entry.reasoning_content
+        : (typeof entry.reasoningContent === 'string' ? entry.reasoningContent : undefined)
       return {
         id: readStringField(entry, 'id') ?? `m-${idx + 1}`,
         role,
         content: typeof entry.content === 'string' ? entry.content : '',
+        ...(reasoningContent ? { reasoning_content: reasoningContent, reasoningContent } : {}),
         created_at: readStringField(entry, 'created_at') ?? new Date().toISOString(),
         ...(kind ? { kind } : {}),
         ...(attachments && attachments.length > 0 ? { attachments } : {}),
@@ -1361,6 +1447,9 @@ function normalizeSessionDetail(raw: unknown): HarnessSessionDetail | undefined 
   const agentPresetId = readStringField(raw, 'agent_preset_id', 'agentPresetId')
   const archived = typeof raw.archived === 'boolean' ? raw.archived : undefined
   const pinned = typeof raw.pinned === 'boolean' ? raw.pinned : undefined
+  const workspaceId = readStringField(raw, 'workspace_id', 'workspaceId')
+  const workspaceName = readStringField(raw, 'workspace_name', 'workspaceName')
+  const scopeKey = readStringField(raw, 'scope_key', 'scopeKey')
   const forkedFrom = readStringField(raw, 'forked_from', 'forkedFrom')
   return {
     session_id: sessionId,
@@ -1370,6 +1459,9 @@ function normalizeSessionDetail(raw: unknown): HarnessSessionDetail | undefined 
     title: typeof raw.title === 'string' ? raw.title : sessionId,
     ...(archived !== undefined ? { archived } : {}),
     ...(pinned !== undefined ? { pinned } : {}),
+    ...(workspaceId ? { workspace_id: workspaceId, workspaceId } : {}),
+    ...(workspaceName ? { workspace_name: workspaceName, workspaceName } : {}),
+    ...(scopeKey ? { scope_key: scopeKey, scopeKey } : {}),
     ...(forkedFrom ? { forked_from: forkedFrom, forkedFrom } : {}),
     messages,
     memory_summary_zh: typeof raw.memory_summary_zh === 'string' ? raw.memory_summary_zh : '',
@@ -1384,10 +1476,14 @@ async function readErrorMessage(response: Response): Promise<string> {
   try {
     const body: unknown = await response.json()
     if (isRecord(body)) {
-      const msg = readStringField(body, 'error', 'message')
-      const code = readStringField(body, 'code')
+      const nestedError = isRecord(body.error) ? body.error : undefined
+      const msg = (nestedError ? readStringField(nestedError, 'message', 'error') : undefined)
+        ?? readStringField(body, 'message', 'error')
+      const code = (nestedError ? readStringField(nestedError, 'code') : undefined)
+        ?? readStringField(body, 'code')
       if (msg && code) return `${code}: ${msg}`
       if (msg) return msg
+      if (code) return code
     }
   } catch {
     // Fall back to HTTP status text.
@@ -1412,6 +1508,7 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
   const defaultUserId = options.userId?.trim() || undefined
   const defaultModel = options.model?.trim() || undefined
   const defaultDeploymentRef = options.deploymentRef?.trim() || undefined
+  const defaultReasoningEffort = options.reasoningEffort?.trim() || undefined
   const baseHeaders: Readonly<Record<string, string>> = options.headers ? { ...options.headers } : {}
   const baseAuthHeaders: Readonly<Record<string, string>> = options.authHeaders ? { ...options.authHeaders } : {}
   const getAuthHeaders: HarnessAuthHeadersProvider | undefined = options.getAuthHeaders
@@ -1546,6 +1643,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
     readonly signal?: AbortSignal
     readonly onEvent?: (event: HarnessSseEvent) => void
     readonly onDelta?: (delta: string) => void
+    readonly onReasoningDelta?: (delta: string) => void
+    readonly onStatus?: (status: HarnessStatusEventPayload) => void
     readonly onToolCall?: (trace: HarnessToolTrace) => void
     readonly onToolResult?: (trace: HarnessToolTrace) => void
     readonly onProposal?: (proposal: HarnessProposal) => void
@@ -1584,6 +1683,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       : undefined
     let accumulatedText = ''
     let doneReplyText = ''
+    let accumulatedReasoning = ''
+    let doneReasoningText = ''
     let cancelled = Boolean(opts.signal?.aborted)
     let proposal: HarnessProposal | undefined
     let session: HarnessSessionDetail | undefined
@@ -1612,6 +1713,7 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         engine = readStringField(jsonBody, 'engine')
         model = readStringField(jsonBody, 'model') ?? model
         doneReplyText = readStringField(jsonBody, 'reply_zh', 'reply') ?? ''
+        doneReasoningText = readStringField(jsonBody, 'reasoning_content', 'reasoningContent') ?? ''
         session = normalizeSessionDetail(jsonBody.session)
       }
       return {
@@ -1624,6 +1726,7 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(engine ? { engine } : {}),
         ...(model ? { model } : {}),
         text: doneReplyText,
+        ...(doneReasoningText ? { reasoningText: doneReasoningText } : {}),
         cancelled,
         toolTraces: [],
         ...(session ? { session } : {}),
@@ -1660,6 +1763,32 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
           if (delta.length > 0) {
             accumulatedText += delta
             opts.onDelta?.(delta)
+          }
+          break
+        }
+        case 'reasoning.delta': {
+          const rDelta = typeof data.delta === 'string'
+            ? data.delta
+            : (typeof data.content === 'string'
+              ? data.content
+              : (typeof data.text === 'string' ? data.text : ''))
+          if (rDelta.length > 0) {
+            accumulatedReasoning += rDelta
+            opts.onReasoningDelta?.(rDelta)
+          }
+          break
+        }
+        case 'status': {
+          const phase = readStringField(data, 'phase')
+          const statusMsg = readStringField(data, 'message', 'label', 'status')
+          if (statusMsg) {
+            const payload: HarnessStatusEventPayload = {
+              ...(runId ? { run_id: runId, runId } : {}),
+              ...(phase ? { phase } : {}),
+              message: statusMsg,
+              label: statusMsg,
+            }
+            opts.onStatus?.(payload)
           }
           break
         }
@@ -1766,6 +1895,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         case 'done': {
           const replyText = readStringField(data, 'reply_zh', 'reply')
           if (replyText) doneReplyText = replyText
+          const rText = readStringField(data, 'reasoning_content', 'reasoningContent')
+          if (rText) doneReasoningText = rText
           const roundsRaw = data.client_tool_rounds ?? data.clientToolRounds
           if (typeof roundsRaw === 'number' && Number.isInteger(roundsRaw) && roundsRaw >= 0) {
             clientToolRounds = roundsRaw
@@ -1817,6 +1948,7 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       : undefined
 
     const finalText = accumulatedText.length > 0 ? accumulatedText : doneReplyText
+    const finalReasoning = accumulatedReasoning.length > 0 ? accumulatedReasoning : doneReasoningText
     return {
       ok: !cancelled && !streamError,
       sessionId: opts.sessionId,
@@ -1827,6 +1959,7 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       ...(engine ? { engine } : {}),
       ...(model ? { model } : {}),
       text: finalText,
+      ...(finalReasoning ? { reasoningText: finalReasoning } : {}),
       cancelled,
       ...(awaitingClientTools ? { awaitingClientTools: true } : {}),
       ...(pendingClientTools ? { pendingClientTools } : {}),
@@ -1863,27 +1996,202 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       return data.tools ?? []
     },
 
-    async listModels(reqOptions?: HarnessRequestOptions): Promise<readonly HarnessModelDescriptor[]> {
+    async registerTool(input: HarnessRegisterToolInput): Promise<HarnessRegisterToolResponse> {
+      assertSafeBrowserHeaders(input.headers)
+      const id = String(input.id ?? '').trim()
+      const name = String(input.name ?? '').trim()
+      const description = String(input.description ?? '').trim()
+      if (!id || !name || !description) {
+        throw new Error('invalid_tool_descriptor: registerTool requires non-empty id, name, and description.')
+      }
+      if (input.mode !== 'read_only' && input.mode !== 'governed_proposal') {
+        throw new Error('invalid_tool_descriptor: mode must be "read_only" or "governed_proposal".')
+      }
+      const effectiveAppId = input.appId?.trim() || defaultAppId
+      const effectiveScope = input.scope?.trim()
+      const body: Record<string, unknown> = {
+        id,
+        ...(effectiveAppId ? { appId: effectiveAppId } : {}),
+        name,
+        description,
+        mode: input.mode,
+        ...(effectiveScope ? { scope: effectiveScope } : {}),
+        ...(input.mcpEndpoint?.trim() ? { mcpEndpoint: input.mcpEndpoint.trim() } : {}),
+        ...(input.inputSchema ? { inputSchema: input.inputSchema } : {}),
+      }
+      return await requestJson<HarnessRegisterToolResponse>('/tools/register', {
+        method: 'POST',
+        body,
+        ...(effectiveAppId ? { appId: effectiveAppId } : {}),
+        ...(input.headers ? { headers: input.headers } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
+      })
+    },
+
+    async deleteTool(
+      toolId: string,
+      reqOptions?: HarnessDeleteToolOptions,
+    ): Promise<HarnessDeleteToolResponse> {
       assertSafeBrowserHeaders(reqOptions?.headers)
-      const data = await requestJson<unknown>('/models', {
+      const cleanId = String(toolId ?? '').trim()
+      if (!cleanId) {
+        throw new Error('invalid_request: deleteTool requires a non-empty toolId.')
+      }
+      const effectiveScope = reqOptions?.scope?.trim()
+      const qs = effectiveScope ? `?scope=${encodeURIComponent(effectiveScope)}` : ''
+      return await requestJson<HarnessDeleteToolResponse>(
+        `/tools/${encodeURIComponent(cleanId)}${qs}`,
+        {
+          method: 'DELETE',
+          ...(reqOptions?.headers ? { headers: reqOptions.headers } : {}),
+          ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
+        },
+      )
+    },
+
+    async discoverMcpTools(
+      input: HarnessDiscoverMcpToolsInput,
+    ): Promise<HarnessDiscoverMcpToolsResponse> {
+      assertSafeBrowserHeaders(input.headers)
+      const mcpEndpoint = String(input.mcpEndpoint ?? '').trim()
+      if (!mcpEndpoint) {
+        throw new Error('invalid_request: discoverMcpTools requires a non-empty mcpEndpoint.')
+      }
+      const effectiveAppId = input.appId?.trim() || defaultAppId
+      const effectiveScope = input.scope?.trim()
+      const body: Record<string, unknown> = {
+        ...(effectiveAppId ? { appId: effectiveAppId } : {}),
+        ...(effectiveScope ? { scope: effectiveScope } : {}),
+        mcpEndpoint,
+      }
+      const raw = await requestJson<Record<string, unknown>>('/tools/discover-mcp', {
+        method: 'POST',
+        body,
+        ...(effectiveAppId ? { appId: effectiveAppId } : {}),
+        ...(input.headers ? { headers: input.headers } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
+      })
+      const tools = Array.isArray(raw.tools) ? (raw.tools as readonly HarnessToolDescriptor[]) : []
+      const discoveredCount = typeof raw.discovered_count === 'number'
+        ? raw.discovered_count
+        : (typeof raw.discoveredCount === 'number' ? raw.discoveredCount : tools.length)
+      const registeredCount = typeof raw.registered_count === 'number'
+        ? raw.registered_count
+        : (typeof raw.registeredCount === 'number' ? raw.registeredCount : tools.length)
+      return {
+        ok: raw.ok !== false,
+        ...(readStringField(raw, 'app_id', 'appId') ? { appId: readStringField(raw, 'app_id', 'appId') } : {}),
+        ...(readStringField(raw, 'mcp_endpoint', 'mcpEndpoint')
+          ? { mcpEndpoint: readStringField(raw, 'mcp_endpoint', 'mcpEndpoint') }
+          : { mcpEndpoint }),
+        discoveredCount,
+        registeredCount,
+        tools,
+        ...(Array.isArray(raw.skipped) ? { skipped: raw.skipped as readonly Readonly<Record<string, unknown>>[] } : {}),
+      }
+    },
+
+    async listModels(
+      workspaceIdOrOptions?: string | HarnessListModelsOptions,
+      reqOptionsArg?: HarnessRequestOptions,
+    ): Promise<readonly HarnessModelDescriptor[]> {
+      const workspaceId = typeof workspaceIdOrOptions === 'string'
+        ? workspaceIdOrOptions.trim()
+        : workspaceIdOrOptions?.workspaceId?.trim()
+      const reqOptions: HarnessRequestOptions | undefined = typeof workspaceIdOrOptions === 'string'
+        ? reqOptionsArg
+        : workspaceIdOrOptions
+      assertSafeBrowserHeaders(reqOptions?.headers)
+      const qs = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ''
+      const data = await requestJson<unknown>(`/models${qs}`, {
         ...(reqOptions?.headers ? { headers: reqOptions.headers } : {}),
         ...(reqOptions?.signal ? { signal: reqOptions.signal } : {}),
       })
-      if (Array.isArray(data)) return data as readonly HarnessModelDescriptor[]
-      if (isRecord(data)) {
-        if (Array.isArray(data.models)) return data.models as readonly HarnessModelDescriptor[]
-        if (Array.isArray(data.items)) return data.items as readonly HarnessModelDescriptor[]
-        if (Array.isArray(data.data)) return data.data as readonly HarnessModelDescriptor[]
+      let catalogSource: string | undefined
+      let catalogDefaultModel: string | undefined
+      let rawList: unknown[] = []
+      if (Array.isArray(data)) {
+        rawList = data
+      } else if (isRecord(data)) {
+        catalogSource = readStringField(data, 'source')
+        catalogDefaultModel = readStringField(data, 'default_model', 'defaultModel')
+        if (Array.isArray(data.models)) rawList = data.models
+        else if (Array.isArray(data.items)) rawList = data.items
+        else if (Array.isArray(data.data)) rawList = data.data
       }
-      return []
+      return rawList
+        .filter((item): item is Record<string, unknown> => isRecord(item))
+        .map((item): HarnessModelDescriptor => {
+          const deploymentRef = readStringField(item, 'deploymentRef', 'deployment_ref')
+          const providerName = readStringField(item, 'provider_name', 'providerName')
+          const label = readStringField(item, 'label', 'displayName', 'display_name')
+          const status = readStringField(item, 'status')
+          const source = readStringField(item, 'source') ?? catalogSource
+          const defaultModel = readStringField(item, 'default_model', 'defaultModel') ?? catalogDefaultModel
+          const contextWindow = typeof item.context_window === 'number'
+            ? item.context_window
+            : (typeof item.contextWindow === 'number' ? item.contextWindow : undefined)
+          const maxOutputTokens = typeof item.max_output_tokens === 'number'
+            ? item.max_output_tokens
+            : (typeof item.maxOutputTokens === 'number' ? item.maxOutputTokens : undefined)
+          const supportsTools = typeof item.supports_tools === 'boolean'
+            ? item.supports_tools
+            : (typeof item.supportsTools === 'boolean' ? item.supportsTools : undefined)
+          const supportsVision = typeof item.supports_vision === 'boolean'
+            ? item.supports_vision
+            : (typeof item.supportsVision === 'boolean' ? item.supportsVision : undefined)
+          const supportsReasoning = typeof item.supports_reasoning === 'boolean'
+            ? item.supports_reasoning
+            : (typeof item.supportsReasoning === 'boolean' ? item.supportsReasoning : undefined)
+          const rawEfforts = Array.isArray(item.reasoning_efforts)
+            ? item.reasoning_efforts
+            : (Array.isArray(item.reasoningEfforts) ? item.reasoningEfforts : undefined)
+          const reasoningEfforts = rawEfforts
+            ? rawEfforts.filter((e): e is string => typeof e === 'string' && e.trim().length > 0)
+            : undefined
+          const defaultReasoningEffort = readStringField(
+            item,
+            'default_reasoning_effort',
+            'defaultReasoningEffort',
+          )
+          const sortOrder = typeof item.sort_order === 'number'
+            ? item.sort_order
+            : (typeof item.sortOrder === 'number' ? item.sortOrder : undefined)
+          const isDefault = typeof item.is_default === 'boolean'
+            ? item.is_default
+            : (typeof item.isDefault === 'boolean' ? item.isDefault : undefined)
+          return {
+            ...(item as unknown as HarnessModelDescriptor),
+            id: readStringField(item, 'id', 'model', 'deployment_ref', 'deploymentRef') ?? '',
+            ...(source ? { source } : {}),
+            ...(defaultModel ? { default_model: defaultModel, defaultModel } : {}),
+            ...(deploymentRef ? { deploymentRef, deployment_ref: deploymentRef } : {}),
+            ...(providerName ? { provider_name: providerName, providerName } : {}),
+            ...(label ? { label, displayName: readStringField(item, 'displayName', 'display_name') ?? label } : {}),
+            ...(status ? { status } : {}),
+            ...(isDefault !== undefined ? { isDefault, is_default: isDefault } : {}),
+            ...(contextWindow !== undefined ? { context_window: contextWindow, contextWindow } : {}),
+            ...(maxOutputTokens !== undefined ? { max_output_tokens: maxOutputTokens, maxOutputTokens } : {}),
+            ...(supportsTools !== undefined ? { supports_tools: supportsTools, supportsTools } : {}),
+            ...(supportsVision !== undefined ? { supports_vision: supportsVision, supportsVision } : {}),
+            ...(supportsReasoning !== undefined ? { supports_reasoning: supportsReasoning, supportsReasoning } : {}),
+            ...(reasoningEfforts ? { reasoning_efforts: reasoningEfforts, reasoningEfforts } : {}),
+            ...(defaultReasoningEffort
+              ? { default_reasoning_effort: defaultReasoningEffort, defaultReasoningEffort }
+              : {}),
+            ...(sortOrder !== undefined ? { sort_order: sortOrder, sortOrder } : {}),
+          }
+        })
     },
 
     async listSessions(filter?: HarnessSessionFilter): Promise<readonly HarnessSessionSummary[]> {
       const params = new URLSearchParams()
       const effectiveAppId = filter?.appId?.trim()
       const effectivePageId = filter?.pageId?.trim()
+      const effectiveWorkspaceId = (filter?.workspaceId ?? filter?.workspace_id)?.trim()
       if (effectiveAppId) params.set('app_id', effectiveAppId)
       if (effectivePageId) params.set('page_id', effectivePageId)
+      if (effectiveWorkspaceId) params.set('workspace_id', effectiveWorkspaceId)
       if (filter?.includeArchived !== undefined) {
         params.set('include_archived', filter.includeArchived ? 'true' : 'false')
       }
@@ -1917,8 +2225,16 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       if (patch.title !== undefined) body.title = patch.title
       if (patch.archived !== undefined) body.archived = patch.archived
       if (patch.pinned !== undefined) body.pinned = patch.pinned
+      const workspaceId = patch.workspace_id ?? patch.workspaceId
+      const workspaceName = patch.workspace_name ?? patch.workspaceName
+      const scopeKey = patch.scope_key ?? patch.scopeKey
+      if (workspaceId !== undefined) body.workspace_id = workspaceId
+      if (workspaceName !== undefined) body.workspace_name = workspaceName
+      if (scopeKey !== undefined) body.scope_key = scopeKey
       if (Object.keys(body).length === 0) {
-        throw new Error('patchSession requires at least one of title, archived, or pinned.')
+        throw new Error(
+          'patchSession requires at least one of title, archived, pinned, workspace_id, workspace_name, or scope_key.',
+        )
       }
       return await requestJson<HarnessPatchSessionResponse>(
         `/sessions/${encodeURIComponent(sessionId)}`,
@@ -1958,11 +2274,23 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       if (!sid) {
         throw new Error('invalid_request: forkSession requires a non-empty sessionId.')
       }
+      const requestedNewSessionId = forkOptions.new_session_id ?? forkOptions.newSessionId
+      const upToMessageCount = forkOptions.up_to_message_count ?? forkOptions.upToMessageCount
+      const workspaceId = forkOptions.workspace_id ?? forkOptions.workspaceId
+      const workspaceName = forkOptions.workspace_name ?? forkOptions.workspaceName
+      const scopeKey = forkOptions.scope_key ?? forkOptions.scopeKey
       const upToMessageId = forkOptions.up_to_message_id ?? forkOptions.upToMessageId
       const copyMemorySummary = forkOptions.copy_memory_summary ?? forkOptions.copyMemorySummary
       const effectiveAppId = forkOptions.appId?.trim() || defaultAppId
       const body: Record<string, unknown> = {
+        ...(requestedNewSessionId?.trim() ? { new_session_id: requestedNewSessionId.trim() } : {}),
         ...(forkOptions.title?.trim() ? { title: forkOptions.title.trim() } : {}),
+        ...(typeof upToMessageCount === 'number' && Number.isInteger(upToMessageCount) && upToMessageCount > 0
+          ? { up_to_message_count: upToMessageCount }
+          : {}),
+        ...(workspaceId?.trim() ? { workspace_id: workspaceId.trim() } : {}),
+        ...(workspaceName?.trim() ? { workspace_name: workspaceName.trim() } : {}),
+        ...(scopeKey?.trim() ? { scope_key: scopeKey.trim() } : {}),
         ...(upToMessageId?.trim() ? { up_to_message_id: upToMessageId.trim() } : {}),
         ...(typeof copyMemorySummary === 'boolean' ? { copy_memory_summary: copyMemorySummary } : {}),
         ...(effectiveAppId ? { app_id: effectiveAppId } : {}),
@@ -1978,26 +2306,54 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         },
       )
       const newSessionId = readStringField(raw, 'session_id', 'sessionId') ?? ''
-      const forkedFrom = readStringField(raw, 'forked_from', 'forkedFrom') ?? sid
+      const sourceSessionId = readStringField(raw, 'source_session_id', 'sourceSessionId', 'forked_from', 'forkedFrom') ?? sid
+      const forkedFrom = readStringField(raw, 'forked_from', 'forkedFrom', 'source_session_id', 'sourceSessionId') ?? sid
       const title = readStringField(raw, 'title')
-      const copiedMessages = typeof raw.copied_messages === 'number'
-        ? raw.copied_messages
-        : (typeof raw.copiedMessages === 'number' ? raw.copiedMessages : undefined)
+      const forkedMessageCount = typeof raw.forked_message_count === 'number'
+        ? raw.forked_message_count
+        : (typeof raw.forkedMessageCount === 'number'
+          ? raw.forkedMessageCount
+          : (typeof raw.copied_messages === 'number'
+            ? raw.copied_messages
+            : (typeof raw.copiedMessages === 'number' ? raw.copiedMessages : undefined)))
+      const rawSummary = isRecord(raw.summary) ? raw.summary : undefined
+      const resWorkspaceId = readStringField(raw, 'workspace_id', 'workspaceId')
+        ?? (rawSummary ? readStringField(rawSummary, 'workspace_id', 'workspaceId') : undefined)
+      const resWorkspaceName = readStringField(raw, 'workspace_name', 'workspaceName')
+        ?? (rawSummary ? readStringField(rawSummary, 'workspace_name', 'workspaceName') : undefined)
+      const resScopeKey = readStringField(raw, 'scope_key', 'scopeKey')
+        ?? (rawSummary ? readStringField(rawSummary, 'scope_key', 'scopeKey') : undefined)
+      const storage = readStringField(raw, 'storage')
       const parsedSession = normalizeSessionDetail(raw.session)
-      const summary = isRecord(raw.summary)
+      const summary = rawSummary
         ? ({
-          ...raw.summary,
+          ...rawSummary,
           ...(forkedFrom ? { forked_from: forkedFrom, forkedFrom } : {}),
+          ...(resWorkspaceId ? { workspace_id: resWorkspaceId, workspaceId: resWorkspaceId } : {}),
+          ...(resWorkspaceName ? { workspace_name: resWorkspaceName, workspaceName: resWorkspaceName } : {}),
+          ...(resScopeKey ? { scope_key: resScopeKey, scopeKey: resScopeKey } : {}),
         } as unknown as HarnessSessionSummary)
         : undefined
       return {
         ok: raw.ok !== false,
+        ...(storage ? { storage } : {}),
+        source_session_id: sourceSessionId,
+        sourceSessionId,
         session_id: newSessionId,
         sessionId: newSessionId,
         forked_from: forkedFrom,
         forkedFrom,
+        ...(forkedMessageCount !== undefined
+          ? {
+            forked_message_count: forkedMessageCount,
+            forkedMessageCount,
+            copied_messages: forkedMessageCount,
+          }
+          : {}),
         ...(title ? { title } : {}),
-        ...(copiedMessages !== undefined ? { copied_messages: copiedMessages } : {}),
+        ...(resWorkspaceId ? { workspace_id: resWorkspaceId, workspaceId: resWorkspaceId } : {}),
+        ...(resWorkspaceName ? { workspace_name: resWorkspaceName, workspaceName: resWorkspaceName } : {}),
+        ...(resScopeKey ? { scope_key: resScopeKey, scopeKey: resScopeKey } : {}),
         ...(summary ? { summary } : {}),
         ...(parsedSession ? { session: parsedSession } : {}),
       }
@@ -2025,6 +2381,7 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       const effectivePresetId = params.agentPresetId?.trim() || defaultAgentPresetId
       const effectiveModel = params.model?.trim() || defaultModel
       const effectiveDeploymentRef = params.deploymentRef?.trim() || defaultDeploymentRef
+      const effectiveReasoningEffort = params.reasoningEffort?.trim() || defaultReasoningEffort
 
       const payload: Record<string, unknown> = {
         prompt: params.prompt,
@@ -2037,6 +2394,7 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(effectiveDeploymentRef
           ? { deployment_ref: effectiveDeploymentRef, deploymentRef: effectiveDeploymentRef }
           : {}),
+        ...(effectiveReasoningEffort ? { reasoning_effort: effectiveReasoningEffort } : {}),
         ...(wireContext ? { active_app_context: wireContext } : {}),
         ...(wireScopeContext ? { scope_context: wireScopeContext } : {}),
         ...(wireWorkspaceContext ? { workspace_context: wireWorkspaceContext } : {}),
@@ -2059,6 +2417,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(params.signal ? { signal: params.signal } : {}),
         ...(params.onEvent ? { onEvent: params.onEvent } : {}),
         ...(params.onDelta ? { onDelta: params.onDelta } : {}),
+        ...(params.onReasoningDelta ? { onReasoningDelta: params.onReasoningDelta } : {}),
+        ...(params.onStatus ? { onStatus: params.onStatus } : {}),
         ...(params.onToolCall ? { onToolCall: params.onToolCall } : {}),
         ...(params.onToolResult ? { onToolResult: params.onToolResult } : {}),
         ...(params.onProposal ? { onProposal: params.onProposal } : {}),
@@ -2090,6 +2450,7 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       const effectivePresetId = params.agentPresetId?.trim() || defaultAgentPresetId
       const effectiveModel = params.model?.trim() || defaultModel
       const effectiveDeploymentRef = params.deploymentRef?.trim() || defaultDeploymentRef
+      const effectiveReasoningEffort = params.reasoningEffort?.trim() || defaultReasoningEffort
 
       const payload: Record<string, unknown> = {
         session_id: params.sessionId,
@@ -2106,6 +2467,7 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(effectiveDeploymentRef
           ? { deployment_ref: effectiveDeploymentRef, deploymentRef: effectiveDeploymentRef }
           : {}),
+        ...(effectiveReasoningEffort ? { reasoning_effort: effectiveReasoningEffort } : {}),
         ...(wireContext ? { active_app_context: wireContext } : {}),
         ...(wireScopeContext ? { scope_context: wireScopeContext } : {}),
         ...(wireWorkspaceContext ? { workspace_context: wireWorkspaceContext } : {}),
@@ -2128,6 +2490,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(params.signal ? { signal: params.signal } : {}),
         ...(params.onEvent ? { onEvent: params.onEvent } : {}),
         ...(params.onDelta ? { onDelta: params.onDelta } : {}),
+        ...(params.onReasoningDelta ? { onReasoningDelta: params.onReasoningDelta } : {}),
+        ...(params.onStatus ? { onStatus: params.onStatus } : {}),
         ...(params.onToolCall ? { onToolCall: params.onToolCall } : {}),
         ...(params.onToolResult ? { onToolResult: params.onToolResult } : {}),
         ...(params.onProposal ? { onProposal: params.onProposal } : {}),
@@ -2163,6 +2527,8 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
         ...(params.signal ? { signal: params.signal } : {}),
         ...(params.onEvent ? { onEvent: params.onEvent } : {}),
         ...(params.onDelta ? { onDelta: params.onDelta } : {}),
+        ...(params.onReasoningDelta ? { onReasoningDelta: params.onReasoningDelta } : {}),
+        ...(params.onStatus ? { onStatus: params.onStatus } : {}),
         ...(params.onToolCall ? { onToolCall: params.onToolCall } : {}),
         ...(params.onToolResult ? { onToolResult: params.onToolResult } : {}),
         ...(params.onProposal ? { onProposal: params.onProposal } : {}),
@@ -2186,9 +2552,10 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
       if (!cleanRunId || !cleanApprovalId) {
         throw new Error('invalid_request: respondToApproval requires non-empty runId and approvalId.')
       }
+      const outcome = validateApprovalOutcome(input.outcome)
       const sessionId = input.session_id ?? input.sessionId
       const body: Record<string, unknown> = {
-        outcome: input.outcome,
+        outcome,
         ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
         ...(sessionId?.trim() ? { session_id: sessionId.trim() } : {}),
       }
@@ -2359,21 +2726,26 @@ export function createHarnessWebClient(options: HarnessWebClientOptions = {}): H
 }
 
 function mapDetailMessages(messages: readonly HarnessSessionMessage[]): HarnessControllerMessage[] {
-  return messages.map(msg => ({
-    id: msg.id,
-    role: msg.role,
-    content: msg.content,
-    createdAt: msg.created_at,
-    streaming: false,
-    ...(msg.attachments && msg.attachments.length > 0 ? { attachments: msg.attachments } : {}),
-    ...(msg.operation_id ? { operationId: msg.operation_id } : {}),
-    ...(msg.engine ? { engine: msg.engine } : {}),
-  }))
+  return messages.map(msg => {
+    const reasoningContent = msg.reasoningContent ?? msg.reasoning_content
+    return {
+      id: msg.id,
+      role: msg.role,
+      content: msg.content,
+      ...(reasoningContent ? { reasoningContent } : {}),
+      createdAt: msg.created_at,
+      streaming: false,
+      ...(msg.attachments && msg.attachments.length > 0 ? { attachments: msg.attachments } : {}),
+      ...(msg.operation_id ? { operationId: msg.operation_id } : {}),
+      ...(msg.engine ? { engine: msg.engine } : {}),
+    }
+  })
 }
 
 /**
  * Create a framework-agnostic reactive session controller over `HarnessWebClient`.
- * Manages message streaming, session switching, cancellation, and read-only proposal decisions.
+ * Manages message streaming, session switching, cancellation, HITL approvals/questions,
+ * subagent/team progress, and read-only proposal decisions.
  */
 export function createHarnessSessionController(
   options: HarnessSessionControllerOptions = {},
@@ -2395,6 +2767,10 @@ export function createHarnessSessionController(
     activeRunId: null,
     awaitingClientTools: false,
     pendingClientTools: null,
+    pendingApproval: null,
+    pendingQuestion: null,
+    subagents: [],
+    teamTasks: [],
     error: null,
   }
 
@@ -2409,6 +2785,28 @@ export function createHarnessSessionController(
     const idx = traces.findIndex(item => item.callId === incoming.callId)
     if (idx === -1) return [...traces, incoming]
     const copy = [...traces]
+    copy[idx] = incoming
+    return copy
+  }
+
+  const upsertSubagent = (
+    list: readonly HarnessSubagentEventPayload[],
+    incoming: HarnessSubagentEventPayload,
+  ): readonly HarnessSubagentEventPayload[] => {
+    const idx = list.findIndex(item => item.subagentId === incoming.subagentId)
+    if (idx === -1) return [...list, incoming]
+    const copy = [...list]
+    copy[idx] = incoming
+    return copy
+  }
+
+  const upsertTeamTask = (
+    list: readonly HarnessTeamTaskUpdatedPayload[],
+    incoming: HarnessTeamTaskUpdatedPayload,
+  ): readonly HarnessTeamTaskUpdatedPayload[] => {
+    const idx = list.findIndex(item => item.taskId === incoming.taskId)
+    if (idx === -1) return [...list, incoming]
+    const copy = [...list]
     copy[idx] = incoming
     return copy
   }
@@ -2435,6 +2833,8 @@ export function createHarnessSessionController(
       activeRunId: null,
       awaitingClientTools: false,
       pendingClientTools: null,
+      pendingApproval: null,
+      pendingQuestion: null,
       messages: state.messages.map(msg => (msg.streaming ? { ...msg, streaming: false } : msg)),
     })
     if (runIdToCancel) {
@@ -2445,6 +2845,66 @@ export function createHarnessSessionController(
         // Best-effort remote cancellation after local abort.
       }
     }
+  }
+
+  const respondToApprovalImpl = async (
+    arg1:
+      | string
+      | (HarnessApprovalDecisionInput & { readonly runId?: string; readonly approvalId?: string }),
+    arg2?: HarnessApprovalDecisionInput,
+    arg3?: string,
+  ): Promise<HarnessApprovalDecisionResponse> => {
+    const isPositional = typeof arg1 === 'string'
+    const input = isPositional ? arg2 : arg1
+    if (!input) {
+      throw new Error('invalid_request: respondToApproval requires a decision input.')
+    }
+    const approvalId = (isPositional ? arg1 : arg1.approvalId)?.trim() || state.pendingApproval?.approvalId || ''
+    const runId = (isPositional ? arg3 : arg1.runId)?.trim()
+      || state.pendingApproval?.runId
+      || state.activeRunId
+      || ''
+    if (!runId || !approvalId) {
+      throw new Error('invalid_request: respondToApproval requires an active or explicit runId and approvalId.')
+    }
+    const res = await client.respondToApproval(runId, approvalId, {
+      ...input,
+      sessionId: input.sessionId ?? input.session_id ?? state.pendingApproval?.sessionId ?? state.sessionId,
+    })
+    if (state.pendingApproval?.approvalId === approvalId) {
+      publish({ ...state, pendingApproval: null })
+    }
+    return res
+  }
+
+  const respondToQuestionImpl = async (
+    arg1:
+      | string
+      | (HarnessQuestionResponseInput & { readonly runId?: string; readonly requestId?: string }),
+    arg2?: HarnessQuestionResponseInput,
+    arg3?: string,
+  ): Promise<HarnessQuestionResponseResult> => {
+    const isPositional = typeof arg1 === 'string'
+    const input = isPositional ? arg2 : arg1
+    if (!input) {
+      throw new Error('invalid_request: respondToQuestion requires a response input.')
+    }
+    const requestId = (isPositional ? arg1 : arg1.requestId)?.trim() || state.pendingQuestion?.requestId || ''
+    const runId = (isPositional ? arg3 : arg1.runId)?.trim()
+      || state.pendingQuestion?.runId
+      || state.activeRunId
+      || ''
+    if (!runId || !requestId) {
+      throw new Error('invalid_request: respondToQuestion requires an active or explicit runId and requestId.')
+    }
+    const res = await client.respondToQuestion(runId, requestId, {
+      ...input,
+      sessionId: input.sessionId ?? input.session_id ?? state.pendingQuestion?.sessionId ?? state.sessionId,
+    })
+    if (state.pendingQuestion?.requestId === requestId) {
+      publish({ ...state, pendingQuestion: null })
+    }
+    return res
   }
 
   return {
@@ -2462,9 +2922,11 @@ export function createHarnessSessionController(
     async loadSessions(filter?: HarnessSessionFilter): Promise<readonly HarnessSessionSummary[]> {
       const effectiveAppId = filter?.appId ?? state.appId
       const effectivePageId = filter?.pageId ?? options.pageId
+      const effectiveWorkspaceId = filter?.workspaceId ?? filter?.workspace_id
       const sessions = await client.listSessions({
         ...(effectiveAppId ? { appId: effectiveAppId } : {}),
         ...(effectivePageId ? { pageId: effectivePageId } : {}),
+        ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
         ...(filter?.includeArchived !== undefined ? { includeArchived: filter.includeArchived } : {}),
         ...(filter?.archived !== undefined ? { archived: filter.archived } : {}),
       })
@@ -2490,6 +2952,10 @@ export function createHarnessSessionController(
         activeRunId: null,
         awaitingClientTools: false,
         pendingClientTools: null,
+        pendingApproval: null,
+        pendingQuestion: null,
+        subagents: [],
+        teamTasks: [],
         error: null,
       })
       return detail
@@ -2535,6 +3001,10 @@ export function createHarnessSessionController(
         activeRunId: null,
         awaitingClientTools: false,
         pendingClientTools: null,
+        pendingApproval: null,
+        pendingQuestion: null,
+        subagents: [],
+        teamTasks: [],
         error: null,
       })
 
@@ -2552,6 +3022,14 @@ export function createHarnessSessionController(
           ...msg,
           content: `${msg.content}${delta}`,
         }))
+      }
+
+      const onReasoningDelta = (delta: string): void => {
+        updateAssistantMessage(assistantId, msg => ({
+          ...msg,
+          reasoningContent: `${msg.reasoningContent ?? ''}${delta}`,
+        }))
+        opts.onReasoningDelta?.(delta)
       }
 
       const onToolUpdate = (trace: HarnessToolTrace): void => {
@@ -2582,6 +3060,48 @@ export function createHarnessSessionController(
         opts.onClientToolRequired?.(reqEvent)
       }
 
+      const onApprovalRequired = (payload: HarnessApprovalRequiredPayload): void => {
+        publish({
+          ...state,
+          activeRunId: payload.runId || state.activeRunId,
+          pendingApproval: payload,
+        })
+        opts.onApprovalRequired?.(payload)
+      }
+
+      const onQuestionRequired = (payload: HarnessQuestionRequiredPayload): void => {
+        publish({
+          ...state,
+          activeRunId: payload.runId || state.activeRunId,
+          pendingQuestion: payload,
+        })
+        opts.onQuestionRequired?.(payload)
+      }
+
+      const onSubagentStarted = (payload: HarnessSubagentEventPayload): void => {
+        publish({
+          ...state,
+          subagents: upsertSubagent(state.subagents ?? [], payload),
+        })
+        opts.onSubagentStarted?.(payload)
+      }
+
+      const onSubagentFinished = (payload: HarnessSubagentEventPayload): void => {
+        publish({
+          ...state,
+          subagents: upsertSubagent(state.subagents ?? [], payload),
+        })
+        opts.onSubagentFinished?.(payload)
+      }
+
+      const onTeamTaskUpdated = (payload: HarnessTeamTaskUpdatedPayload): void => {
+        publish({
+          ...state,
+          teamTasks: upsertTeamTask(state.teamTasks ?? [], payload),
+        })
+        opts.onTeamTaskUpdated?.(payload)
+      }
+
       const effectivePageId = opts.pageId ?? options.pageId
       const effectiveAppId = opts.appId ?? state.appId
       const effectivePresetId = opts.agentPresetId ?? state.agentPresetId
@@ -2599,6 +3119,7 @@ export function createHarnessSessionController(
             ...(effectivePresetId ? { agentPresetId: effectivePresetId } : {}),
             ...(opts.model ? { model: opts.model } : {}),
             ...(opts.deploymentRef ? { deploymentRef: opts.deploymentRef } : {}),
+            ...(opts.reasoningEffort ? { reasoningEffort: opts.reasoningEffort } : {}),
             ...(opts.activeAppContext !== undefined ? { activeAppContext: opts.activeAppContext } : {}),
             ...(opts.scopeContext !== undefined ? { scopeContext: opts.scopeContext } : {}),
             ...(opts.workspaceContext !== undefined ? { workspaceContext: opts.workspaceContext } : {}),
@@ -2611,15 +3132,17 @@ export function createHarnessSessionController(
             signal: controller.signal,
             onEvent,
             onDelta,
+            onReasoningDelta,
+            ...(opts.onStatus ? { onStatus: opts.onStatus } : {}),
             onToolCall: onToolUpdate,
             onToolResult: onToolUpdate,
             onProposal,
             onClientToolRequired,
-            ...(opts.onApprovalRequired ? { onApprovalRequired: opts.onApprovalRequired } : {}),
-            ...(opts.onQuestionRequired ? { onQuestionRequired: opts.onQuestionRequired } : {}),
-            ...(opts.onSubagentStarted ? { onSubagentStarted: opts.onSubagentStarted } : {}),
-            ...(opts.onSubagentFinished ? { onSubagentFinished: opts.onSubagentFinished } : {}),
-            ...(opts.onTeamTaskUpdated ? { onTeamTaskUpdated: opts.onTeamTaskUpdated } : {}),
+            onApprovalRequired,
+            onQuestionRequired,
+            onSubagentStarted,
+            onSubagentFinished,
+            onTeamTaskUpdated,
           })
           : await client.streamChat({
             sessionId: state.sessionId,
@@ -2630,6 +3153,7 @@ export function createHarnessSessionController(
             ...(effectivePresetId ? { agentPresetId: effectivePresetId } : {}),
             ...(opts.model ? { model: opts.model } : {}),
             ...(opts.deploymentRef ? { deploymentRef: opts.deploymentRef } : {}),
+            ...(opts.reasoningEffort ? { reasoningEffort: opts.reasoningEffort } : {}),
             ...(opts.activeAppContext !== undefined ? { activeAppContext: opts.activeAppContext } : {}),
             ...(opts.scopeContext !== undefined ? { scopeContext: opts.scopeContext } : {}),
             ...(opts.workspaceContext !== undefined ? { workspaceContext: opts.workspaceContext } : {}),
@@ -2642,15 +3166,17 @@ export function createHarnessSessionController(
             signal: controller.signal,
             onEvent,
             onDelta,
+            onReasoningDelta,
+            ...(opts.onStatus ? { onStatus: opts.onStatus } : {}),
             onToolCall: onToolUpdate,
             onToolResult: onToolUpdate,
             onProposal,
             onClientToolRequired,
-            ...(opts.onApprovalRequired ? { onApprovalRequired: opts.onApprovalRequired } : {}),
-            ...(opts.onQuestionRequired ? { onQuestionRequired: opts.onQuestionRequired } : {}),
-            ...(opts.onSubagentStarted ? { onSubagentStarted: opts.onSubagentStarted } : {}),
-            ...(opts.onSubagentFinished ? { onSubagentFinished: opts.onSubagentFinished } : {}),
-            ...(opts.onTeamTaskUpdated ? { onTeamTaskUpdated: opts.onTeamTaskUpdated } : {}),
+            onApprovalRequired,
+            onQuestionRequired,
+            onSubagentStarted,
+            onSubagentFinished,
+            onTeamTaskUpdated,
           })
 
         if (activeAbortController === controller) {
@@ -2664,9 +3190,11 @@ export function createHarnessSessionController(
 
         const finalizedMessages = state.messages.map((msg): HarnessControllerMessage => {
           if (msg.id !== assistantId) return msg
+          const finalReasoning = msg.reasoningContent || result.reasoningText
           return {
             ...msg,
             content: msg.content.length > 0 ? msg.content : result.text,
+            ...(finalReasoning ? { reasoningContent: finalReasoning } : {}),
             streaming: isAwaiting,
             ...(result.operationId ? { operationId: result.operationId } : {}),
             ...(result.engine ? { engine: result.engine } : {}),
@@ -2681,6 +3209,8 @@ export function createHarnessSessionController(
           activeRunId: isAwaiting ? (result.runId ?? result.pendingClientTools?.run_id ?? null) : null,
           awaitingClientTools: isAwaiting,
           pendingClientTools: isAwaiting ? (result.pendingClientTools ?? null) : null,
+          pendingApproval: null,
+          pendingQuestion: null,
           error: null,
         })
         return result
@@ -2702,6 +3232,8 @@ export function createHarnessSessionController(
           activeRunId: null,
           awaitingClientTools: false,
           pendingClientTools: null,
+          pendingApproval: null,
+          pendingQuestion: null,
           error: controller.signal.aborted ? null : errorMessage,
         })
         throw err
@@ -2734,6 +3266,16 @@ export function createHarnessSessionController(
           }))
         }
         params.onDelta?.(delta)
+      }
+
+      const onReasoningDelta = (delta: string): void => {
+        if (targetAssistantId) {
+          updateAssistantMessage(targetAssistantId, msg => ({
+            ...msg,
+            reasoningContent: `${msg.reasoningContent ?? ''}${delta}`,
+          }))
+        }
+        params.onReasoningDelta?.(delta)
       }
 
       const onToolUpdate = (trace: HarnessToolTrace): void => {
@@ -2773,6 +3315,7 @@ export function createHarnessSessionController(
           sessionId: params.sessionId ?? state.sessionId,
           signal: params.signal ?? controller.signal,
           onDelta,
+          onReasoningDelta,
           onToolCall: trace => {
             onToolUpdate(trace)
             params.onToolCall?.(trace)
@@ -2783,6 +3326,26 @@ export function createHarnessSessionController(
           },
           onProposal,
           onClientToolRequired,
+          onApprovalRequired: payload => {
+            publish({ ...state, pendingApproval: payload })
+            params.onApprovalRequired?.(payload)
+          },
+          onQuestionRequired: payload => {
+            publish({ ...state, pendingQuestion: payload })
+            params.onQuestionRequired?.(payload)
+          },
+          onSubagentStarted: payload => {
+            publish({ ...state, subagents: upsertSubagent(state.subagents ?? [], payload) })
+            params.onSubagentStarted?.(payload)
+          },
+          onSubagentFinished: payload => {
+            publish({ ...state, subagents: upsertSubagent(state.subagents ?? [], payload) })
+            params.onSubagentFinished?.(payload)
+          },
+          onTeamTaskUpdated: payload => {
+            publish({ ...state, teamTasks: upsertTeamTask(state.teamTasks ?? [], payload) })
+            params.onTeamTaskUpdated?.(payload)
+          },
         })
         if (activeAbortController === controller) {
           activeAbortController = null
@@ -2794,9 +3357,11 @@ export function createHarnessSessionController(
         const finalizedMessages = targetAssistantId
           ? state.messages.map((msg): HarnessControllerMessage => {
             if (msg.id !== targetAssistantId) return msg
+            const finalReasoning = msg.reasoningContent || result.reasoningText
             return {
               ...msg,
               content: msg.content.length > 0 ? msg.content : result.text,
+              ...(finalReasoning ? { reasoningContent: finalReasoning } : {}),
               streaming: isAwaiting,
               ...(result.proposal ? { proposal: result.proposal } : {}),
             }
@@ -2809,6 +3374,8 @@ export function createHarnessSessionController(
           activeRunId: isAwaiting ? (result.runId ?? result.pendingClientTools?.run_id ?? null) : null,
           awaitingClientTools: isAwaiting,
           pendingClientTools: isAwaiting ? (result.pendingClientTools ?? null) : null,
+          pendingApproval: null,
+          pendingQuestion: null,
           error: null,
         })
         return result
@@ -2824,10 +3391,76 @@ export function createHarnessSessionController(
           activeRunId: null,
           awaitingClientTools: false,
           pendingClientTools: null,
+          pendingApproval: null,
+          pendingQuestion: null,
           error: controller.signal.aborted ? null : errorMessage,
         })
         throw err
       }
+    },
+
+    respondToApproval: respondToApprovalImpl as HarnessSessionController['respondToApproval'],
+    respondToQuestion: respondToQuestionImpl as HarnessSessionController['respondToQuestion'],
+
+    async forkSession(
+      forkOpts: HarnessForkSessionOptions & { readonly sessionId?: string } = {},
+    ): Promise<HarnessForkSessionResult> {
+      const sourceSessionId = forkOpts.sessionId?.trim() || state.sessionId
+      if (state.streaming || state.awaitingClientTools) {
+        await stop('Forked session')
+      }
+      const { sessionId: _ignored, ...rest } = forkOpts
+      const res = await client.forkSession(sourceSessionId, {
+        ...(state.appId ? { appId: state.appId } : {}),
+        ...rest,
+      })
+      if (res.session_id) {
+        const nextSessions = res.summary
+          ? [res.summary, ...state.sessions.filter(s => s.session_id !== res.session_id)]
+          : state.sessions
+        publish({
+          ...state,
+          sessionId: res.session_id,
+          sessions: nextSessions,
+          messages: res.session ? mapDetailMessages(res.session.messages) : state.messages,
+          toolTraces: [],
+          pendingApproval: null,
+          pendingQuestion: null,
+          subagents: [],
+          teamTasks: [],
+          error: null,
+        })
+      }
+      return res
+    },
+
+    async archiveSession(
+      sessionId?: string,
+      archived = true,
+    ): Promise<HarnessPatchSessionResponse> {
+      const targetId = sessionId?.trim() || state.sessionId
+      const res = await client.archiveSession(targetId, archived)
+      const nextSessions = archived
+        ? state.sessions.filter(s => s.session_id !== targetId)
+        : (res.summary
+          ? [res.summary, ...state.sessions.filter(s => s.session_id !== targetId)]
+          : state.sessions.map(s => (s.session_id === targetId ? { ...s, archived: false } : s)))
+      publish({ ...state, sessions: nextSessions })
+      return res
+    },
+
+    async renameSession(
+      titleOrSessionId: string,
+      maybeTitle?: string,
+    ): Promise<HarnessRenameSessionResponse> {
+      const targetId = maybeTitle !== undefined ? titleOrSessionId.trim() : state.sessionId
+      const title = maybeTitle !== undefined ? maybeTitle : titleOrSessionId
+      const res = await client.renameSession(targetId, title)
+      const nextSessions = state.sessions.map(s =>
+        s.session_id === targetId ? { ...s, title: res.title || title } : s,
+      )
+      publish({ ...state, sessions: nextSessions })
+      return res
     },
 
     stop,
@@ -2847,6 +3480,10 @@ export function createHarnessSessionController(
         activeRunId: null,
         awaitingClientTools: false,
         pendingClientTools: null,
+        pendingApproval: null,
+        pendingQuestion: null,
+        subagents: [],
+        teamTasks: [],
         error: null,
       })
     },

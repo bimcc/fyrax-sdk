@@ -1,0 +1,935 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FyraX MFE Host Sandbox (fyra.mfe.v1)</title>
+  <style>
+    :root,
+    :root[data-theme="light"] {
+      --fyra-bg-canvas: #f5f7fb;
+      --fyra-bg-surface: #ffffff;
+      --fyra-bg-subtle: #eef2f8;
+      --fyra-border-default: #d6deeb;
+      --fyra-text-primary: #142033;
+      --fyra-text-secondary: #4e5d78;
+      --fyra-accent-primary: #2563eb;
+      --fyra-accent-primary-hover: #1d4ed8;
+      --fyra-status-success: #15803d;
+      --fyra-status-warning: #b45309;
+      --fyra-status-danger: #b91c1c;
+      --fyra-radius-md: 8px;
+      --fyra-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --fyra-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    :root[data-theme="dark"] {
+      --fyra-bg-canvas: #0d1320;
+      --fyra-bg-surface: #151e30;
+      --fyra-bg-subtle: #1e2a42;
+      --fyra-border-default: #2d3c59;
+      --fyra-text-primary: #eef3fb;
+      --fyra-text-secondary: #9fb0cc;
+      --fyra-accent-primary: #3b82f6;
+      --fyra-accent-primary-hover: #60a5fa;
+      --fyra-status-success: #4ade80;
+      --fyra-status-warning: #fbbf24;
+      --fyra-status-danger: #f87171;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      background: var(--fyra-bg-canvas);
+      color: var(--fyra-text-primary);
+      font-family: var(--fyra-font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    header.topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      background: var(--fyra-bg-surface);
+      border-bottom: 1px solid var(--fyra-border-default);
+      flex-shrink: 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-badge {
+      background: var(--fyra-accent-primary);
+      color: #fff;
+      font-weight: 700;
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      letter-spacing: 0.03em;
+    }
+
+    .tab-title {
+      font-weight: 600;
+      font-size: 14px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--fyra-border-default);
+      background: var(--fyra-bg-subtle);
+      color: var(--fyra-text-secondary);
+    }
+
+    .pill.dirty {
+      border-color: var(--fyra-status-warning);
+      color: var(--fyra-status-warning);
+    }
+
+    .pill.ready {
+      border-color: var(--fyra-status-success);
+      color: var(--fyra-status-success);
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    main.layout {
+      display: grid;
+      grid-template-columns: 330px 1fr;
+      flex: 1;
+      min-height: 0;
+    }
+
+    aside.sidebar {
+      background: var(--fyra-bg-surface);
+      border-right: 1px solid var(--fyra-border-default);
+      padding: 12px 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    section.panel {
+      border: 1px solid var(--fyra-border-default);
+      border-radius: var(--fyra-radius-md);
+      padding: 10px 12px;
+      background: var(--fyra-bg-canvas);
+    }
+
+    section.panel h2 {
+      margin: 0 0 8px 0;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fyra-text-secondary);
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin-bottom: 8px;
+    }
+
+    .field-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--fyra-text-secondary);
+    }
+
+    input[type="text"],
+    input[type="url"],
+    select {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--fyra-border-default);
+      background: var(--fyra-bg-surface);
+      color: var(--fyra-text-primary);
+      font-size: 12px;
+      font-family: var(--fyra-font-sans);
+    }
+
+    input.mono {
+      font-family: var(--fyra-font-mono);
+      font-size: 11px;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      cursor: pointer;
+      border-radius: 6px;
+      border: 1px solid var(--fyra-border-default);
+      background: var(--fyra-bg-surface);
+      color: var(--fyra-text-primary);
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    button:hover {
+      background: var(--fyra-bg-subtle);
+    }
+
+    button.primary {
+      background: var(--fyra-accent-primary);
+      border-color: var(--fyra-accent-primary);
+      color: #ffffff;
+    }
+
+    button.primary:hover {
+      background: var(--fyra-accent-primary-hover);
+    }
+
+    button.module-btn {
+      width: 100%;
+      text-align: left;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 5px;
+    }
+
+    button.module-btn code {
+      font-family: var(--fyra-font-mono);
+      font-size: 11px;
+      color: var(--fyra-text-secondary);
+    }
+
+    .workspace {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .toast-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 0 12px;
+    }
+
+    .toast {
+      margin-top: 8px;
+      padding: 7px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--fyra-border-default);
+      background: var(--fyra-bg-surface);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+    }
+
+    .toast.success { border-color: var(--fyra-status-success); }
+    .toast.warning { border-color: var(--fyra-status-warning); }
+    .toast.error { border-color: var(--fyra-status-danger); }
+
+    .stage-wrap {
+      flex: 1;
+      min-height: 220px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .stage-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: var(--fyra-text-secondary);
+    }
+
+    iframe#guestFrame {
+      width: 100%;
+      flex: 1;
+      border: 1px solid var(--fyra-border-default);
+      border-radius: var(--fyra-radius-md);
+      background: var(--fyra-bg-surface);
+    }
+
+    .inspector {
+      height: 240px;
+      border-top: 1px solid var(--fyra-border-default);
+      background: var(--fyra-bg-surface);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+    }
+
+    .inspector-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 12px;
+      border-bottom: 1px solid var(--fyra-border-default);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .log-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 10px;
+      font-family: var(--fyra-font-mono);
+      font-size: 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .log-row {
+      padding: 5px 8px;
+      border-radius: 5px;
+      background: var(--fyra-bg-canvas);
+      border: 1px solid var(--fyra-border-default);
+      word-break: break-all;
+    }
+
+    .log-row .dir {
+      font-weight: 700;
+      margin-right: 6px;
+    }
+
+    .log-row.out .dir { color: var(--fyra-accent-primary); }
+    .log-row.in .dir { color: var(--fyra-status-success); }
+    .log-row.err .dir { color: var(--fyra-status-danger); }
+    .log-row.sys .dir { color: var(--fyra-status-warning); }
+
+    .hint {
+      font-size: 11px;
+      color: var(--fyra-text-secondary);
+      margin: 4px 0 0 0;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-badge">fyra.mfe.v1</span>
+      <span id="hostTabTitle" class="tab-title">FyraX Host Sandbox</span>
+      <span id="readyBadge" class="pill">Guest: Idle</span>
+      <span id="dirtyBadge" class="pill" style="display: none;">Unsaved Changes (dirty)</span>
+      <span id="capsBadge" class="pill" style="display: none;"></span>
+    </div>
+    <div class="topbar-actions">
+      <span id="breadcrumbText" class="pill" style="display: none;"></span>
+      <button id="toggleThemeBtn" type="button">Theme: Light</button>
+      <button id="pushContextBtn" type="button" class="primary">Push Context + Tokens</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="panel">
+        <h2>1. Guest App &amp; Strict Origin</h2>
+        <div class="field">
+          <label for="guestUrl">Guest URL (http/https)</label>
+          <input id="guestUrl" class="mono" type="url" value="http://127.0.0.1:5173/?embed=fyrabox" />
+        </div>
+        <div class="field">
+          <label for="allowedOrigin">Strict Allowed Origin (no wildcard)</label>
+          <input id="allowedOrigin" class="mono" type="url" value="http://127.0.0.1:5173" />
+        </div>
+        <div class="btn-row">
+          <button id="loadGuestBtn" type="button" class="primary">Load Guest</button>
+          <button id="reloadGuestBtn" type="button">Reload</button>
+          <button id="deriveOriginBtn" type="button">Sync Origin</button>
+        </div>
+        <p class="hint">Every <code>postMessage</code> uses the explicit validated origin above and verifies <code>event.source === iframe.contentWindow</code>.</p>
+      </section>
+
+      <section class="panel">
+        <h2>2. Mock Identity &amp; Context</h2>
+        <div class="field-row">
+          <div class="field">
+            <label for="tenantId">Tenant ID</label>
+            <input id="tenantId" class="mono" type="text" value="tenant-demo-01" />
+          </div>
+          <div class="field">
+            <label for="tenantCode">Tenant Code</label>
+            <input id="tenantCode" class="mono" type="text" value="ACME" />
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="workspaceId">Workspace ID</label>
+            <input id="workspaceId" class="mono" type="text" value="ws-project-alpha" />
+          </div>
+          <div class="field">
+            <label for="appKey">App Key</label>
+            <input id="appKey" class="mono" type="text" value="erp-workorder" />
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="userName">User Name</label>
+            <input id="userName" type="text" value="Alice Engineer" />
+          </div>
+          <div class="field">
+            <label for="surfaceSelect">Surface</label>
+            <select id="surfaceSelect">
+              <option value="web">web (fyrax-web)</option>
+              <option value="desktop">desktop (fyrax-desktop)</option>
+              <option value="mobile">mobile (fyrax-mobile)</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="ticketInput">Mock 30s Embed Ticket</label>
+          <input id="ticketInput" class="mono" type="text" value="mock_embed_ticket_init_0001" />
+        </div>
+        <div class="btn-row">
+          <button id="mintTicketBtn" type="button">Mint Fresh Ticket</button>
+          <button id="emitEventBtn" type="button">Emit Host Event</button>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>3. Dispatch fyra:mfe:navigate</h2>
+        <button type="button" class="module-btn" data-route="/dashboard" data-module="overview">
+          <span>Overview Dashboard</span>
+          <code>/dashboard</code>
+        </button>
+        <button type="button" class="module-btn" data-route="/workorders" data-module="workorders.list">
+          <span>Workorders List</span>
+          <code>/workorders</code>
+        </button>
+        <button type="button" class="module-btn" data-route="/analytics" data-module="analytics.main">
+          <span>Analytics Report</span>
+          <code>/analytics</code>
+        </button>
+        <div class="field" style="margin-top: 8px;">
+          <label for="customRoute">Custom Route</label>
+          <input id="customRoute" class="mono" type="text" value="/workorders/WO-2026-001" />
+        </div>
+        <div class="btn-row" style="align-items: center;">
+          <button id="customNavigateBtn" type="button" class="primary">Navigate</button>
+          <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
+            <input id="replaceHistoryChk" type="checkbox" /> replace history
+          </label>
+        </div>
+        <p class="hint">Respects guest <code>set-dirty</code> unsaved-changes guard and logs <code>fyra:mfe:ack</code> latency.</p>
+      </section>
+
+      <section class="panel">
+        <h2>4. Handled Guest RPC Actions</h2>
+        <p class="hint" style="margin-top:0;">
+          Automatically handles and acks:
+          <code>set-dirty</code>, <code>set-title</code>, <code>set-breadcrumb</code>,
+          <code>notify</code>, <code>refresh-ticket</code>, <code>navigate</code>,
+          <code>nav.close</code>, <code>device.info</code>.
+        </p>
+        <div class="btn-row">
+          <button id="resetDirtyBtn" type="button">Clear Host Dirty Flag</button>
+        </div>
+      </section>
+    </aside>
+
+    <div class="workspace">
+      <div id="toastBar" class="toast-bar" aria-live="polite"></div>
+
+      <div class="stage-wrap">
+        <div class="stage-meta">
+          <span id="stageStatus">Ready. Enter a local guest URL and click "Load Guest".</span>
+          <span id="heightStatus">iframe height: auto</span>
+        </div>
+        <iframe
+          id="guestFrame"
+          title="FyraX MFE Guest Container"
+          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
+        ></iframe>
+      </div>
+
+      <section class="inspector">
+        <div class="inspector-head">
+          <span>Live fyra.mfe.v1 Traffic Inspector</span>
+          <div class="btn-row">
+            <span id="msgCounter" class="pill">0 messages</span>
+            <button id="clearLogBtn" type="button">Clear Log</button>
+          </div>
+        </div>
+        <div id="logList" class="log-list"></div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    (() => {
+      const PROTOCOL = "fyra.mfe.v1";
+      const THEME_TOKENS = {
+        light: {
+          "--fyra-bg-canvas": "#f5f7fb",
+          "--fyra-bg-surface": "#ffffff",
+          "--fyra-bg-subtle": "#eef2f8",
+          "--fyra-border-default": "#d6deeb",
+          "--fyra-text-primary": "#142033",
+          "--fyra-text-secondary": "#4e5d78",
+          "--fyra-accent-primary": "#2563eb",
+        },
+        dark: {
+          "--fyra-bg-canvas": "#0d1320",
+          "--fyra-bg-surface": "#151e30",
+          "--fyra-bg-subtle": "#1e2a42",
+          "--fyra-border-default": "#2d3c59",
+          "--fyra-text-primary": "#eef3fb",
+          "--fyra-text-secondary": "#9fb0cc",
+          "--fyra-accent-primary": "#3b82f6",
+        },
+      };
+
+      const state = {
+        theme: "light",
+        dirty: false,
+        dirtyMessage: "",
+        ready: false,
+        capabilities: [],
+        ticketSeq: 1,
+        reqSeq: 1,
+        msgCount: 0,
+        pendingNav: new Map(),
+      };
+
+      const el = {
+        guestUrl: document.getElementById("guestUrl"),
+        allowedOrigin: document.getElementById("allowedOrigin"),
+        tenantId: document.getElementById("tenantId"),
+        tenantCode: document.getElementById("tenantCode"),
+        workspaceId: document.getElementById("workspaceId"),
+        appKey: document.getElementById("appKey"),
+        userName: document.getElementById("userName"),
+        surfaceSelect: document.getElementById("surfaceSelect"),
+        ticketInput: document.getElementById("ticketInput"),
+        customRoute: document.getElementById("customRoute"),
+        replaceHistoryChk: document.getElementById("replaceHistoryChk"),
+        guestFrame: document.getElementById("guestFrame"),
+        hostTabTitle: document.getElementById("hostTabTitle"),
+        readyBadge: document.getElementById("readyBadge"),
+        dirtyBadge: document.getElementById("dirtyBadge"),
+        capsBadge: document.getElementById("capsBadge"),
+        breadcrumbText: document.getElementById("breadcrumbText"),
+        toggleThemeBtn: document.getElementById("toggleThemeBtn"),
+        stageStatus: document.getElementById("stageStatus"),
+        heightStatus: document.getElementById("heightStatus"),
+        toastBar: document.getElementById("toastBar"),
+        logList: document.getElementById("logList"),
+        msgCounter: document.getElementById("msgCounter"),
+      };
+
+      function parseStrictOrigin(raw) {
+        const trimmed = String(raw || "").trim();
+        if (!trimmed || trimmed.includes("*")) {
+          return null;
+        }
+        try {
+          const parsed = new URL(trimmed);
+          if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+            return null;
+          }
+          return parsed.origin;
+        } catch {
+          return null;
+        }
+      }
+
+      function mintMockTicket() {
+        state.ticketSeq += 1;
+        const suffix = Math.random().toString(36).slice(2, 10);
+        const ticket = `mock_embed_ticket_${String(state.ticketSeq).padStart(4, "0")}_${suffix}`;
+        el.ticketInput.value = ticket;
+        return ticket;
+      }
+
+      function addLog(direction, label, payload) {
+        state.msgCount += 1;
+        el.msgCounter.textContent = `${state.msgCount} message${state.msgCount === 1 ? "" : "s"}`;
+        const row = document.createElement("div");
+        row.className = `log-row ${direction}`;
+        const ts = new Date().toISOString().slice(11, 23);
+        const dirTag = document.createElement("span");
+        dirTag.className = "dir";
+        dirTag.textContent = `[${ts}] ${label}`;
+        const body = document.createElement("span");
+        body.textContent = typeof payload === "string" ? payload : JSON.stringify(payload);
+        row.appendChild(dirTag);
+        row.appendChild(body);
+        el.logList.prepend(row);
+      }
+
+      function showToast(level, message) {
+        const toast = document.createElement("div");
+        toast.className = `toast ${level || "info"}`;
+        const text = document.createElement("span");
+        text.textContent = `[${String(level || "info").toUpperCase()}] ${message}`;
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.textContent = "Dismiss";
+        closeBtn.addEventListener("click", () => toast.remove());
+        toast.appendChild(text);
+        toast.appendChild(closeBtn);
+        el.toastBar.prepend(toast);
+        setTimeout(() => toast.remove(), 7000);
+      }
+
+      function updateDirtyUi(isDirty, reason) {
+        state.dirty = Boolean(isDirty);
+        state.dirtyMessage = reason ? String(reason) : "";
+        el.dirtyBadge.style.display = state.dirty ? "inline-flex" : "none";
+        el.dirtyBadge.title = state.dirtyMessage || "Guest reported unsaved changes";
+      }
+
+      function postToGuest(message) {
+        const targetOrigin = parseStrictOrigin(el.allowedOrigin.value);
+        if (!targetOrigin) {
+          addLog("err", "BLOCKED", "Refused postMessage: allowedOrigin must be a valid http(s) origin without wildcards.");
+          showToast("error", "Invalid allowedOrigin — refusing to send postMessage.");
+          return false;
+        }
+        const win = el.guestFrame.contentWindow;
+        if (!win) {
+          addLog("err", "BLOCKED", "Guest iframe window is not mounted yet.");
+          return false;
+        }
+        win.postMessage(message, targetOrigin);
+        addLog("out", `HOST -> GUEST (${message.type})`, message);
+        return true;
+      }
+
+      function buildContextMessage() {
+        const surface = el.surfaceSelect.value;
+        const platformMap = {
+          web: "fyrax-web",
+          desktop: "fyrax-desktop",
+          mobile: "fyrax-mobile",
+        };
+        const accentColor = state.theme === "dark" ? "#3b82f6" : "#2563eb";
+        return {
+          protocol: PROTOCOL,
+          type: "fyra:mfe:context",
+          ticket: el.ticketInput.value.trim() || mintMockTicket(),
+          clientId: `sandbox-${el.appKey.value.trim() || "app"}`,
+          appKey: el.appKey.value.trim() || "erp-workorder",
+          moduleKey: "overview",
+          tenantId: el.tenantId.value.trim() || "tenant-demo-01",
+          tenantCode: el.tenantCode.value.trim() || "ACME",
+          workspaceId: el.workspaceId.value.trim() || "ws-project-alpha",
+          userName: el.userName.value.trim() || "Alice Engineer",
+          theme: state.theme,
+          accentColor,
+          themeTokens: THEME_TOKENS[state.theme],
+          locale: "en-US",
+          verifyEndpoint: "http://127.0.0.1:8080/api/v1/oauth2/embed-tickets:verify",
+          platform: platformMap[surface] || "fyrax-web",
+          surface,
+          mobileMode: surface === "mobile" ? "dedicated_h5" : "responsive_web",
+          hostCapabilities: [
+            "refresh-ticket",
+            "notify",
+            "navigate",
+            "set-title",
+            "set-breadcrumb",
+            "set-dirty",
+            "nav.close",
+            "device.info",
+          ],
+        };
+      }
+
+      function sendContext() {
+        const msg = buildContextMessage();
+        postToGuest(msg);
+      }
+
+      function applyTheme(nextTheme) {
+        state.theme = nextTheme === "dark" ? "dark" : "light";
+        document.documentElement.setAttribute("data-theme", state.theme);
+        el.toggleThemeBtn.textContent = `Theme: ${state.theme === "dark" ? "Dark" : "Light"}`;
+        if (state.ready) {
+          postToGuest({
+            protocol: PROTOCOL,
+            type: "MFE_THEME_CHANGE",
+            theme: state.theme,
+            accentColor: state.theme === "dark" ? "#3b82f6" : "#2563eb",
+          });
+          sendContext();
+        }
+      }
+
+      function dispatchNavigate(route, moduleKey) {
+        if (state.dirty) {
+          const promptMsg = state.dirtyMessage || "The guest app has unsaved changes. Leave this view anyway?";
+          if (!window.confirm(promptMsg)) {
+            addLog("sys", "GUARD", `Navigation to ${route} cancelled by unsaved-changes guard.`);
+            return;
+          }
+        }
+        const requestId = `nav-${Date.now()}-${state.reqSeq++}`;
+        const msg = {
+          protocol: PROTOCOL,
+          type: "fyra:mfe:navigate",
+          requestId,
+          route,
+          ...(moduleKey ? { moduleKey } : {}),
+          replace: Boolean(el.replaceHistoryChk.checked),
+        };
+        const sentAt = performance.now();
+        if (!postToGuest(msg)) return;
+
+        const timer = setTimeout(() => {
+          state.pendingNav.delete(requestId);
+          addLog("sys", "TIMEOUT", `No fyra:mfe:ack received for ${requestId} (${route}) within 2500ms.`);
+          showToast("warning", `Navigate timeout for ${route} (guest may not register onNavigate).`);
+        }, 2500);
+
+        state.pendingNav.set(requestId, { route, sentAt, timer });
+      }
+
+      function replyAck(requestId, ok, result, error) {
+        const ack = {
+          protocol: PROTOCOL,
+          type: "fyra:mfe:ack",
+          requestId,
+          ok: Boolean(ok),
+          ...(result !== undefined ? { result } : {}),
+          ...(error ? { error } : {}),
+        };
+        postToGuest(ack);
+      }
+
+      function handleGuestAction(data) {
+        const { requestId, action, payload = {} } = data;
+        if (!requestId || !action) return;
+
+        switch (action) {
+          case "set-dirty": {
+            updateDirtyUi(Boolean(payload.dirty), payload.message || payload.reason);
+            replyAck(requestId, true, { dirty: state.dirty });
+            break;
+          }
+          case "set-title": {
+            const nextTitle = String(payload.title || "FyraX Host Sandbox").slice(0, 120);
+            el.hostTabTitle.textContent = nextTitle;
+            replyAck(requestId, true, { title: nextTitle });
+            break;
+          }
+          case "set-breadcrumb": {
+            const items = Array.isArray(payload.items) ? payload.items : [];
+            const labels = items.map((it) => (typeof it === "string" ? it : it?.label || "")).filter(Boolean);
+            el.breadcrumbText.textContent = labels.join(" / ");
+            el.breadcrumbText.style.display = labels.length ? "inline-flex" : "none";
+            replyAck(requestId, true, { count: labels.length });
+            break;
+          }
+          case "notify": {
+            const level = payload.level || payload.type || "info";
+            const message = payload.message || payload.title || "Notification from guest";
+            showToast(level, message);
+            replyAck(requestId, true, { delivered: true });
+            break;
+          }
+          case "refresh-ticket": {
+            const freshTicket = mintMockTicket();
+            replyAck(requestId, true, {
+              ticket: freshTicket,
+              expiresInSeconds: 30,
+              verifyEndpoint: "http://127.0.0.1:8080/api/v1/oauth2/embed-tickets:verify",
+            });
+            break;
+          }
+          case "navigate": {
+            const target = payload.route || payload.path || payload.url || "/";
+            showToast("info", `Guest requested host navigation to: ${target}`);
+            replyAck(requestId, true, { navigated: target });
+            break;
+          }
+          case "nav.close": {
+            showToast("info", "Guest requested closing active tab (nav.close).");
+            replyAck(requestId, true, { closed: true });
+            break;
+          }
+          case "device.info": {
+            replyAck(requestId, true, {
+              platform: `fyrax-${el.surfaceSelect.value}`,
+              surface: el.surfaceSelect.value,
+              userAgent: navigator.userAgent,
+            });
+            break;
+          }
+          default: {
+            replyAck(requestId, false, undefined, `Unsupported action in sandbox: ${action}`);
+          }
+        }
+      }
+
+      window.addEventListener("message", (event) => {
+        const expectedOrigin = parseStrictOrigin(el.allowedOrigin.value);
+        if (!expectedOrigin || event.origin !== expectedOrigin) {
+          if (event.data && typeof event.data === "object" && event.data.protocol === PROTOCOL) {
+            addLog("err", "REJECTED ORIGIN", { receivedOrigin: event.origin, expectedOrigin });
+          }
+          return;
+        }
+        if (event.source !== el.guestFrame.contentWindow) {
+          addLog("err", "REJECTED SOURCE", "Message did not originate from active guest iframe contentWindow.");
+          return;
+        }
+
+        const data = event.data;
+        if (!data || typeof data !== "object" || data.protocol !== PROTOCOL) {
+          return;
+        }
+
+        addLog("in", `GUEST -> HOST (${data.type})`, data);
+
+        if (data.type === "fyra:mfe:ready" || data.type === "MFE_READY") {
+          state.ready = true;
+          state.capabilities = Array.isArray(data.capabilities) ? data.capabilities : [];
+          el.readyBadge.textContent = "Guest: Ready";
+          el.readyBadge.className = "pill ready";
+          if (state.capabilities.length > 0) {
+            el.capsBadge.textContent = `caps: ${state.capabilities.join(", ")}`;
+            el.capsBadge.style.display = "inline-flex";
+          } else {
+            el.capsBadge.style.display = "none";
+          }
+          if (typeof data.title === "string" && data.title.trim()) {
+            el.hostTabTitle.textContent = data.title.trim();
+          }
+          sendContext();
+        } else if (data.type === "fyra:mfe:resize") {
+          const h = Number(data.height);
+          if (Number.isFinite(h) && h > 0 && h <= 4000) {
+            el.heightStatus.textContent = `reported height: ${Math.round(h)}px`;
+          }
+        } else if (data.type === "fyra:mfe:action") {
+          handleGuestAction(data);
+        } else if (data.type === "fyra:mfe:ack") {
+          const pending = state.pendingNav.get(data.requestId);
+          if (pending) {
+            clearTimeout(pending.timer);
+            state.pendingNav.delete(data.requestId);
+            const ms = Math.round(performance.now() - pending.sentAt);
+            showToast(
+              data.ok ? "success" : "error",
+              `Navigate ${pending.route}: ${data.ok ? "OK" : data.error || "FAILED"} (${ms}ms)`
+            );
+          }
+        } else if (data.type === "fyra:mfe:event") {
+          showToast("info", `Guest event "${data.topic}" received.`);
+        }
+      });
+
+      function loadGuest() {
+        const rawUrl = el.guestUrl.value.trim();
+        const originFromUrl = parseStrictOrigin(rawUrl);
+        if (!originFromUrl) {
+          showToast("error", "Guest URL must be a valid http:// or https:// URL.");
+          return;
+        }
+        if (!parseStrictOrigin(el.allowedOrigin.value)) {
+          el.allowedOrigin.value = originFromUrl;
+        }
+        state.ready = false;
+        updateDirtyUi(false);
+        el.readyBadge.textContent = "Guest: Loading...";
+        el.readyBadge.className = "pill";
+        el.capsBadge.style.display = "none";
+        el.stageStatus.textContent = `Mounted ${rawUrl} (strict origin: ${el.allowedOrigin.value})`;
+        el.guestFrame.src = rawUrl;
+        addLog("sys", "MOUNT", { url: rawUrl, allowedOrigin: el.allowedOrigin.value });
+      }
+
+      document.getElementById("loadGuestBtn").addEventListener("click", loadGuest);
+      document.getElementById("reloadGuestBtn").addEventListener("click", loadGuest);
+      document.getElementById("deriveOriginBtn").addEventListener("click", () => {
+        const derived = parseStrictOrigin(el.guestUrl.value);
+        if (derived) {
+          el.allowedOrigin.value = derived;
+          addLog("sys", "ORIGIN", `Updated allowedOrigin to ${derived}`);
+        } else {
+          showToast("error", "Cannot derive origin from invalid Guest URL.");
+        }
+      });
+      document.getElementById("toggleThemeBtn").addEventListener("click", () => {
+        applyTheme(state.theme === "light" ? "dark" : "light");
+      });
+      document.getElementById("pushContextBtn").addEventListener("click", sendContext);
+      document.getElementById("mintTicketBtn").addEventListener("click", () => {
+        const ticket = mintMockTicket();
+        addLog("sys", "TICKET", `Minted mock 30s ticket ${ticket}`);
+      });
+      document.getElementById("emitEventBtn").addEventListener("click", () => {
+        postToGuest({
+          protocol: PROTOCOL,
+          type: "fyra:mfe:event",
+          topic: "workspace.context.updated",
+          payload: {
+            tenantId: el.tenantId.value.trim(),
+            workspaceId: el.workspaceId.value.trim(),
+            theme: state.theme,
+          },
+          timestamp: new Date().toISOString(),
+        });
+      });
+      document.querySelectorAll("button.module-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          dispatchNavigate(btn.dataset.route || "/", btn.dataset.module || "");
+        });
+      });
+      document.getElementById("customNavigateBtn").addEventListener("click", () => {
+        const route = el.customRoute.value.trim();
+        if (route) dispatchNavigate(route, "custom");
+      });
+      document.getElementById("resetDirtyBtn").addEventListener("click", () => {
+        updateDirtyUi(false);
+        addLog("sys", "DIRTY", "Host dirty indicator cleared manually.");
+      });
+      document.getElementById("clearLogBtn").addEventListener("click", () => {
+        el.logList.textContent = "";
+        state.msgCount = 0;
+        el.msgCounter.textContent = "0 messages";
+      });
+    })();
+  </script>
+</body>
+</html>

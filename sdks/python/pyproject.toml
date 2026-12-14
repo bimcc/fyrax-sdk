@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fyraopen-sdk"
+version = "1.0.0"
+description = "Zero-dependency Python 3.11+ backend integration SDK for FyraBase and FyraHarness Server Mode (Trusted-BFF HMAC v1/v2, MCP Assertion OBO, Embed Tickets, Modules/Notifications, Streamable HTTP MCP)."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = []
+
+[tool.setuptools.packages.find]
+include = ["fyraopen_sdk*"]

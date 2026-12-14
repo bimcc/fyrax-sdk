@@ -40,7 +40,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/sdk.test.mjs test/embed.test.mjs test/surface-policy.test.mjs test/document-paradigm.test.mjs",
+    "test": "npm run build && node --test test/sdk.test.mjs test/embed.test.mjs test/surface-policy.test.mjs test/document-paradigm.test.mjs test/invitation-workspaces.test.mjs",
     "prepack": "npm run build"
   },
   "dependencies": {},

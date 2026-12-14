@@ -3124,4 +3124,295 @@ describe('@fyraopen/ai-chat-vue', () => {
       mounted.unmount();
     }
   });
+
+  it('38. ADR-014 harnessClient: forkSession wire parity, strict approval outcomes, reasoning.delta/status & FyraAIx v0.3 models', async () => {
+    const calls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+      calls.push({ url, method, body });
+
+      if (method === 'POST' && url.endsWith('/sessions/sess-1/fork')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            source_session_id: 'sess-1',
+            session_id: body?.new_session_id,
+            forked_from: 'sess-1',
+            forked_message_count: 4,
+            workspace_id: body?.workspace_id,
+            workspace_name: body?.workspace_name,
+            scope_key: body?.scope_key,
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (method === 'GET' && url.endsWith('/models?workspace_id=ws-1')) {
+        return new Response(
+          JSON.stringify({
+            source: 'fyraaix-v0.3',
+            default_model: 'deepseek-r1',
+            models: [
+              {
+                id: 'deepseek-r1',
+                model: 'deepseek-r1',
+                provider: 'fyraaix',
+                provider_name: 'FyraAIx',
+                label: 'DeepSeek R1',
+                status: 'active',
+                context_window: 131072,
+                max_output_tokens: 8192,
+                supports_tools: true,
+                supports_vision: false,
+                supports_reasoning: true,
+                reasoning_efforts: ['low', 'medium', 'high'],
+                default_reasoning_effort: 'medium',
+                sort_order: 2,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (method === 'POST' && url.endsWith('/runs/r1/approvals/a1')) {
+        return new Response(JSON.stringify({ ok: true, run_id: 'r1', approval_id: 'a1', outcome: body?.outcome }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (method === 'POST' && url.endsWith('/sessions/sess-1/chat')) {
+        return new Response(
+          createSseStream([
+            'event: run.started\ndata: {"run_id":"r-think","session_id":"sess-1"}\n\n',
+            'event: status\ndata: {"run_id":"r-think","phase":"reasoning","message":"正在深度思考…"}\n\n',
+            'event: reasoning.delta\ndata: {"run_id":"r-think","delta":"步骤1：校验边界"}\n\n',
+            'event: message.delta\ndata: {"delta":"结论已就绪。"}\n\n',
+            'event: run.completed\ndata: {"run_id":"r-think","session_id":"sess-1"}\n\n',
+          ]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    const fork = await client.forkSession('sess-1', {
+      newSessionId: 'sess-fork-2',
+      title: '分支 2',
+      upToMessageCount: 4,
+      workspaceId: 'ws-1',
+      workspaceName: '项目一',
+      scopeKey: 'app:ws-1',
+    });
+    expect(fork.sourceSessionId).toBe('sess-1');
+    expect(fork.sessionId).toBe('sess-fork-2');
+    expect(fork.forkedMessageCount).toBe(4);
+    expect(fork.copiedMessages).toBe(4);
+    expect(fork.workspaceId).toBe('ws-1');
+    expect(calls[0]?.body).toMatchObject({
+      new_session_id: 'sess-fork-2',
+      up_to_message_count: 4,
+      workspace_id: 'ws-1',
+      workspace_name: '项目一',
+      scope_key: 'app:ws-1',
+    });
+
+    await expect(
+      client.respondToApproval('r1', 'a1', { outcome: 'allow_session' as unknown as 'allow_once' }),
+    ).rejects.toThrow(/invalid_approval_outcome/);
+    const okAppr = await client.respondToApproval('r1', 'a1', { outcome: 'allowed-once' });
+    expect(okAppr.outcome).toBe('allowed-once');
+
+    const models = await client.listModels('ws-1');
+    expect(models).toHaveLength(1);
+    expect(models[0]).toMatchObject({
+      source: 'fyraaix-v0.3',
+      defaultModel: 'deepseek-r1',
+      providerName: 'FyraAIx',
+      label: 'DeepSeek R1',
+      contextWindow: 131072,
+      maxOutputTokens: 8192,
+      supportsTools: true,
+      supportsReasoning: true,
+      reasoningEfforts: ['low', 'medium', 'high'],
+      defaultReasoningEffort: 'medium',
+      sortOrder: 2,
+    });
+
+    const events = [];
+    for await (const ev of client.streamChat({
+      sessionId: 'sess-1',
+      prompt: '深度分析',
+      model: 'deepseek-r1',
+      deploymentRef: 'dep-r1',
+      reasoningEffort: 'high',
+    })) {
+      events.push(ev);
+    }
+    expect(events.some((e) => e.type === 'status' && e.label === '正在深度思考…')).toBe(true);
+    expect(events.some((e) => e.type === 'reasoning.delta' && e.delta === '步骤1：校验边界')).toBe(true);
+    const chatCall = calls.find((c) => c.url.endsWith('/chat'));
+    expect(chatCall?.body?.reasoning_effort).toBe('high');
+  });
+
+  it('39. ADR-014 FyraHarnessChat: wires live reasoning.delta to accordion, forwards model/deploymentRef/reasoningEffort, persists archive/restore/move-project & loads archived sessions', async () => {
+    const patches: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const chatBodies: Array<Record<string, unknown>> = [];
+    let listUrlSeen = '';
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+
+      if (method === 'GET' && url.includes('/sessions?')) {
+        listUrlSeen = url;
+        return new Response(
+          JSON.stringify({
+            sessions: [
+              { session_id: 'sess-live-1', title: '活跃会话', turn_count: 1, message_count: 2, archived: false },
+              { session_id: 'sess-arch-1', title: '历史归档会话', turn_count: 2, message_count: 4, archived: true },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (method === 'PATCH' && url.includes('/sessions/')) {
+        patches.push({ url, body });
+        return new Response(JSON.stringify({ ok: true, session_id: 'sess-live-1', ...body }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (method === 'POST' && url.endsWith('/chat')) {
+        chatBodies.push(body);
+        return new Response(
+          createSseStream([
+            'event: run.started\ndata: {"run_id":"run-live-r","session_id":"sess-live-1","model":"deepseek-r1"}\n\n',
+            'event: status\ndata: {"phase":"vision_routing","message":"自动切换识图模型"}\n\n',
+            'event: reasoning.delta\ndata: {"delta":"第一段推理链；"}\n\n',
+            'event: reasoning.delta\ndata: {"delta":"第二段推理链。"}\n\n',
+            'event: message.delta\ndata: {"delta":"完整答案输出。"}\n\n',
+            'event: run.completed\ndata: {"run_id":"run-live-r","session_id":"sess-live-1"}\n\n',
+          ]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    const harnessRef = ref<InstanceType<typeof FyraHarnessChat> | null>(null);
+    const mounted = mountVue(() =>
+      h(FyraHarnessChat, {
+        ref: harnessRef,
+        client,
+        appId: 'erp',
+        sessionId: 'sess-live-1',
+        model: 'deepseek-r1',
+        deploymentRef: 'dep-r1',
+        reasoningEffort: 'high',
+        mode: 'full',
+        showSessionSidebar: true,
+        allowArchive: true,
+        projects: [{ id: 'ws-p2', name: '二期项目' }],
+      }),
+    );
+
+    try {
+      await flush(8);
+      // 1. Loaded both active & archived sessions when allowArchive is enabled
+      expect(listUrlSeen).toContain('include_archived=true');
+      expect(mounted.el.querySelector('[data-chatbox-session-item="sess-live-1"]')).not.toBeNull();
+      expect(mounted.el.querySelector('[data-chatbox-session-item="sess-arch-1"]')).toBeNull();
+
+      // 2. Send prompt -> forwards model/deploymentRef/reasoningEffort & renders reasoning accordion live
+      await harnessRef.value?.sendPrompt('测试实时思考流');
+      await flush(8);
+      expect(chatBodies[0]).toMatchObject({
+        model: 'deepseek-r1',
+        deployment_ref: 'dep-r1',
+        reasoning_effort: 'high',
+      });
+      expect(harnessRef.value?.messages[1]?.reasoningContent).toBe('第一段推理链；第二段推理链。');
+      expect(mounted.el.querySelector('[data-chatbox-reasoning-box="true"]')).not.toBeNull();
+
+      // 3. Move session to project -> persists workspace_id & workspace_name via PATCH
+      (mounted.el.querySelector('[data-chatbox-session-menu-trigger="sess-live-1"]') as HTMLButtonElement | null)?.click();
+      await flush(2);
+      (mounted.el.querySelector('[data-chatbox-move-project-trigger="sess-live-1"]') as HTMLButtonElement | null)?.click();
+      await flush(2);
+      const moveBtn = mounted.el.querySelector(
+        '[data-chatbox-move-project-option="ws-p2"]',
+      ) as HTMLButtonElement | null;
+      expect(moveBtn).not.toBeNull();
+      moveBtn?.click();
+      await flush(6);
+      expect(
+        patches.some(
+          (p) =>
+            p.url.endsWith('/sessions/sess-live-1') &&
+            p.body.workspace_id === 'ws-p2' &&
+            p.body.workspace_name === '二期项目',
+        ),
+      ).toBe(true);
+
+      // 4. Archive session -> persists { archived: true } via PATCH
+      (mounted.el.querySelector('[data-chatbox-session-menu-trigger="sess-live-1"]') as HTMLButtonElement | null)?.click();
+      await flush(2);
+      const archiveBtn = mounted.el.querySelector(
+        '[data-chatbox-archive-session="sess-live-1"]',
+      ) as HTMLButtonElement | null;
+      expect(archiveBtn).not.toBeNull();
+      archiveBtn?.click();
+      await flush(6);
+      expect(patches.some((p) => p.url.endsWith('/sessions/sess-live-1') && p.body.archived === true)).toBe(true);
+
+      // 5. Open archived view & restore sess-arch-1 -> persists { archived: false } via PATCH
+      (mounted.el.querySelector('[data-chatbox-view-options-trigger="true"]') as HTMLButtonElement | null)?.click();
+      await flush(2);
+      (mounted.el.querySelector('[data-chatbox-archived-toggle="true"]') as HTMLButtonElement | null)?.click();
+      await flush(4);
+      const restoreBtn = mounted.el.querySelector(
+        '[data-chatbox-restore-session="sess-arch-1"]',
+      ) as HTMLButtonElement | null;
+      expect(restoreBtn).not.toBeNull();
+      restoreBtn?.click();
+      await flush(6);
+      expect(patches.some((p) => p.url.endsWith('/sessions/sess-arch-1') && p.body.archived === false)).toBe(true);
+    } finally {
+      mounted.unmount();
+    }
+  });
+
+  it('40. Interop: parseErrorMessage extracts nested sendAuthError { error: { code, message } }', async () => {
+    const fetchMock = vi.fn(async () => {
+      return new Response(
+        JSON.stringify({
+          ok: false,
+          code: 'invalid_bff_signature',
+          error: {
+            code: 'invalid_bff_signature',
+            message: 'X-Fyra-Signature HMAC verification failed.',
+          },
+        }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } },
+      );
+    });
+    const client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    await expect(client.listSessions()).rejects.toThrow(
+      /invalid_bff_signature: X-Fyra-Signature HMAC verification failed\./,
+    );
+  });
 });

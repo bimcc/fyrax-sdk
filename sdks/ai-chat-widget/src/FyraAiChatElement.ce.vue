@@ -50,6 +50,10 @@
           :api-base-url="apiBase"
           :app-id="appId"
           :agent-preset-id="agentPreset"
+          :model="model"
+          :deployment-ref="deploymentRef"
+          :reasoning-effort="normalizedReasoningEffort"
+          :stream-endpoint="normalizedStreamEndpoint"
           :session-id="sessionId"
           mode="compact"
           :theme="normalizedTheme"
@@ -58,6 +62,9 @@
           :brand-icon-url="brandIconUrl"
           :app-icon-urls="parsedAppIconUrls"
           :subtitle="subtitle"
+          :placeholder="placeholder"
+          :empty-title="emptyTitle"
+          :empty-subtitle="emptySubtitle"
           :show-header="true"
           :show-model-pill="resolvedShowModelPill"
           :allow-attachments="resolvedAllowAttachments"
@@ -72,6 +79,8 @@
           :show-runtime-controls="resolvedShowRuntimeControls"
           :execution-mode="normalizedExecutionMode"
           :agent-team-enabled="resolvedAgentTeamEnabled"
+          :agent-team-supported="resolvedAgentTeamSupported"
+          :context-provider="resolvedContextProvider"
           :credentials="normalizedCredentials"
           :auth-headers="parsedAuthHeaders"
           :get-auth-headers="resolvedGetAuthHeaders"
@@ -123,6 +132,10 @@
         :api-base-url="apiBase"
         :app-id="appId"
         :agent-preset-id="agentPreset"
+        :model="model"
+        :deployment-ref="deploymentRef"
+        :reasoning-effort="normalizedReasoningEffort"
+        :stream-endpoint="normalizedStreamEndpoint"
         :session-id="sessionId"
         :mode="normalizedMode === 'compact' ? 'compact' : 'full'"
         :theme="normalizedTheme"
@@ -131,6 +144,9 @@
         :brand-icon-url="brandIconUrl"
         :app-icon-urls="parsedAppIconUrls"
         :subtitle="subtitle"
+        :placeholder="placeholder"
+        :empty-title="emptyTitle"
+        :empty-subtitle="emptySubtitle"
         :show-header="true"
         :show-model-pill="resolvedShowModelPill"
         :allow-attachments="resolvedAllowAttachments"
@@ -146,6 +162,8 @@
         :show-runtime-controls="resolvedShowRuntimeControls"
         :execution-mode="normalizedExecutionMode"
         :agent-team-enabled="resolvedAgentTeamEnabled"
+        :agent-team-supported="resolvedAgentTeamSupported"
+        :context-provider="resolvedContextProvider"
         :credentials="normalizedCredentials"
         :auth-headers="parsedAuthHeaders"
         :get-auth-headers="resolvedGetAuthHeaders"
@@ -186,6 +204,8 @@ import {
   type HarnessClient,
 } from '@fyraopen/ai-chat-vue';
 import type {
+  WidgetApprovalDecisionInput,
+  WidgetApprovalDecisionResult,
   WidgetApprovalRequiredEvent,
   WidgetAttachment,
   WidgetAuthHeadersProvider,
@@ -194,12 +214,18 @@ import type {
   WidgetClientToolExecutor,
   WidgetClientToolPolicy,
   WidgetClientToolRequiredEvent,
+  WidgetContextProvider,
   WidgetCustomTransport,
   WidgetErrorEvent,
   WidgetExecutionMode,
+  WidgetForkSessionOptions,
+  WidgetForkSessionResult,
   WidgetImperativeApi,
   WidgetProposal,
   WidgetQuestionRequiredEvent,
+  WidgetQuestionResponseInput,
+  WidgetQuestionResponseResult,
+  WidgetReasoningEffort,
   WidgetSubagentEvent,
   WidgetSuggestedPrompt,
   WidgetTeamTaskUpdatedEvent,
@@ -211,6 +237,10 @@ const props = withDefaults(
     apiBase?: string;
     appId?: string;
     agentPreset?: string;
+    model?: string;
+    deploymentRef?: string;
+    reasoningEffort?: WidgetReasoningEffort | string;
+    streamEndpoint?: 'chat' | 'run' | string;
     sessionId?: string;
     theme?: 'light' | 'dark' | string;
     mode?: 'drawer' | 'inline' | 'compact' | string;
@@ -222,6 +252,9 @@ const props = withDefaults(
     /** Optional mapping of appId/iconKind to safe official brand icon URL (JS object or JSON attribute). */
     appIconUrls?: string | Readonly<Record<string, string>> | null;
     subtitle?: string;
+    placeholder?: string;
+    emptyTitle?: string;
+    emptySubtitle?: string;
     position?: 'right' | 'left' | string;
     open?: boolean | string;
     showTrigger?: boolean | string;
@@ -254,6 +287,10 @@ const props = withDefaults(
     executionMode?: WidgetExecutionMode | string;
     /** Enable multi-agent team orchestration under agent_runtime mode (default false). */
     agentTeamEnabled?: boolean | string;
+    /** Advertise whether agent team orchestration is supported by the backend (default true). */
+    agentTeamSupported?: boolean | string;
+    /** Optional dynamic page/application context provider callback (JS property). */
+    contextProvider?: WidgetContextProvider | null;
     /** Fetch credentials mode: 'include' | 'same-origin' | 'omit'. */
     credentials?: RequestCredentials | string;
     /** Generic business domain context (JSON attribute `scope-context` or JS object property `scopeContext`). */
@@ -276,6 +313,10 @@ const props = withDefaults(
     apiBase: HARNESS_DEFAULT_BASE_URL,
     appId: 'generic',
     agentPreset: '',
+    model: '',
+    deploymentRef: '',
+    reasoningEffort: '',
+    streamEndpoint: 'chat',
     sessionId: '',
     theme: 'light',
     mode: 'drawer',
@@ -284,6 +325,9 @@ const props = withDefaults(
     brandIconUrl: '',
     appIconUrls: null,
     subtitle: '',
+    placeholder: '输入问题或指令，Enter 发送 · Shift+Enter 换行…',
+    emptyTitle: '',
+    emptySubtitle: '已连接智能助手，支持流式回答、工具追踪与安全提案预览',
     position: 'right',
     open: false,
     showTrigger: false,
@@ -304,6 +348,8 @@ const props = withDefaults(
     showRuntimeControls: false,
     executionMode: 'auto',
     agentTeamEnabled: false,
+    agentTeamSupported: true,
+    contextProvider: null,
     credentials: 'include',
     scopeContext: null,
     authHeaders: null,
@@ -401,6 +447,29 @@ const normalizedExecutionMode = computed<WidgetExecutionMode>(() => {
   return 'auto';
 });
 const resolvedAgentTeamEnabled = computed(() => parseBooleanAttr(props.agentTeamEnabled, false));
+const resolvedAgentTeamSupported = computed(() => parseBooleanAttr(props.agentTeamSupported, true));
+const normalizedStreamEndpoint = computed<'chat' | 'run'>(() =>
+  String(props.streamEndpoint || '').trim().toLowerCase() === 'run' ? 'run' : 'chat',
+);
+const normalizedReasoningEffort = computed<WidgetReasoningEffort | undefined>(() => {
+  const val = String(props.reasoningEffort || '').trim().toLowerCase();
+  if (
+    val === 'none' ||
+    val === 'minimal' ||
+    val === 'low' ||
+    val === 'medium' ||
+    val === 'high' ||
+    val === 'xhigh' ||
+    val === 'max' ||
+    val === 'ultra'
+  ) {
+    return val;
+  }
+  return undefined;
+});
+const resolvedContextProvider = computed<WidgetContextProvider | null>(() =>
+  typeof props.contextProvider === 'function' ? props.contextProvider : null,
+);
 
 const parsedScopeContext = computed<Record<string, unknown> | null>(() =>
   parseJsonObjectAttr(props.scopeContext),
@@ -568,6 +637,35 @@ function getSessionId(): string {
   return harnessRef.value?.getSessionId() ?? props.sessionId ?? '';
 }
 
+async function forkSession(
+  sourceSessionIdOrOptions?: string | WidgetForkSessionOptions,
+  options?: WidgetForkSessionOptions,
+): Promise<WidgetForkSessionResult | null> {
+  if (!harnessRef.value) return null;
+  if (typeof sourceSessionIdOrOptions === 'string') {
+    return await harnessRef.value.forkSession(sourceSessionIdOrOptions, options);
+  }
+  return await harnessRef.value.forkSession(undefined, sourceSessionIdOrOptions);
+}
+
+async function respondToApproval(
+  approvalId: string,
+  input: WidgetApprovalDecisionInput,
+  runId?: string,
+): Promise<WidgetApprovalDecisionResult | null> {
+  if (!harnessRef.value) return null;
+  return await harnessRef.value.respondToApproval(approvalId, input, runId);
+}
+
+async function respondToQuestion(
+  requestId: string,
+  input: WidgetQuestionResponseInput,
+  runId?: string,
+): Promise<WidgetQuestionResponseResult | null> {
+  if (!harnessRef.value) return null;
+  return await harnessRef.value.respondToQuestion(requestId, input, runId);
+}
+
 function handleProposal(proposal: WidgetProposal): void {
   dispatchWidgetEvent('fyra-chat:proposal', proposal);
 }
@@ -670,6 +768,9 @@ const _widgetApi: WidgetImperativeApi = {
   clearSession,
   stop,
   getSessionId,
+  forkSession,
+  respondToApproval,
+  respondToQuestion,
 };
 
 defineExpose({

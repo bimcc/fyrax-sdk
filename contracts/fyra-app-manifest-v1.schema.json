@@ -1,0 +1,478 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/bimcc/fyrax-sdk/contracts/fyra-app-manifest-v1.schema.json",
+  "title": "Fyra Declarative Application Integration Manifest (fyra.app-manifest.v1)",
+  "description": "Canonical 1:1 FyraBase & FyraX declarative manifest describing an external or first-party business application's identity, integration/container/workspace modes, multi-surface delivery policy, secondary module tree, fyra.mfe.v1 container capabilities, OIDC metadata, and AI/MCP governance configuration.",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "appKey",
+    "name",
+    "workspaceMode",
+    "surfaces"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": "fyra.app-manifest.v1",
+      "description": "Fixed schema version identifier."
+    },
+    "appKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9._-]{1,63}$",
+      "description": "Globally unique stable application identifier (e.g. erp-workorder, fyravms)."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120,
+      "description": "Human-readable display name shown in FyraX App Plaza and sidebar."
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Optional semantic version of this application manifest or release."
+    },
+    "subtitle": {
+      "type": "string",
+      "maxLength": 200,
+      "description": "Short tagline displayed under the application name in catalog cards."
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 600,
+      "description": "Concise summary of the business application."
+    },
+    "category": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Catalog category key (e.g. erp, bim, collaboration, governance, analytics, utilities)."
+    },
+    "categoryLabel": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "description": "Human-readable localized display label for the category."
+    },
+    "icon": {
+      "type": "string",
+      "maxLength": 256,
+      "description": "Icon identifier or HTTPS icon URL."
+    },
+    "accent": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$",
+      "description": "Optional brand hex accent color (#RRGGBB)."
+    },
+    "integrationMode": {
+      "type": "string",
+      "enum": ["manifest_only", "manifest_oidc", "oidc_only"],
+      "default": "manifest_oidc",
+      "description": "Canonical FyraBase identity and onboarding integration mode."
+    },
+    "containerMode": {
+      "type": "string",
+      "enum": ["embedded_iframe", "redirect_window", "native_shell", "api_only"],
+      "default": "embedded_iframe",
+      "description": "Canonical host container mounting mode."
+    },
+    "embedMode": {
+      "type": "string",
+      "enum": ["iframe", "redirect"],
+      "default": "iframe",
+      "description": "Optional default browser embedding strategy."
+    },
+    "workspaceMode": {
+      "type": "string",
+      "enum": ["not_required", "optional", "required"],
+      "description": "Three-state workspace scope contract (ADR-012): not_required, optional, or required."
+    },
+    "passWorkspaceParam": {
+      "type": "boolean",
+      "default": false,
+      "description": "When true, FyraX appends workspace scope query parameter on launch."
+    },
+    "documentModes": {
+      "type": "array",
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["local", "personal_cloud", "workspace_governed"]
+      },
+      "description": "Supported ADR-013 document storage/governance tiers."
+    },
+    "governanceModel": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Optional domain document/data governance model (e.g. file_backed, domain_governed, hybrid)."
+    },
+    "billingProductKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9._-]{1,63}$",
+      "description": "Optional FyraBase commercial product key bound to this application."
+    },
+    "tags": {
+      "type": "array",
+      "maxItems": 24,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 48
+      }
+    },
+    "surfaces": {
+      "$ref": "#/$defs/SurfacesPolicy"
+    },
+    "launchUrl": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://",
+      "maxLength": 1024,
+      "description": "Primary entry URL for launching the application."
+    },
+    "desktopDownloadUrl": {
+      "type": "string",
+      "format": "uri",
+      "pattern": "^https?://",
+      "maxLength": 1024,
+      "description": "Optional installer download URL for native desktop clients."
+    },
+    "desktopProtocolUrl": {
+      "type": "string",
+      "pattern": "^[a-zA-Z][a-zA-Z0-9+.-]*://",
+      "maxLength": 512,
+      "description": "Optional custom URI scheme deep-link for launching the native desktop client."
+    },
+    "allowedOrigins": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^https?://[^/\\s*]+$"
+      },
+      "description": "Strict allowlist of trusted guest http(s) origins (wildcard '*' is forbidden)."
+    },
+    "redirectUris": {
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "format": "uri",
+        "pattern": "^https?://"
+      },
+      "description": "Authorized OIDC Authorization Code redirect URIs."
+    },
+    "oidc": {
+      "$ref": "#/$defs/OidcConfig"
+    },
+    "capabilities": {
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "description": "Declared application capabilities advertised to FyraX host and catalog."
+    },
+    "container": {
+      "$ref": "#/$defs/ContainerCapabilities"
+    },
+    "modules": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/AppModuleDefinition"
+      },
+      "description": "Secondary navigation modules rendered inside FyraX workbench tabs and sidebar."
+    },
+    "ai": {
+      "$ref": "#/$defs/AiIntegrationConfig"
+    }
+  },
+  "$defs": {
+    "WebSurfaceEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "launchUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "maxLength": 1024
+        },
+        "entryUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "maxLength": 1024
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["iframe", "redirect", "responsive_web"]
+        }
+      }
+    },
+    "MobileSurfaceEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "launchUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "maxLength": 1024
+        },
+        "entryUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "maxLength": 1024
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["native", "dedicated_h5", "responsive_web", "desktop_only"]
+        }
+      }
+    },
+    "DesktopSurfaceEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "launchUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "maxLength": 1024
+        },
+        "entryUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "maxLength": 1024
+        },
+        "protocolUrl": {
+          "type": "string",
+          "pattern": "^(?:fyrax|fyra|fyrabox|fyraconvert)://",
+          "maxLength": 512
+        },
+        "downloadUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "maxLength": 1024
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["iframe", "redirect", "native", "desktop_only"]
+        }
+      }
+    },
+    "SurfacesPolicy": {
+      "title": "Multi-Surface Delivery Policy",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "web": { "$ref": "#/$defs/WebSurfaceEntry" },
+        "desktop": { "$ref": "#/$defs/DesktopSurfaceEntry" },
+        "mobile": { "$ref": "#/$defs/MobileSurfaceEntry" }
+      }
+    },
+    "OidcConfig": {
+      "title": "Optional OIDC Integration Hints (1:1 with FyraBase OIDCClientSpec)",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bindExistingClientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "clientType": { "type": "string", "enum": ["confidential", "public"] },
+        "redirectUris": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https?://"
+          }
+        },
+        "allowedScopes": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "grantTypes": {
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "allowedOrigins": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^https?://[^/\\s*]+$"
+          }
+        }
+      }
+    },
+    "ContainerCapabilities": {
+      "title": "fyra.mfe.v1 Container Integration Declaration",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "fyra.mfe.v1",
+          "default": "fyra.mfe.v1"
+        },
+        "supportsSpaNavigate": {
+          "type": "boolean",
+          "default": false,
+          "description": "True when guest handles Host->Child fyra:mfe:navigate messages for zero-reload module switching."
+        },
+        "supportsSetDirty": {
+          "type": "boolean",
+          "default": false,
+          "description": "True when guest emits set-dirty RPC actions for unsaved-change navigation guards."
+        },
+        "embedParam": {
+          "type": "string",
+          "maxLength": 64,
+          "default": "embed=fyrabox",
+          "description": "Optional query parameter appended to launchUrl when mounted in headless embedded mode."
+        },
+        "allowedHostOrigins": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^https?://[^/\\s*]+$"
+          }
+        }
+      }
+    },
+    "AppModuleDefinition": {
+      "title": "Secondary Navigation Module Entry",
+      "type": "object",
+      "required": ["moduleKey", "name", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "moduleKey": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Relative SPA route or path suffix appended to launchUrl."
+        },
+        "icon": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "embedMode": {
+          "type": "string",
+          "enum": ["iframe", "redirect"],
+          "default": "iframe"
+        },
+        "requiredPermission": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "sortOrder": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000,
+          "default": 0
+        },
+        "keepAlive": {
+          "type": "boolean",
+          "default": false,
+          "description": "Hint allowing host LRU iframe pool to preserve state across module switches."
+        }
+      }
+    },
+    "AiIntegrationConfig": {
+      "title": "FyraHarness AI & MCP Integration Configuration",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "presetId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+        },
+        "agentPreset": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+        },
+        "mcpEndpoint": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https?://",
+          "description": "Primary Streamable HTTP MCP endpoint exposed by this application."
+        },
+        "mcpEndpoints": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https?://"
+          },
+          "description": "Allowlisted Streamable HTTP MCP server endpoints exposed by this application."
+        },
+        "clientToolsPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "maxRounds": { "type": "integer", "minimum": 1, "maximum": 12, "default": 6 },
+            "maxCallsPerRound": { "type": "integer", "minimum": 1, "maximum": 4, "default": 4 },
+            "waitTimeoutMs": { "type": "integer", "minimum": 5000, "maximum": 120000, "default": 45000 },
+            "allowImageAttachments": { "type": "boolean", "default": false }
+          }
+        },
+        "readonlyOnly": {
+          "type": "boolean",
+          "const": true,
+          "default": true,
+          "description": "Governance invariant: AI integrations operate strictly read-only or via canApply: false sandbox proposals."
+        },
+        "dataClass": {
+          "type": "string",
+          "enum": ["public", "internal", "confidential"],
+          "default": "internal",
+          "description": "Data sensitivity classification enforced for FyraAIx model routing."
+        }
+      }
+    }
+  }
+}

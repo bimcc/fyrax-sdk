@@ -1,0 +1,103 @@
+{
+  "schemaVersion": "fyra.app-manifest.v1",
+  "appKey": "erp-workorder",
+  "name": "ERP Workorder Workbench",
+  "version": "1.2.0",
+  "subtitle": "Unified production & maintenance workorder operations",
+  "description": "Reference external business system integrated with FyraBase OIDC/RBAC, FyraX fyra.mfe.v1 container, and FyraHarness read-only MCP tools.",
+  "category": "erp",
+  "categoryLabel": "Enterprise Operations",
+  "icon": "clipboard-list",
+  "accent": "#2563EB",
+  "integrationMode": "manifest_oidc",
+  "containerMode": "embedded_iframe",
+  "embedMode": "iframe",
+  "workspaceMode": "required",
+  "passWorkspaceParam": true,
+  "documentModes": ["personal_cloud", "workspace_governed"],
+  "governanceModel": "domain_governed",
+  "billingProductKey": "erp-workorder-pro",
+  "tags": ["erp", "workorders", "manufacturing"],
+  "surfaces": {
+    "web": {
+      "enabled": true,
+      "launchUrl": "https://erp.example.com/app",
+      "entryUrl": "https://erp.example.com/app?embed=fyrabox",
+      "mode": "iframe"
+    },
+    "desktop": {
+      "enabled": true,
+      "launchUrl": "https://erp.example.com/app",
+      "entryUrl": "https://erp.example.com/app?embed=fyrabox&surface=desktop",
+      "protocolUrl": "fyrax://apps/erp-workorder",
+      "downloadUrl": "https://downloads.example.com/erp-workorder/latest",
+      "mode": "iframe"
+    },
+    "mobile": {
+      "enabled": true,
+      "launchUrl": "https://erp.example.com/m/",
+      "entryUrl": "https://erp.example.com/m/?embed=fyrabox",
+      "mode": "dedicated_h5"
+    }
+  },
+  "launchUrl": "https://erp.example.com/app",
+  "desktopDownloadUrl": "https://downloads.example.com/erp-workorder/latest",
+  "desktopProtocolUrl": "fyrax://apps/erp-workorder",
+  "allowedOrigins": ["https://erp.example.com"],
+  "redirectUris": ["https://erp.example.com/auth/callback"],
+  "oidc": {
+    "clientId": "erp-workorder",
+    "clientType": "confidential",
+    "redirectUris": ["https://erp.example.com/auth/callback"],
+    "allowedScopes": ["openid", "profile", "email", "offline_access"],
+    "grantTypes": ["authorization_code", "refresh_token", "client_credentials"],
+    "allowedOrigins": ["https://erp.example.com"]
+  },
+  "capabilities": ["spa-navigate", "dirty-guard", "mcp-tools"],
+  "container": {
+    "protocol": "fyra.mfe.v1",
+    "supportsSpaNavigate": true,
+    "supportsSetDirty": true,
+    "embedParam": "embed=fyrabox",
+    "allowedHostOrigins": ["https://fyrax.bimcc.com"]
+  },
+  "modules": [
+    {
+      "moduleKey": "workorders.list",
+      "name": "Workorders",
+      "description": "Filter and inspect active site workorders.",
+      "path": "/workorders",
+      "icon": "list-checks",
+      "embedMode": "iframe",
+      "requiredPermission": "erp.workorder.read",
+      "sortOrder": 10,
+      "keepAlive": true
+    },
+    {
+      "moduleKey": "workorders.schedule",
+      "name": "Dispatch Schedule",
+      "description": "Gantt dispatch calendar for maintenance crews.",
+      "path": "/schedule",
+      "icon": "calendar",
+      "embedMode": "iframe",
+      "requiredPermission": "erp.workorder.schedule",
+      "sortOrder": 20,
+      "keepAlive": false
+    }
+  ],
+  "ai": {
+    "presetId": "erp-workorder-assistant",
+    "agentPreset": "erp-workorder-assistant",
+    "mcpEndpoint": "https://erp.example.com/mcp",
+    "mcpEndpoints": ["https://erp.example.com/mcp"],
+    "clientToolsPolicy": {
+      "enabled": true,
+      "maxRounds": 4,
+      "maxCallsPerRound": 2,
+      "waitTimeoutMs": 30000,
+      "allowImageAttachments": false
+    },
+    "readonlyOnly": true,
+    "dataClass": "internal"
+  }
+}

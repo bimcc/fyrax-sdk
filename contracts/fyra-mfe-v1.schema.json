@@ -57,10 +57,26 @@
         "locale": { "type": "string" },
         "verifyEndpoint": { "type": "string" },
         "platform": { "enum": ["fyrax-web", "fyraxcode-studio", "fyrax-desktop", "fyrax-mobile"] },
+        "surface": { "enum": ["web", "desktop", "mobile"] },
+        "mobileMode": { "enum": ["native", "dedicated_h5", "responsive_web", "desktop_only"] },
         "hostCapabilities": {
           "type": "array",
           "items": { "type": "string", "maxLength": 64 }
         }
+      }
+    },
+    {
+      "title": "Host -> Guest: fyra:mfe:navigate (Same-Origin Zero-Reload SPA Route Dispatch)",
+      "type": "object",
+      "required": ["protocol", "type", "requestId", "route"],
+      "properties": {
+        "protocol": { "const": "fyra.mfe.v1" },
+        "type": { "const": "fyra:mfe:navigate" },
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "route": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "moduleKey": { "type": "string", "maxLength": 128 },
+        "query": { "type": "object", "additionalProperties": true },
+        "replace": { "type": "boolean" }
       }
     },
     {
@@ -92,12 +108,13 @@
       }
     },
     {
-      "title": "Host -> Guest: fyra:mfe:ack (RPC Action Response)",
+      "title": "Bidirectional: fyra:mfe:ack (RPC Action & Host Navigate Response)",
       "type": "object",
       "required": ["protocol", "type", "requestId", "ok"],
       "properties": {
         "protocol": { "const": "fyra.mfe.v1" },
         "type": { "const": "fyra:mfe:ack" },
+        "instanceId": { "type": "string", "maxLength": 96 },
         "requestId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "ok": { "type": "boolean" },
         "result": { "type": "object" },
@@ -146,14 +163,18 @@
             },
             "clientId": { "type": "string" },
             "moduleKey": { "type": "string" },
+            "appKey": { "type": "string" },
             "tenantId": { "type": "string" },
             "tenantCode": { "type": "string" },
             "workspaceId": { "type": "string" },
+            "projectKey": { "type": "string" },
             "theme": { "enum": ["light", "dark"] },
             "accentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
             "locale": { "type": "string" },
             "verifyEndpoint": { "type": "string" },
             "platform": { "type": "string" },
+            "surface": { "enum": ["web", "desktop", "mobile"] },
+            "mobileMode": { "enum": ["native", "dedicated_h5", "responsive_web", "desktop_only"] },
             "hostCapabilities": {
               "type": "array",
               "items": { "type": "string" }

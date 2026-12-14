@@ -1161,3 +1161,386 @@ test('14. Wave 103 Golden Contract Vectors (contracts/golden-vectors.v1.json mul
   assert.equal(subEvents[1].type, 'finished')
   assert.equal(teamEvents[1].status, 'completed')
 })
+
+test('15. ADR-014 wire parity: forkSession new fields, approval outcome validation, reasoning.delta/status/reasoningEffort, FyraAIx v0.3 /models & tools CRUD', async () => {
+  const requests = []
+  const client = createHarnessWebClient({
+    baseUrl: '/api/dsh/v1',
+    appId: 'erp-wo',
+    reasoningEffort: 'medium',
+    fetchImpl: async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+      requests.push({ url, method: init?.method ?? 'GET', body })
+
+      if (url === '/api/dsh/v1/sessions/sess-src/fork' && init?.method === 'POST') {
+        return new Response(JSON.stringify({
+          ok: true,
+          storage: 'sqlite',
+          source_session_id: 'sess-src',
+          session_id: body.new_session_id,
+          forked_from: 'sess-src',
+          forked_message_count: 6,
+          title: body.title,
+          workspace_id: body.workspace_id,
+          workspace_name: body.workspace_name,
+          scope_key: body.scope_key,
+          summary: {
+            session_id: body.new_session_id,
+            page_id: 'p1',
+            title: body.title,
+            workspace_id: body.workspace_id,
+            workspace_name: body.workspace_name,
+            scope_key: body.scope_key,
+            turn_count: 3,
+            message_count: 6,
+            preview: '分支',
+            created_at: null,
+            updated_at: null,
+          },
+        }), { status: 201, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url === '/api/dsh/v1/models?workspace_id=ws-alpha') {
+        return new Response(JSON.stringify({
+          ok: true,
+          source: 'fyraaix-v0.3',
+          default_model: '@default/reasoner',
+          models: [{
+            id: '@default/reasoner',
+            model: 'deepseek-r1',
+            deployment_ref: 'dep-r1',
+            provider: 'fyraaix',
+            provider_name: 'FyraAIx Gateway',
+            label: 'DeepSeek R1 深度推理',
+            status: 'active',
+            is_default: true,
+            context_window: 131072,
+            max_output_tokens: 16384,
+            supports_tools: true,
+            supports_vision: true,
+            supports_reasoning: true,
+            reasoning_efforts: ['low', 'medium', 'high'],
+            default_reasoning_effort: 'high',
+            sort_order: 1,
+          }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url === '/api/dsh/v1/tools/register' && init?.method === 'POST') {
+        return new Response(JSON.stringify({
+          ok: true,
+          tool: { ...body, canApply: false, builtin: false },
+        }), { status: 201, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url === '/api/dsh/v1/tools/erp.wo.read' && init?.method === 'DELETE') {
+        return new Response(JSON.stringify({ ok: true, id: 'erp.wo.read', deleted: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url === '/api/dsh/v1/tools/discover-mcp' && init?.method === 'POST') {
+        return new Response(JSON.stringify({
+          ok: true,
+          app_id: 'erp-wo',
+          mcp_endpoint: body.mcpEndpoint,
+          discovered_count: 1,
+          registered_count: 1,
+          tools: [{ id: 'erp.list_orders', appId: 'erp-wo', name: 'list_orders', description: 'List ERP orders', mode: 'read_only', canApply: false }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url === '/api/dsh/v1/sessions?workspace_id=ws-alpha') {
+        return new Response(JSON.stringify({
+          sessions: [{ session_id: 's-ws-1', page_id: 'p1', title: 'WS会话', workspace_id: 'ws-alpha', workspace_name: 'Alpha项目', scope_key: 'erp:ws-alpha', turn_count: 1, message_count: 2, preview: 'ok', created_at: null, updated_at: null }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url === '/api/dsh/v1/sessions/s-ws-1' && init?.method === 'PATCH') {
+        return new Response(JSON.stringify({ ok: true, session_id: 's-ws-1', ...body }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url === '/api/dsh/v1/sessions/sess-reason/chat') {
+        return makeTextSseResponse([
+          'event: run.started\ndata: {"run_id":"run-r-1","session_id":"sess-reason","model":"deepseek-r1"}\n\n',
+          'event: status\ndata: {"run_id":"run-r-1","phase":"vision_routing","message":"已切换至推理通道"}\n\n',
+          'event: reasoning.delta\ndata: {"run_id":"run-r-1","delta":"先分析约束条件，"}\n\n',
+          'event: reasoning.delta\ndata: {"run_id":"run-r-1","delta":"再推导结论。"}\n\n',
+          'event: message.delta\ndata: {"delta":"最终回答完成。"}\n\n',
+          'event: run.completed\ndata: {"run_id":"run-r-1","session_id":"sess-reason"}\n\n',
+        ])
+      }
+      if (url === '/api/dsh/v1/runs/run-a-1/approvals/appr-1') {
+        return new Response(JSON.stringify({ ok: true, run_id: 'run-a-1', approval_id: 'appr-1', outcome: body.outcome }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    },
+  })
+
+  // Fork with live Server Mode fields
+  const forked = await client.forkSession('sess-src', {
+    newSessionId: 'sess-fork-custom',
+    title: '深度推演分支',
+    upToMessageCount: 6,
+    workspaceId: 'ws-alpha',
+    workspaceName: 'Alpha项目',
+    scopeKey: 'erp:ws-alpha',
+  })
+  assert.equal(forked.source_session_id, 'sess-src')
+  assert.equal(forked.session_id, 'sess-fork-custom')
+  assert.equal(forked.forked_message_count, 6)
+  assert.equal(forked.copied_messages, 6)
+  assert.equal(forked.workspace_id, 'ws-alpha')
+  assert.equal(forked.workspace_name, 'Alpha项目')
+  assert.equal(forked.scope_key, 'erp:ws-alpha')
+  assert.equal(requests[0].body.new_session_id, 'sess-fork-custom')
+  assert.equal(requests[0].body.up_to_message_count, 6)
+  assert.equal(requests[0].body.workspace_id, 'ws-alpha')
+
+  // Approval outcome validation: reject unsupported 'allow_session'/'approved', accept 'allowed-once'/'cancelled'
+  await assert.rejects(() => client.respondToApproval('run-a-1', 'appr-1', { outcome: 'allow_session' }), /invalid_approval_outcome/)
+  await assert.rejects(() => client.respondToApproval('run-a-1', 'appr-1', { outcome: 'approved' }), /invalid_approval_outcome/)
+  const apprOk = await client.respondToApproval('run-a-1', 'appr-1', { outcome: 'allowed-once' })
+  assert.equal(apprOk.outcome, 'allowed-once')
+  const apprCancel = await client.respondToApproval('run-a-1', 'appr-1', { outcome: 'cancelled' })
+  assert.equal(apprCancel.outcome, 'cancelled')
+
+  // FyraAIx v0.3 /models with workspaceId
+  const models = await client.listModels('ws-alpha')
+  assert.equal(models.length, 1)
+  assert.equal(models[0].source, 'fyraaix-v0.3')
+  assert.equal(models[0].default_model, '@default/reasoner')
+  assert.equal(models[0].provider_name, 'FyraAIx Gateway')
+  assert.equal(models[0].label, 'DeepSeek R1 深度推理')
+  assert.equal(models[0].context_window, 131072)
+  assert.equal(models[0].max_output_tokens, 16384)
+  assert.equal(models[0].supports_tools, true)
+  assert.equal(models[0].supports_vision, true)
+  assert.equal(models[0].supports_reasoning, true)
+  assert.deepEqual(models[0].reasoning_efforts, ['low', 'medium', 'high'])
+  assert.equal(models[0].default_reasoning_effort, 'high')
+  assert.equal(models[0].sort_order, 1)
+
+  // Tools CRUD + discover-mcp
+  const reg = await client.registerTool({
+    id: 'erp.wo.read',
+    name: 'wo_read',
+    description: 'Read ERP work order',
+    mode: 'read_only',
+    mcpEndpoint: 'https://erp.internal/mcp',
+  })
+  assert.equal(reg.ok, true)
+  const disc = await client.discoverMcpTools({ mcpEndpoint: 'https://erp.internal/mcp' })
+  assert.equal(disc.registeredCount, 1)
+  assert.equal(disc.tools[0].id, 'erp.list_orders')
+  const delTool = await client.deleteTool('erp.wo.read')
+  assert.equal(delTool.deleted, true)
+
+  // Sessions workspace filter & patch
+  const wsSessions = await client.listSessions({ workspaceId: 'ws-alpha' })
+  assert.equal(wsSessions[0].workspace_id, 'ws-alpha')
+  const wsPatch = await client.patchSession('s-ws-1', { workspaceId: 'ws-beta', workspaceName: 'Beta', scopeKey: 'erp:ws-beta' })
+  assert.equal(wsPatch.workspace_id, 'ws-beta')
+
+  // Live reasoning.delta, status & reasoningEffort
+  const reasoningChunks = []
+  const statuses = []
+  const chatRes = await client.streamChat({
+    sessionId: 'sess-reason',
+    prompt: '推导工单排期',
+    reasoningEffort: 'high',
+    onReasoningDelta: d => reasoningChunks.push(d),
+    onStatus: s => statuses.push(s),
+  })
+  assert.equal(chatRes.text, '最终回答完成。')
+  assert.equal(chatRes.reasoningText, '先分析约束条件，再推导结论。')
+  assert.deepEqual(reasoningChunks, ['先分析约束条件，', '再推导结论。'])
+  assert.equal(statuses.length, 1)
+  assert.equal(statuses[0].phase, 'vision_routing')
+  const chatReq = requests.find(r => r.url.endsWith('/sess-reason/chat'))
+  assert.equal(chatReq.body.reasoning_effort, 'high')
+})
+
+test('16. signTrustedBffHeaders supports keyId (X-Fyra-Key-Id) and v2 signed roles canonical payload matching golden vector', async () => {
+  const vectorsPath = resolve(PKG_ROOT, '..', '..', 'contracts', 'golden-vectors.v1.json')
+  const vectors = JSON.parse(readFileSync(vectorsPath, 'utf8'))
+  const hv2 = vectors.trusted_bff_hmac_v2
+  assert.ok(hv2, 'golden-vectors.v1.json must define trusted_bff_hmac_v2')
+
+  const v2Payload = buildTrustedBffCanonicalPayload({
+    actor: hv2.actor,
+    tenant: hv2.tenant,
+    method: hv2.method,
+    pathname: hv2.pathname,
+    timestamp: hv2.timestamp,
+    keyId: hv2.key_id,
+    signatureVersion: 'v2',
+    roles: hv2.roles,
+  })
+  assert.equal(v2Payload.signatureVersion, 'v2')
+  assert.equal(v2Payload.pathname, hv2.expected_pathname)
+  assert.equal(v2Payload.normalizedRoles, hv2.expected_normalized_roles)
+  assert.equal(v2Payload.canonical, hv2.canonical)
+
+  const signedV2 = await signTrustedBffHeaders({
+    secret: hv2.secret,
+    actor: hv2.actor,
+    tenant: hv2.tenant,
+    method: hv2.method,
+    pathname: hv2.pathname,
+    timestamp: hv2.timestamp,
+    keyId: hv2.key_id,
+    signatureVersion: 'v2',
+    roles: hv2.roles,
+  })
+  assert.deepEqual(signedV2, hv2.expected_headers)
+
+  // Verify root trailing slashes collapse to "/" and roles cap at 16
+  const twentyRoles = Array.from({ length: 20 }, (_, i) => `role_${String(i + 1).padStart(2, '0')}`)
+  const rootPayload = buildTrustedBffCanonicalPayload({
+    actor: 'alice.chen',
+    tenant: 'acme-erp',
+    method: 'GET',
+    pathname: '///?x=1',
+    timestamp: 1765111200,
+    signatureVersion: 'v2',
+    roles: twentyRoles,
+  })
+  assert.equal(rootPayload.pathname, '/')
+  assert.equal(rootPayload.normalizedRoles?.split(',').length, 16)
+})
+
+test('17. HarnessSessionController tracks HITL state (approval/question/subagents/teamTasks), reasoningContent & session actions', async () => {
+  const recorded = []
+  const client = createHarnessWebClient({
+    baseUrl: '/api/dsh/v1',
+    fetchImpl: async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+      recorded.push({ url, method: init?.method ?? 'GET', body })
+      if (url === '/api/dsh/v1/sessions/sess-hitl/chat') {
+        return makeTextSseResponse([
+          'event: run.started\ndata: {"run_id":"run-hitl-1","session_id":"sess-hitl"}\n\n',
+          'event: reasoning.delta\ndata: {"run_id":"run-hitl-1","delta":"核对执行计划"}\n\n',
+          'event: approval.required\ndata: {"run_id":"run-hitl-1","session_id":"sess-hitl","approval_id":"appr-c1","tool_name":"shell_exec"}\n\n',
+          'event: question.required\ndata: {"run_id":"run-hitl-1","session_id":"sess-hitl","request_id":"qreq-c1","questions":[{"id":"q1","prompt":"选择环境"}]}\n\n',
+          'event: subagent.started\ndata: {"run_id":"run-hitl-1","subagent_id":"sub-c1","role":"Reviewer"}\n\n',
+          'event: team.task.updated\ndata: {"run_id":"run-hitl-1","task_id":"task-c1","title":"Review","status":"completed","progress":100}\n\n',
+          'event: subagent.finished\ndata: {"run_id":"run-hitl-1","subagent_id":"sub-c1","status":"completed","summary":"ok"}\n\n',
+          'event: message.delta\ndata: {"delta":"任务完成"}\n\n',
+        ])
+      }
+      if (url === '/api/dsh/v1/runs/run-hitl-1/approvals/appr-c1') {
+        return new Response(JSON.stringify({ ok: true, run_id: 'run-hitl-1', approval_id: 'appr-c1', outcome: body.outcome }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url === '/api/dsh/v1/runs/run-hitl-1/questions/qreq-c1') {
+        return new Response(JSON.stringify({ ok: true, run_id: 'run-hitl-1', request_id: 'qreq-c1', status: 'answered' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url === '/api/dsh/v1/sessions/sess-hitl/fork') {
+        return new Response(JSON.stringify({ ok: true, source_session_id: 'sess-hitl', session_id: 'sess-hitl-fork', forked_from: 'sess-hitl', forked_message_count: 2 }), { status: 201, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.startsWith('/api/dsh/v1/sessions/sess-hitl-fork') && init?.method === 'PATCH') {
+        return new Response(JSON.stringify({ ok: true, storage: 'sqlite', session_id: 'sess-hitl-fork', title: body.title ?? 'Renamed', archived: body.archived ?? false, summary: { session_id: 'sess-hitl-fork', page_id: 'p1', title: body.title ?? 'Renamed', turn_count: 1, message_count: 2, preview: '', created_at: null, updated_at: null }, session: { session_id: 'sess-hitl-fork', page_id: 'p1', title: body.title ?? 'Renamed', messages: [], memory_summary_zh: '', turn_count: 1, created_at: null, updated_at: null, storage: 'sqlite' } }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response('{}', { status: 404 })
+    },
+  })
+
+  const ctrl = createHarnessSessionController({ client, initialSessionId: 'sess-hitl' })
+  let seenApprovalDuringStream = null
+  let seenQuestionDuringStream = null
+  await ctrl.send('执行安全复核', {
+    reasoningEffort: 'low',
+    onApprovalRequired: () => {
+      seenApprovalDuringStream = ctrl.getState().pendingApproval
+    },
+    onQuestionRequired: () => {
+      seenQuestionDuringStream = ctrl.getState().pendingQuestion
+    },
+  })
+
+  assert.equal(seenApprovalDuringStream?.approvalId, 'appr-c1')
+  assert.equal(seenQuestionDuringStream?.requestId, 'qreq-c1')
+  assert.equal(ctrl.getState().messages[1].reasoningContent, '核对执行计划')
+  assert.equal(ctrl.getState().subagents?.length, 1)
+  assert.equal(ctrl.getState().subagents?.[0].status, 'completed')
+  assert.equal(ctrl.getState().teamTasks?.length, 1)
+  assert.equal(ctrl.getState().teamTasks?.[0].progress, 100)
+
+  const apprRes = await ctrl.respondToApproval('appr-c1', { outcome: 'allowed-once' }, 'run-hitl-1')
+  assert.equal(apprRes.outcome, 'allowed-once')
+  const qRes = await ctrl.respondToQuestion('qreq-c1', { answers: { q1: 'prod' } }, 'run-hitl-1')
+  assert.equal(qRes.status, 'answered')
+
+  const forkRes = await ctrl.forkSession({ title: '复核分支' })
+  assert.equal(forkRes.session_id, 'sess-hitl-fork')
+  assert.equal(ctrl.getState().sessionId, 'sess-hitl-fork')
+
+  const renamed = await ctrl.renameSession('新名称')
+  assert.equal(renamed.title, '新名称')
+
+  const archived = await ctrl.archiveSession()
+  assert.equal(archived.archived, true)
+})
+
+test('18. Interop: extracts nested sendAuthError { code, message } and forwards scope on tool register/discover/delete', async () => {
+  const seen = []
+  const client = createHarnessWebClient({
+    baseUrl: '/api/dsh/v1',
+    fetchImpl: async (url, init) => {
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+      seen.push({ url, method: init?.method ?? 'GET', body })
+      if (url === '/api/dsh/v1/sessions') {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            code: 'invalid_bff_signature',
+            error: {
+              code: 'invalid_bff_signature',
+              message: 'X-Fyra-Signature HMAC verification failed.',
+            },
+          }),
+          { status: 401, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url === '/api/dsh/v1/tools/register') {
+        return new Response(JSON.stringify({ ok: true, tool: { id: body.id, appId: 'erp', name: body.name, description: body.description, mode: body.mode, canApply: false } }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url === '/api/dsh/v1/tools/discover-mcp') {
+        return new Response(JSON.stringify({ ok: true, tools: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url === '/api/dsh/v1/tools/erp.wo.read?scope=global' && init?.method === 'DELETE') {
+        return new Response(JSON.stringify({ ok: true, id: 'erp.wo.read', deleted: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response('{}', { status: 404 })
+    },
+  })
+
+  await assert.rejects(
+    () => client.listSessions(),
+    /invalid_bff_signature: X-Fyra-Signature HMAC verification failed\./,
+  )
+
+  await client.registerTool({
+    id: 'erp.wo.read',
+    name: 'wo_read',
+    description: 'Read ERP work order',
+    mode: 'read_only',
+    scope: 'global',
+  })
+  await client.discoverMcpTools({ mcpEndpoint: 'https://erp.example/mcp', scope: 'tenant' })
+  const delRes = await client.deleteTool('erp.wo.read', { scope: 'global' })
+  assert.equal(delRes.deleted, true)
+
+  assert.equal(seen[1].body.scope, 'global')
+  assert.equal(seen[2].body.scope, 'tenant')
+  assert.equal(seen[3].url, '/api/dsh/v1/tools/erp.wo.read?scope=global')
+})

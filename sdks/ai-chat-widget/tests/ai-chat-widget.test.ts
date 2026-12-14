@@ -541,4 +541,113 @@ describe('@fyraopen/ai-chat-widget (<fyra-ai-chat>)', () => {
       el.remove();
     }
   });
+
+  it('9. ADR-014 <fyra-ai-chat> forwards model/deploymentRef/reasoningEffort/streamEndpoint/contextProvider/agentTeamSupported/placeholder/empty* and exposes forkSession/respondToApproval/respondToQuestion', async () => {
+    registerFyraAiChatElement();
+    const calls: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+      calls.push({ url, method, body });
+
+      if (url.endsWith('/runs')) {
+        return new Response(
+          createSseStream([
+            'event: run.started\ndata: {"run_id":"run-w9","session_id":"sess-w9"}\n\n',
+            'event: reasoning.delta\ndata: {"delta":"分析提案差异"}\n\n',
+            'event: delta\ndata: {"delta":"已完成提案预演。"}\n\n',
+            'event: run.completed\ndata: {"run_id":"run-w9","session_id":"sess-w9"}\n\n',
+          ]),
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        );
+      }
+      if (url.endsWith('/sessions/sess-w9/fork')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            source_session_id: 'sess-w9',
+            session_id: 'sess-w9-fork',
+            forked_from: 'sess-w9',
+            forked_message_count: 2,
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/sessions/sess-w9-fork')) {
+        return new Response(
+          JSON.stringify({ session: { session_id: 'sess-w9-fork', title: '分支', messages: [] } }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/runs/run-w9/approvals/appr-w9')) {
+        return new Response(
+          JSON.stringify({ ok: true, run_id: 'run-w9', approval_id: 'appr-w9', outcome: body.outcome }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (url.endsWith('/runs/run-w9/questions/qreq-w9')) {
+        return new Response(
+          JSON.stringify({ ok: true, run_id: 'run-w9', request_id: 'qreq-w9', status: 'answered' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const el = document.createElement('fyra-ai-chat') as FyraAiChatCustomElement & {
+      client?: unknown;
+      contextProvider?: (() => Record<string, unknown>) | null;
+    };
+    el.setAttribute('mode', 'inline');
+    el.setAttribute('session-id', 'sess-w9');
+    el.setAttribute('model', 'deepseek-r1');
+    el.setAttribute('deployment-ref', 'dep-r1');
+    el.setAttribute('reasoning-effort', 'high');
+    el.setAttribute('stream-endpoint', 'run');
+    el.setAttribute('agent-team-supported', 'false');
+    el.setAttribute('placeholder', '请输入工程核查指令…');
+    el.setAttribute('empty-title', '工程审图助手');
+    el.setAttribute('empty-subtitle', '支持规范条文与三维沙盒校验');
+    el.contextProvider = () => ({ pageId: 'page-drawing-9', routePath: '/drawings/9' });
+    el.client = createHarnessClient({
+      baseUrl: '/api/dsh/v1',
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    document.body.appendChild(el);
+
+    try {
+      await flush(8);
+      const shadow = el.shadowRoot;
+      expect(shadow?.textContent).toContain('工程审图助手');
+      expect(shadow?.textContent).toContain('支持规范条文与三维沙盒校验');
+      const textarea = shadow?.querySelector('textarea') as HTMLTextAreaElement | null;
+      expect(textarea?.getAttribute('placeholder')).toBe('请输入工程核查指令…');
+
+      await el.sendPrompt('核查图纸规范');
+      await flush(10);
+      const runCall = calls.find((c) => c.url.endsWith('/runs'));
+      expect(runCall).toBeDefined();
+      expect(runCall?.body).toMatchObject({
+        model: 'deepseek-r1',
+        deployment_ref: 'dep-r1',
+        reasoning_effort: 'high',
+        page_id: 'page-drawing-9',
+      });
+      expect(shadow?.querySelector('[data-chatbox-reasoning-box="true"]')).not.toBeNull();
+
+      const appr = await el.respondToApproval('appr-w9', { outcome: 'allowed-once' }, 'run-w9');
+      expect(appr?.outcome).toBe('allowed-once');
+
+      const qRes = await el.respondToQuestion('qreq-w9', { answers: { env: 'prod' } }, 'run-w9');
+      expect(qRes?.status).toBe('answered');
+
+      const forked = await el.forkSession({ title: '图纸分支' });
+      expect(forked?.sessionId).toBe('sess-w9-fork');
+      expect(el.getSessionId()).toBe('sess-w9-fork');
+    } finally {
+      el.remove();
+    }
+  });
 });

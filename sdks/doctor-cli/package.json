@@ -1,0 +1,23 @@
+{
+  "name": "@fyraopen/doctor",
+  "version": "1.0.0",
+  "description": "Zero-dependency compliance diagnostic CLI (fyra-doctor) for Fyra app manifests, FyraHarness Server Mode, MCP servers, and zero-secret static checks.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "fyra-doctor": "./bin/fyra-doctor.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.mjs"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/doctor-cli.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {}
+}

@@ -20,6 +20,32 @@
       "X-Fyra-Signature": "sha256=bb7407760f8f319b6301e1f499019eb06af68defc1f0aefd1c5ea389a851b125"
     }
   },
+  "trusted_bff_hmac_v2": {
+    "algorithm": "HMAC-SHA256",
+    "signature_version": "v2",
+    "canonical_format": "${timestamp}.${tenant}.${actor}.${normalizedRoles}.${METHOD}.${pathname}",
+    "secret": "demo-shared-secret-12345678",
+    "actor": "alice.chen",
+    "tenant": "acme-erp",
+    "method": "post",
+    "pathname": "/api/dsh/v1/sessions/s1/chat///?debug=1#frag",
+    "expected_pathname": "/api/dsh/v1/sessions/s1/chat",
+    "timestamp": 1765111200,
+    "key_id": "kid-2026-q4",
+    "roles": ["erp:write", "bad role!", "admin", "erp:read", "erp:read", "../evil"],
+    "expected_normalized_roles": "admin,erp:read,erp:write",
+    "canonical": "1765111200.acme-erp.alice.chen.admin,erp:read,erp:write.POST./api/dsh/v1/sessions/s1/chat",
+    "expected_signature": "sha256=6071afeaad279ece6035b7564688eef2a1b4330782b829623127c1f4e3f865b7",
+    "expected_headers": {
+      "X-Fyra-Actor": "alice.chen",
+      "X-Fyra-Tenant": "acme-erp",
+      "X-Fyra-Timestamp": "1765111200",
+      "X-Fyra-Signature": "sha256=6071afeaad279ece6035b7564688eef2a1b4330782b829623127c1f4e3f865b7",
+      "X-Fyra-Key-Id": "kid-2026-q4",
+      "X-Fyra-Signature-Version": "v2",
+      "X-Fyra-Roles": "admin,erp:read,erp:write"
+    }
+  },
   "sse_frames": [
     {
       "event": "run.started",

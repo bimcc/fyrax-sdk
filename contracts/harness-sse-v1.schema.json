@@ -63,7 +63,7 @@
   "$defs": {
     "TrustedBffHeaders": {
       "title": "Trusted BFF HMAC-SHA256 Authentication Headers (HARNESS_AUTH_MODE=trusted-bff)",
-      "description": "Server-to-server headers signed by a non-FyraBase host BFF when proxying browser traffic to FyraHarness Server Mode. Never expose the HMAC secret to browsers. Canonical signing payload: `${timestamp}.${tenant}.${actor}.${METHOD}.${pathname}`.",
+      "description": "Server-to-server headers signed by a non-FyraBase host BFF when proxying browser traffic to FyraHarness Server Mode. Never expose the HMAC secret to browsers. v1 canonical signing payload: `${timestamp}.${tenant}.${actor}.${METHOD}.${pathname}`; v2 canonical signing payload: `${timestamp}.${tenant}.${actor}.${normalizedRoles}.${METHOD}.${pathname}`.",
       "type": "object",
       "required": [
         "X-Fyra-Actor",
@@ -93,19 +93,42 @@
         "X-Fyra-Signature": {
           "type": "string",
           "pattern": "^(?:sha256=)?[0-9a-fA-F]{64}$",
-          "description": "Hex-encoded HMAC-SHA256 signature computed over `${timestamp}.${tenant}.${actor}.${METHOD}.${pathname}` with shared HARNESS_BFF_HMAC_SECRET."
+          "description": "Hex-encoded HMAC-SHA256 signature computed with shared HARNESS_BFF_HMAC_SECRET."
+        },
+        "X-Fyra-Key-Id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Optional signing key identifier for zero-downtime secret rotation (HARNESS_BFF_HMAC_SECRETS)."
+        },
+        "X-Fyra-Signature-Version": {
+          "type": "string",
+          "enum": ["v1", "v2"],
+          "description": "Trusted-BFF signature canonical version. v2 binds sorted comma-joined X-Fyra-Roles into HMAC."
+        },
+        "X-Fyra-Roles": {
+          "type": "string",
+          "maxLength": 1024,
+          "description": "Comma-separated host-verified role identifiers (bound into HMAC under signature version v2)."
         }
       }
     },
     "HealthResponse": {
       "title": "GET /api/dsh/v1/healthz Response",
       "type": "object",
-      "required": ["ok"],
+      "anyOf": [
+        { "required": ["ok"] },
+        { "required": ["status"] }
+      ],
       "properties": {
         "ok": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ok", "degraded", "error"] },
         "protocol": { "type": "string" },
         "service": { "type": "string" },
+        "mode": { "type": "string" },
         "version": { "type": "string" },
+        "dsh_base_version": { "type": "string" },
+        "session_store": { "type": "string" },
         "client_tool_delegation_supported": {
           "type": "boolean",
           "description": "Capability flag advertising support for HANDOFF-004 client_tool.required and POST /api/dsh/v1/runs/:runId/tool-outputs."
@@ -369,6 +392,10 @@
         "agent_preset_id": { "type": "string" },
         "model": { "type": "string" },
         "deployment_ref": { "type": "string" },
+        "reasoning_effort": {
+          "type": "string",
+          "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+        },
         "page_id": { "type": "string" },
         "selected_node_id": { "type": ["string", "null"] },
         "scope_context": { "$ref": "#/$defs/ScopeContext" },
@@ -434,6 +461,10 @@
         "agent_preset_id": { "type": "string" },
         "model": { "type": "string" },
         "deployment_ref": { "type": "string" },
+        "reasoning_effort": {
+          "type": "string",
+          "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+        },
         "page_id": { "type": "string" },
         "base_revision": { "type": "integer", "minimum": 0 },
         "committed_revision": { "type": "integer", "minimum": 0 },
@@ -485,7 +516,15 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "new_session_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
         "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "up_to_message_count": { "type": "integer", "minimum": 1 },
+        "workspace_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "workspace_name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "scope_key": { "type": "string", "minLength": 1, "maxLength": 160 },
         "up_to_message_id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "copy_memory_summary": { "type": "boolean", "default": true },
         "app_id": { "type": "string", "minLength": 1, "maxLength": 128 }
@@ -494,13 +533,23 @@
     "ForkSessionResponse": {
       "title": "POST /api/dsh/v1/sessions/:sessionId/fork Response Body",
       "type": "object",
-      "required": ["ok", "session_id", "forked_from"],
+      "required": ["ok", "session_id"],
+      "anyOf": [
+        { "required": ["source_session_id"] },
+        { "required": ["forked_from"] }
+      ],
       "properties": {
         "ok": { "type": "boolean" },
+        "storage": { "type": "string" },
+        "source_session_id": { "type": "string", "minLength": 1 },
         "session_id": { "type": "string", "minLength": 1 },
         "forked_from": { "type": "string", "minLength": 1 },
+        "forked_message_count": { "type": "integer", "minimum": 0 },
         "title": { "type": "string" },
         "copied_messages": { "type": "integer", "minimum": 0 },
+        "workspace_id": { "type": "string" },
+        "workspace_name": { "type": "string" },
+        "scope_key": { "type": "string" },
         "summary": { "type": "object", "additionalProperties": true },
         "session": { "type": "object", "additionalProperties": true }
       }
@@ -529,6 +578,11 @@
         }
       }
     },
+    "ApprovalOutcome": {
+      "title": "Allowed Human-in-the-Loop Approval Outcomes",
+      "type": "string",
+      "enum": ["allowed-once", "allow_once", "rejected", "deny", "cancelled", "cancel"]
+    },
     "ApprovalDecisionRequest": {
       "title": "POST /api/dsh/v1/runs/:runId/approvals/:approvalId Request Body",
       "type": "object",
@@ -536,8 +590,7 @@
       "additionalProperties": false,
       "properties": {
         "outcome": {
-          "type": "string",
-          "enum": ["allow_once", "allow_session", "deny", "approved", "rejected"]
+          "$ref": "#/$defs/ApprovalOutcome"
         },
         "reason": { "type": "string", "maxLength": 1024 },
         "session_id": { "type": "string", "minLength": 1, "maxLength": 128 }
@@ -681,15 +734,69 @@
         }
       }
     },
+    "SessionMetaFrame": {
+      "title": "event: session.meta",
+      "type": "object",
+      "required": ["event", "data"],
+      "properties": {
+        "event": { "const": "session.meta" },
+        "data": {
+          "type": "object",
+          "required": ["session_id"],
+          "properties": {
+            "session_id": { "type": "string" },
+            "title": { "type": "string" },
+            "page_id": { "type": "string" },
+            "app_id": { "type": "string" }
+          }
+        }
+      }
+    },
+    "StatusFrame": {
+      "title": "event: status",
+      "type": "object",
+      "required": ["event", "data"],
+      "properties": {
+        "event": { "const": "status" },
+        "data": {
+          "type": "object",
+          "properties": {
+            "run_id": { "type": "string" },
+            "phase": { "type": "string" },
+            "message": { "type": "string" },
+            "label": { "type": "string" }
+          }
+        }
+      }
+    },
+    "ReasoningDeltaFrame": {
+      "title": "event: reasoning.delta",
+      "type": "object",
+      "required": ["event", "data"],
+      "properties": {
+        "event": { "const": "reasoning.delta" },
+        "data": {
+          "type": "object",
+          "required": ["delta"],
+          "properties": {
+            "run_id": { "type": "string" },
+            "delta": { "type": "string" }
+          }
+        }
+      }
+    },
     "SseEvent": {
       "title": "rafter.dsh.sse.v1 Event Union",
       "oneOf": [
+        {
+          "$ref": "#/$defs/SessionMetaFrame"
+        },
         {
           "title": "event: run.started",
           "type": "object",
           "required": ["event", "data"],
           "properties": {
-            "event": { "const": "run.started" },
+            "event": { "enum": ["run.started", "accepted"] },
             "data": {
               "type": "object",
               "required": ["run_id"],
@@ -703,6 +810,12 @@
               }
             }
           }
+        },
+        {
+          "$ref": "#/$defs/StatusFrame"
+        },
+        {
+          "$ref": "#/$defs/ReasoningDeltaFrame"
         },
         {
           "title": "event: tool.status",
@@ -826,7 +939,7 @@
           "type": "object",
           "required": ["event", "data"],
           "properties": {
-            "event": { "enum": ["run.completed", "completed", "done"] },
+            "event": { "enum": ["run.completed", "message.done", "completed", "done"] },
             "data": {
               "type": "object",
               "properties": {
@@ -869,7 +982,7 @@
           "type": "object",
           "required": ["event", "data"],
           "properties": {
-            "event": { "const": "error" },
+            "event": { "enum": ["error", "failed"] },
             "data": {
               "type": "object",
               "required": ["code", "message"],

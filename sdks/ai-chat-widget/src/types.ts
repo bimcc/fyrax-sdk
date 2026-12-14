@@ -1,4 +1,6 @@
 import type {
+  HarnessApprovalDecisionInput,
+  HarnessApprovalDecisionResult,
   HarnessApprovalRequiredPayload,
   HarnessAuthHeadersProvider,
   HarnessClientToolDefinition,
@@ -6,9 +8,15 @@ import type {
   HarnessClientToolOutput,
   HarnessClientToolPolicy,
   HarnessClientToolRequiredPayload,
+  HarnessContextProvider,
   HarnessCustomTransport,
   HarnessExecutionMode,
+  HarnessForkSessionOptions,
+  HarnessForkSessionResult,
   HarnessQuestionRequiredPayload,
+  HarnessQuestionResponseInput,
+  HarnessQuestionResponseResult,
+  HarnessReasoningEffort,
   HarnessSubagentEventPayload,
   HarnessTeamTaskUpdatedPayload,
 } from '@fyraopen/ai-chat-vue';
@@ -88,6 +96,7 @@ export interface WidgetClientLike {
 }
 
 export type WidgetAuthHeadersProvider = HarnessAuthHeadersProvider;
+export type WidgetContextProvider = HarnessContextProvider;
 export type WidgetCustomTransport = HarnessCustomTransport;
 export type WidgetClientToolDefinition = HarnessClientToolDefinition;
 export type WidgetClientToolPolicy = HarnessClientToolPolicy;
@@ -95,6 +104,13 @@ export type WidgetClientToolExecutor = HarnessClientToolExecutor;
 export type WidgetClientToolOutput = HarnessClientToolOutput;
 export type WidgetClientToolRequiredEvent = HarnessClientToolRequiredPayload;
 export type WidgetExecutionMode = HarnessExecutionMode;
+export type WidgetReasoningEffort = HarnessReasoningEffort;
+export type WidgetForkSessionOptions = HarnessForkSessionOptions;
+export type WidgetForkSessionResult = HarnessForkSessionResult;
+export type WidgetApprovalDecisionInput = HarnessApprovalDecisionInput;
+export type WidgetApprovalDecisionResult = HarnessApprovalDecisionResult;
+export type WidgetQuestionResponseInput = HarnessQuestionResponseInput;
+export type WidgetQuestionResponseResult = HarnessQuestionResponseResult;
 export type WidgetApprovalRequiredEvent = HarnessApprovalRequiredPayload;
 export type WidgetQuestionRequiredEvent = HarnessQuestionRequiredPayload;
 export type WidgetSubagentEvent = HarnessSubagentEventPayload;
@@ -109,4 +125,18 @@ export interface WidgetImperativeApi {
   clearSession: () => void;
   stop: () => void;
   getSessionId: () => string;
+  forkSession: (
+    sourceSessionIdOrOptions?: string | WidgetForkSessionOptions,
+    options?: WidgetForkSessionOptions,
+  ) => Promise<WidgetForkSessionResult | null>;
+  respondToApproval: (
+    approvalId: string,
+    input: WidgetApprovalDecisionInput,
+    runId?: string,
+  ) => Promise<WidgetApprovalDecisionResult | null>;
+  respondToQuestion: (
+    requestId: string,
+    input: WidgetQuestionResponseInput,
+    runId?: string,
+  ) => Promise<WidgetQuestionResponseResult | null>;
 }

@@ -18,11 +18,28 @@ export { buildPersonalPurchaseUrl, isPersonalPurchaseHash, parsePersonalPurchase
 export type { PersonalPurchaseTarget } from "./personal-purchase.js";
 export { FyraxbaseApiError } from "./types.js";
 export type * from "./types.js";
-export { createFyraEmbedBridge, isEmbeddedInFyraBox, FYRA_MFE_PROTOCOL } from "./embed.js";
+export {
+  createFyraEmbedBridge,
+  createFyraHostBridge,
+  isEmbeddedInFyraBox,
+  FYRA_MFE_PROTOCOL,
+} from "./embed.js";
 export type {
   FyraEmbedBridgeHandle,
   FyraEmbedBridgeOptions,
   FyraEmbedInitContext,
+  FyraHostActionMeta,
+  FyraHostBridgeHandle,
+  FyraHostBridgeOptions,
+  FyraHostContextPayload,
+  FyraHostIframeLike,
+  FyraHostNavigateTarget,
+  FyraHostReadyPayload,
+  FyraMfeAckPayload,
+  FyraMfeBreadcrumbItem,
+  FyraMfeNavigateHandler,
+  FyraMfeNavigatePayload,
+  FyraMfeNotifyType,
   FyraMfeTheme,
 } from "./embed.js";
 export {
