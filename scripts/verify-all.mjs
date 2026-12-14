@@ -51,6 +51,9 @@ if (!fs.existsSync(path.join(tsDir, "node_modules"))) {
   run("npm install --no-audit --no-fund", tsDir);
 }
 run("npm test", tsDir);
+run("npm test", path.join(ROOT, "sdks", "software-delivery"));
+run("node --check examples/software-delivery/check-update.mjs");
+run("node --check examples/software-delivery/check-module.mjs");
 
 // 2b. L1.5 Theme Tokens SDK (@fyraopen/theme-tokens)
 const themeTokensDir = path.join(ROOT, "sdks", "theme-tokens");

@@ -25,6 +25,8 @@
 
 ### 核心生态底座与统一 SDK 目录总览
 
+桌面客户端接入 **[统一软件更新与在线模块权益（试点）](sdks/software-delivery/README.md)**：公开查更新无需登录；登录免费、每日签到、邀请和积分兑换复用 FyraBase，离线试用沿用本地许可。见 [只读接入示例](examples/software-delivery)。
+
 | 生态底座 | 本仓库提供的公开能力 | 适用场景 |
 | :--- | :--- | :--- |
 | **FyraBase**（控制面 / IAM / RBAC / AI 网关） | `sdks/go`（Go 零依赖 SDK，含 `SignTrustedBffHeaders` / `VerifyMcpAssertion`）、**`sdks/connector-sidecar`**（语言无关单二进制接入代理）、**`sdks/php`**（PHP 8.1+ 零依赖薄 SDK）、**`sdks/python`**（Python 3.11+ 零依赖薄 SDK）、`sdks/ts`（TS/Node 同构 SDK）、`contracts/openapi-v2-core.yaml`、**`contracts/fyra-app-manifest-v1.schema.json`** | RS256/EdDSA 本地 JWKS 验签、HTTP/WS 鉴权与租户隔离中间件、OIDC PKCE、30s iframe 验票、`fyra.app-manifest.v1` 一键纳管、二级模块同步、铃铛提醒推送、F2 AI 流式网关、任意后端语言 1 小时零摩擦接通 |
@@ -159,6 +161,7 @@ fyrax-sdk/
 │   ├── ts/                      # TS/JS 同构 SDK + ./embed 统一五支柱 fyra.mfe.v1 容器桥 (@fyraopen/fyrax-sdk)
 │   ├── auth-kit/                # ADR-016 业务应用前端认证套件：Hosted OIDC PKCE + embed-ticket + 标准头像菜单 + Web Components/IIFE (@fyraopen/auth-kit@1.0.0)
 │   ├── idp-login-ui/            # ADR-016 第一方 IdP & L3 白标登录套件：同源护栏 + 图形验证码 + 短信/扫码/企微/TOTP + Web Component/IIFE (@fyraopen/idp-login-ui@1.0.0)
+│   ├── software-delivery/       # 桌面查更新与在线模块权益（试点，源码接入）
 │   ├── theme-tokens/            # ADR-011 L1.5 轻量 UI 视觉规范套件：CSS Variables + 暗黑/品牌色同步 (@fyraopen/theme-tokens)
 │   ├── fyraslam-ts/             # FyraSLAM 零依赖 TS/ESM 空间计算 SDK (@fyraopen/fyraslam-sdk@1.0.0)
 │   ├── fyraslam-py/             # FyraSLAM 零依赖 Python 空间计算 SDK (fyraslam-sdk@1.0.0)
@@ -170,6 +173,7 @@ fyrax-sdk/
 │   └── flutter/                 # 移动端 Flutter/Dart 公开套件 (fyra_core_sdk + fyra_copilot_module，零硬件依赖)
 ├── examples/
 │   ├── go-oidc-embed-bell/      # Go 后端：RS256 验签 + 租户防越权 + iframe 验票 + 模块同步
+│   ├── software-delivery/       # 匿名查询更新、已登录用户查询在线模块权益
 │   ├── web-fyrabox-embed/       # 浏览器：FyraX-Web iframe 免登与主题同步最小页（目录名保留兼容）
 │   ├── harness-plugin-minimal/  # FyraHarness / FyraX-Desktop：最小自包含 Cordis Plugin Bundle
 │   ├── standalone-ai-chat-bff/  # 脱离 FyraBase 的独立系统 BFF（HMAC 签名）+ <fyra-ai-chat> 最小示例

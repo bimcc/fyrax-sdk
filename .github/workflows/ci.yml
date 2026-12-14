@@ -25,6 +25,11 @@ jobs:
           cd sdks/ts
           npm install --no-audit --no-fund
           npm test
+      - name: Verify software delivery client
+        run: |
+          npm --prefix sdks/software-delivery test
+          node --check examples/software-delivery/check-update.mjs
+          node --check examples/software-delivery/check-module.mjs
       - name: Verify Harness Plugin Kit & Minimal Example
         run: |
           cd sdks/harness-plugin-kit
