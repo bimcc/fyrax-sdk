@@ -7,6 +7,7 @@
  * 4. Harness Plugin Kit (`sdks/harness-plugin-kit`): unit tests + verify minimal example bundle
  * 5. Harness Web SDK (`sdks/harness-web-sdk`): typecheck + build + unit tests (incl. Golden Contract Vectors)
  * 6. AI Chat Vue 3 (`sdks/ai-chat-vue`) & Web Component (`sdks/ai-chat-widget`): typecheck + build + vitest
+ * 6b. Auth Kit (`sdks/auth-kit`) & IdP Login UI (`sdks/idp-login-ui`): typecheck + build + vitest
  * 7. Lightweight PC Desktop Shell SDK (`sdks/desktop-shell`): typecheck + build + unit tests
  * 8. FyraSLAM TypeScript SDK (`sdks/fyraslam-ts`): typecheck + build + unit tests + OpenAPI 3.1.0 contract & Node example check
  * 9. Compliance CLI (`sdks/doctor-cli`), Python SDK (`sdks/python`), PHP SDK (`sdks/php`), & MFE Host Sandbox (`examples/mfe-host-sandbox`)
@@ -87,6 +88,23 @@ if (!fs.existsSync(path.join(chatWidgetDir, "node_modules"))) {
 run("pnpm run typecheck", chatWidgetDir);
 run("pnpm run build", chatWidgetDir);
 run("pnpm test", chatWidgetDir);
+
+// 6b. Frontend Auth Kit (@fyraopen/auth-kit@1.0.0) & First-Party IdP Login UI (@fyraopen/idp-login-ui@1.0.0)
+const authKitDir = path.join(ROOT, "sdks", "auth-kit");
+if (!fs.existsSync(path.join(authKitDir, "node_modules"))) {
+  run("pnpm install --prefer-offline", authKitDir);
+}
+run("pnpm run typecheck", authKitDir);
+run("pnpm run build", authKitDir);
+run("pnpm test", authKitDir);
+
+const idpLoginUiDir = path.join(ROOT, "sdks", "idp-login-ui");
+if (!fs.existsSync(path.join(idpLoginUiDir, "node_modules"))) {
+  run("pnpm install --prefer-offline", idpLoginUiDir);
+}
+run("pnpm run typecheck", idpLoginUiDir);
+run("pnpm run build", idpLoginUiDir);
+run("pnpm test", idpLoginUiDir);
 
 // 7. Lightweight PC Desktop Shell SDK (@fyraopen/desktop-shell)
 const desktopShellDir = path.join(ROOT, "sdks", "desktop-shell");

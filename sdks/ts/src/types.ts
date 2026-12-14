@@ -580,6 +580,8 @@ export interface LoginInput {
   username: string;
   password: string;
   scope?: "tenant" | "platform" | "operator" | "application_provider" | string;
+  captchaId?: string;
+  captchaAnswer?: string;
 }
 
 export interface LoginResponse {
@@ -594,6 +596,9 @@ export interface LoginResponse {
     roles: string[];
     permissions: string[];
   };
+  mfa_required?: boolean;
+  mfa_challenge_token?: string;
+  methods?: string[];
 }
 
 export interface RoleSummary {
@@ -1203,6 +1208,93 @@ export interface SmsAuthPublicOptions {
   expiresInSeconds: number;
 }
 
+export type CaptchaScene = "login" | "sms_send" | "register" | "password_reset";
+
+export type CaptchaPolicy = "off" | "risk_based" | "always";
+
+export type AuthProviderHint =
+  | "password"
+  | "sms"
+  | "qr"
+  | "wecom"
+  | "feishu"
+  | "wechat"
+  | "dingtalk"
+  | "google"
+  | "github"
+  | "gitlab"
+  | "microsoft"
+  | "apple"
+  | "logto";
+
+export interface CaptchaChallengeRequest {
+  scene?: CaptchaScene;
+}
+
+export interface CaptchaChallengeResponse {
+  captchaId: string;
+  imageDataUrl: string;
+  imageSvg?: string;
+  expiresInSeconds: number;
+  expiresAt: string;
+  length: number;
+  scene: CaptchaScene | string;
+}
+
+export interface AuthCaptchaOptions {
+  policy: CaptchaPolicy | string;
+  enabled: boolean;
+  challengeEndpoint: string;
+  riskFailureThreshold: number;
+  length: number;
+  expiresInSeconds: number;
+  scenes: {
+    login: CaptchaPolicy | boolean | string;
+    smsSend: CaptchaPolicy | boolean | string;
+    register: CaptchaPolicy | boolean | string;
+    passwordReset: CaptchaPolicy | boolean | string;
+  };
+}
+
+export interface AuthClientBranding {
+  clientId: string;
+  displayName: string;
+  description?: string;
+  appKey?: string;
+  logoUrl?: string;
+  accentColor?: string;
+}
+
+export interface SendSmsCodeInput {
+  phone: string;
+  username?: string;
+  captchaId?: string;
+  captchaAnswer?: string;
+}
+
+export interface SendEmailPasswordResetCodeInput {
+  username: string;
+  email: string;
+  scope?: "tenant" | "platform" | "operator" | "application_provider" | string;
+  captchaId?: string;
+  captchaAnswer?: string;
+}
+
+export interface ConfirmEmailPasswordResetInput {
+  username: string;
+  email: string;
+  code: string;
+  newPassword: string;
+  scope?: "tenant" | "platform" | "operator" | "application_provider" | string;
+}
+
+export interface EmailPasswordResetCodeResponse {
+  status: string;
+  expiresInSeconds?: number;
+  cooldownSeconds?: number;
+  retryAfterSeconds?: number;
+}
+
 export interface AuthOptionsResponse {
   mode: string;
   passwordLoginEnabled: boolean;
@@ -1229,6 +1321,8 @@ export interface AuthOptionsResponse {
   smsAuth?: SmsAuthPublicOptions;
   registration?: PublicRegistrationOptions;
   enterpriseAuth?: PublicEnterpriseAuthOptions;
+  captcha?: AuthCaptchaOptions;
+  clientBranding?: AuthClientBranding | null;
 }
 
 export interface SmsCodeAcceptedResponse {
@@ -1603,6 +1697,8 @@ export interface SendRegistrationEmailCodeInput {
   appKey?: string;
   clientId?: string;
   inviteToken?: string;
+  captchaId?: string;
+  captchaAnswer?: string;
 }
 
 export interface SendRegistrationEmailCodeResponse {
@@ -1620,6 +1716,8 @@ export interface RegisterAccountInput {
   appKey?: string;
   clientId?: string;
   inviteToken?: string;
+  captchaId?: string;
+  captchaAnswer?: string;
 }
 
 export interface RegisterAccountResponse {
@@ -1744,6 +1842,8 @@ export interface InvitationAcceptInput {
   username?: string;
   displayName?: string;
   password?: string;
+  captchaId?: string;
+  captchaAnswer?: string;
 }
 
 export interface InvitationAcceptResponse {

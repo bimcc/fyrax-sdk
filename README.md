@@ -21,14 +21,14 @@
 | :--- | :---: | :---: | :--- |
 | **路线 A1：只要商业级 AI 聊天前端**（对接你自己的 AI 接口/工作流） | **不需要** | **不需要** | `@fyraopen/ai-chat-vue`（Vue 3，传入 `transport`）或 `@fyraopen/ai-chat-widget`（跨框架 `<fyra-ai-chat>`）→ [指南第二节](docs/standalone-ai-integration-guide.md#二路线-a1仅接入商业级-ai-聊天-ui无需-fyrabase--无需-fyraharness) |
 | **路线 A2：要完整 AI 智能体引擎 + 聊天组件**（保留客户自有账号体系与模型） | **不需要** | **需要**（独立 Server Mode） | 独立部署 `FyraHarness Server Mode`（`HARNESS_AUTH_MODE=trusted-bff` 或 `oidc` + `HARNESS_LLM_MODE=openai-compatible`）+ 业务 MCP + `@fyraopen/ai-chat-{vue,widget}` → [指南第三节](docs/standalone-ai-integration-guide.md#三路线-a2独立部署-fyraharness--ai-组件无需-fyrabase) · [可运行 BFF 示例](examples/standalone-ai-chat-bff) |
-| **路线 B：完整 Fyra 全家桶生态接入**（统一 SSO/组织/工作区/门户/模型计费/AI） | **需要** | **需要**（共享或托管） | `@fyraopen/fyrax-sdk`（`./embed`）/ `sdks/go` + `@fyraopen/ai-chat-{vue,widget}@2.0.0` + `@fyraopen/desktop-shell@2.0.0` + `@fyraopen/harness-plugin-kit` → [后端接入指南](docs/fyraxbase-backend-guide.md) · [指南第四节](docs/standalone-ai-integration-guide.md#四路线-b有-fyrabase完整-fyra-套件接入) |
+| **路线 B：完整 Fyra 全家桶生态接入**（统一 SSO/组织/工作区/门户/模型计费/AI） | **需要** | **需要**（共享或托管） | `@fyraopen/fyrax-sdk`（`./embed`）/ `sdks/go` + **`@fyraopen/auth-kit@1.0.0`** + `@fyraopen/ai-chat-{vue,widget}@2.0.0` + `@fyraopen/desktop-shell@2.0.0` + `@fyraopen/harness-plugin-kit` → [后端接入指南](docs/fyraxbase-backend-guide.md) · [前端认证套件指南](docs/auth-ui-integration-guide.md) · [指南第四节](docs/standalone-ai-integration-guide.md#四路线-b有-fyrabase完整-fyra-套件接入) |
 
 ### 核心生态底座与统一 SDK 目录总览
 
 | 生态底座 | 本仓库提供的公开能力 | 适用场景 |
 | :--- | :--- | :--- |
 | **FyraBase**（控制面 / IAM / RBAC / AI 网关） | `sdks/go`（Go 零依赖 SDK，含 `SignTrustedBffHeaders` / `VerifyMcpAssertion`）、**`sdks/connector-sidecar`**（语言无关单二进制接入代理）、**`sdks/php`**（PHP 8.1+ 零依赖薄 SDK）、**`sdks/python`**（Python 3.11+ 零依赖薄 SDK）、`sdks/ts`（TS/Node 同构 SDK）、`contracts/openapi-v2-core.yaml`、**`contracts/fyra-app-manifest-v1.schema.json`** | RS256/EdDSA 本地 JWKS 验签、HTTP/WS 鉴权与租户隔离中间件、OIDC PKCE、30s iframe 验票、`fyra.app-manifest.v1` 一键纳管、二级模块同步、铃铛提醒推送、F2 AI 流式网关、任意后端语言 1 小时零摩擦接通 |
-| **FyraX-Web & FyraX-Desktop-Lite**（统一浏览器工作台、轻量视觉套件与白标 PC 桌面壳） | `sdks/ts` 子入口 `@fyraopen/fyrax-sdk/embed`（含 Guest `onNavigate` 与 Host `createFyraHostBridge`）+ **`sdks/theme-tokens`（`@fyraopen/theme-tokens@1.0.0`）** + **`sdks/desktop-shell`（`@fyraopen/desktop-shell@2.1.0`）** + `contracts/fyra-mfe-v1.schema.json`（支持 `fyra:mfe:navigate`）+ `examples/web-fyrabox-embed` + **`examples/mfe-host-sandbox`** | 统一五支柱 `fyra.mfe.v1` 严格 Origin 容器桥（生命周期/30s 票据/同源免重载路由切换/宿主 RPC `set-dirty`/`set-title`/跨应用事件总线/移动端硬件能力）、免部署浏览器宿主模拟器、L1.5 CSS 变量与轻量 PC 白标桌面壳 |
+| **FyraX-Web & FyraX-Desktop-Lite**（统一浏览器工作台、前端认证套件、轻量视觉套件与白标 PC 桌面壳） | `sdks/ts` 子入口 `@fyraopen/fyrax-sdk/embed`（含 Guest `onNavigate` 与 Host `createFyraHostBridge`）+ **`sdks/auth-kit`（`@fyraopen/auth-kit@1.0.0`）** + **`sdks/idp-login-ui`（`@fyraopen/idp-login-ui@1.0.0`）** + **`sdks/theme-tokens`（`@fyraopen/theme-tokens@1.0.0`）** + **`sdks/desktop-shell`（`@fyraopen/desktop-shell@2.1.0`）** + `contracts/fyra-mfe-v1.schema.json`（支持 `fyra:mfe:navigate`）+ `examples/web-fyrabox-embed` + **`examples/mfe-host-sandbox`** | 统一五支柱 `fyra.mfe.v1` 严格 Origin 容器桥、零密码输入框 Hosted OIDC PKCE + `embed-ticket` 双态认证与标准头像菜单 `<FyraUserMenu>`、第一方/L3 白标同源登录页 `<FyraIdpLogin>`（含风险图形验证码/扫码/企业微信/TOTP 2FA）、免部署浏览器宿主模拟器、L1.5 CSS 变量与轻量 PC 白标桌面壳 |
 | **FyraHarness**（AI 智能体运行时，含 `FyraX-Desktop` 与独立 Server Mode） | `sdks/harness-plugin-kit`、**`sdks/doctor-cli`（`@fyraopen/doctor` 合规诊断 CLI）**、**`sdks/harness-web-sdk`（`@fyraopen/harness-web-sdk@2.2.0`）**、**`sdks/ai-chat-vue`（`@fyraopen/ai-chat-vue@2.5.0`）**、**`sdks/ai-chat-widget`（`@fyraopen/ai-chat-widget@2.5.0`）** + `contracts/harness-sse-v1.schema.json` + `contracts/golden-vectors.v1.json` + `examples/standalone-ai-chat-bff` | Streamable HTTP MCP 自动发现与 OBO 验签、DSH Cordis Bundle 与 `fyra-doctor` 合规校验、零依赖 `rafter.dsh.sse.v1` SSE 客户端（`reasoning.delta` / `reasoningEffort` / FyraAIx v0.3 `/models` / `client_tools` / Track 2 HITL / `forkSession` / v2 `signTrustedBffHeaders`）、Vue 3 企业级 AI 对话组件库与跨框架 `<fyra-ai-chat>` |
 | **FyraSLAM**（空间计算、BIM 稠密对齐、3DGS 重建与全景漫游/AR 算力服务） | **`sdks/fyraslam-ts`（`@fyraopen/fyraslam-sdk@1.0.0`）**、**`sdks/fyraslam-py`（`fyraslam-sdk@1.0.0`）**、`contracts/openapi-fyraslam-v1.json`（OpenAPI 3.1.0，15 项无项目强绑定算力能力）+ `examples/fyraslam-client` + `docs/fyraslam-integration-guide.md` | 360° 全景透视抽帧、SVF/网格 BIM 楼层提取、零先验/1-Click BIM 稠密对齐、2DGS/3DGS 实景三维重建、`panorama-tour/1` 全景漫游与 `ar-pack/1` AR 定位包烘焙、通用 3D 资产体检（预签名 OSS URL + SHA-256 核验 + 不可变产物/发布下载 + HMAC-SHA256 Webhook） |
 
@@ -72,6 +72,18 @@ const bridge = createFyraEmbedBridge({
     document.documentElement.dataset.theme = theme;
   },
 });
+```
+
+### 前端认证套件与第一方白标登录页（ADR-016：`@fyraopen/auth-kit@1.0.0` & `@fyraopen/idp-login-ui@1.0.0`）
+
+业务系统严禁自绘密码登录页——接入 FyraBase 前端直接安装 `@fyraopen/auth-kit`；第一方控制面或私有化 L3 同源白标门户安装 `@fyraopen/idp-login-ui`（完整文档见 [docs/architecture-auth-kit-and-idp-login.md](docs/architecture-auth-kit-and-idp-login.md) 与 [docs/auth-ui-integration-guide.md](docs/auth-ui-integration-guide.md)）：
+
+```bash
+npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/packages/npm/
+# 所有业务应用（Vue 3 / 零 Vue core / Shadow DOM <fyra-sign-in-button> & <fyra-user-menu> / IIFE）：
+npm install @fyraopen/auth-kit@^1.0.0
+# 第一方 IdP 与私有化 L3 同源白标登录页（内置 ADR-011 同源护栏 + 图形验证码 + 扫码/短信/企业微信/TOTP）：
+npm install @fyraopen/idp-login-ui@^1.0.0
 ```
 
 ### 独立 AI 对话组件与非 FyraBase 系统接入（v2.0.0：Vue 3 / 跨框架 Web Component / 纯协议 SDK）
@@ -145,6 +157,8 @@ fyrax-sdk/
 ├── sdks/
 │   ├── go/                      # Go 零依赖后端集成 SDK (github.com/bimcc/fyrax-sdk/sdks/go)
 │   ├── ts/                      # TS/JS 同构 SDK + ./embed 统一五支柱 fyra.mfe.v1 容器桥 (@fyraopen/fyrax-sdk)
+│   ├── auth-kit/                # ADR-016 业务应用前端认证套件：Hosted OIDC PKCE + embed-ticket + 标准头像菜单 + Web Components/IIFE (@fyraopen/auth-kit@1.0.0)
+│   ├── idp-login-ui/            # ADR-016 第一方 IdP & L3 白标登录套件：同源护栏 + 图形验证码 + 短信/扫码/企微/TOTP + Web Component/IIFE (@fyraopen/idp-login-ui@1.0.0)
 │   ├── theme-tokens/            # ADR-011 L1.5 轻量 UI 视觉规范套件：CSS Variables + 暗黑/品牌色同步 (@fyraopen/theme-tokens)
 │   ├── fyraslam-ts/             # FyraSLAM 零依赖 TS/ESM 空间计算 SDK (@fyraopen/fyraslam-sdk@1.0.0)
 │   ├── fyraslam-py/             # FyraSLAM 零依赖 Python 空间计算 SDK (fyraslam-sdk@1.0.0)
@@ -160,7 +174,13 @@ fyrax-sdk/
 │   ├── harness-plugin-minimal/  # FyraHarness / FyraX-Desktop：最小自包含 Cordis Plugin Bundle
 │   ├── standalone-ai-chat-bff/  # 脱离 FyraBase 的独立系统 BFF（HMAC 签名）+ <fyra-ai-chat> 最小示例
 │   └── fyraslam-client/         # FyraSLAM 最小可运行接入示例（Python + Node.js ESM + Webhook 验签）
-├── docs/                        # 品牌与产品术语表、后端接入指南、FyraSLAM 接入指南、独立 AI 接入架构指南与发布同步规范
+├── docs/                        # 架构总纲（ADR-011~016）、品牌术语表、后端/认证 UI/FyraSLAM/独立 AI 接入指南与发布同步规范
+│   ├── architecture-convergence-charter.md
+│   ├── architecture-app-scope-and-surfaces.md
+│   ├── architecture-document-tool-paradigm.md
+│   ├── external-system-integration-and-sdk-roadmap.md
+│   ├── architecture-auth-kit-and-idp-login.md
+│   ├── auth-ui-integration-guide.md
 │   ├── brand-and-product-glossary.md
 │   ├── fyraxbase-backend-guide.md
 │   ├── fyraslam-integration-guide.md

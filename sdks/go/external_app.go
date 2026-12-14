@@ -78,6 +78,12 @@ func (c *Client) BuildAuthorizeURL(params AuthorizeURLParams) (string, error) {
 		}
 		q.Set("code_challenge_method", method)
 	}
+	if loginHint := strings.TrimSpace(params.LoginHint); loginHint != "" {
+		q.Set("login_hint", loginHint)
+	}
+	if provider := strings.TrimSpace(params.Provider); provider != "" {
+		q.Set("provider", provider)
+	}
 	return c.baseURL + "/api/v1/oauth2/authorize?" + q.Encode(), nil
 }
 

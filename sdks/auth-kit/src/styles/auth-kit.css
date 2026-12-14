@@ -1,0 +1,513 @@
+/* @fyraopen/auth-kit stylesheet — built on --fyra-* L1.5 Design Tokens */
+
+:host,
+.fyra-auth-scope {
+  --fyra-accent: #4f46e5;
+  --fyra-accent-hover: #4338ca;
+  --fyra-accent-soft: rgba(79, 70, 229, 0.12);
+  --fyra-bg-canvas: #f5f7f6;
+  --fyra-bg-surface: #ffffff;
+  --fyra-bg-elevated: #f9fbfa;
+  --fyra-bg-muted: #edf2f0;
+  --fyra-border-subtle: rgba(15, 23, 42, 0.1);
+  --fyra-border-strong: rgba(15, 23, 42, 0.18);
+  --fyra-text-primary: #0f172a;
+  --fyra-text-secondary: #475569;
+  --fyra-text-muted: #64748b;
+  --fyra-status-danger: #dc2626;
+  --fyra-radius-sm: 6px;
+  --fyra-radius-md: 10px;
+  --fyra-radius-lg: 14px;
+  --fyra-radius-pill: 999px;
+  --fyra-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --fyra-shadow-md: 0 10px 30px rgba(15, 23, 42, 0.12);
+  --fyra-font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  font-family: var(--fyra-font-sans);
+  box-sizing: border-box;
+}
+
+:host([theme="dark"]),
+.fyra-auth-scope[data-fyra-theme="dark"],
+:root[data-theme="dark"] .fyra-auth-scope,
+[data-fyra-theme="dark"] .fyra-auth-scope {
+  --fyra-accent: #6366f1;
+  --fyra-accent-hover: #818cf8;
+  --fyra-accent-soft: rgba(99, 102, 241, 0.18);
+  --fyra-bg-canvas: #0b1116;
+  --fyra-bg-surface: #111921;
+  --fyra-bg-elevated: #17222c;
+  --fyra-bg-muted: #1e2b37;
+  --fyra-border-subtle: rgba(226, 232, 240, 0.12);
+  --fyra-border-strong: rgba(226, 232, 240, 0.22);
+  --fyra-text-primary: #f1f5f9;
+  --fyra-text-secondary: #cbd5e1;
+  --fyra-text-muted: #94a3b8;
+  --fyra-status-danger: #f87171;
+  --fyra-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --fyra-shadow-md: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+.fyra-auth-scope *,
+.fyra-auth-scope *::before,
+.fyra-auth-scope *::after {
+  box-sizing: border-box;
+}
+
+/* --- Sign-In Button --- */
+
+.fyra-signin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--fyra-radius-md);
+  font-family: var(--fyra-font-sans);
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
+  text-decoration: none;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.fyra-signin-btn:focus-visible {
+  outline: 2px solid var(--fyra-accent);
+  outline-offset: 2px;
+}
+
+.fyra-signin-btn:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+}
+
+.fyra-signin-btn--sm {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.fyra-signin-btn--md {
+  height: 40px;
+  padding: 0 16px;
+  font-size: 14px;
+}
+
+.fyra-signin-btn--lg {
+  height: 46px;
+  padding: 0 20px;
+  font-size: 15px;
+}
+
+.fyra-signin-btn--block {
+  width: 100%;
+}
+
+.fyra-signin-btn--primary {
+  background-color: var(--fyra-accent);
+  color: #ffffff;
+  box-shadow: var(--fyra-shadow-sm);
+}
+
+.fyra-signin-btn--primary:hover:not(:disabled) {
+  background-color: var(--fyra-accent-hover);
+}
+
+.fyra-signin-btn--outline {
+  background-color: var(--fyra-bg-surface);
+  color: var(--fyra-text-primary);
+  border-color: var(--fyra-border-strong);
+}
+
+.fyra-signin-btn--outline:hover:not(:disabled) {
+  background-color: var(--fyra-bg-elevated);
+  border-color: var(--fyra-accent);
+  color: var(--fyra-accent);
+}
+
+.fyra-signin-btn--subtle {
+  background-color: var(--fyra-accent-soft);
+  color: var(--fyra-accent);
+}
+
+.fyra-signin-btn--subtle:hover:not(:disabled) {
+  background-color: var(--fyra-bg-muted);
+}
+
+.fyra-signin-btn__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.fyra-signin-btn__spinner {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  animation: fyra-auth-spin 0.7s linear infinite;
+}
+
+@keyframes fyra-auth-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --- Sign-In Card --- */
+
+.fyra-signin-card {
+  width: 100%;
+  max-width: 400px;
+  background-color: var(--fyra-bg-surface);
+  color: var(--fyra-text-primary);
+  border: 1px solid var(--fyra-border-subtle);
+  border-radius: var(--fyra-radius-lg);
+  box-shadow: var(--fyra-shadow-md);
+  padding: 28px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.fyra-signin-card__header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.fyra-signin-card__logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  object-fit: contain;
+  background-color: var(--fyra-accent-soft);
+  padding: 6px;
+}
+
+.fyra-signin-card__logo-badge {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background-color: var(--fyra-accent);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 20px;
+}
+
+.fyra-signin-card__title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--fyra-text-primary);
+}
+
+.fyra-signin-card__subtitle {
+  margin: 0;
+  font-size: 13px;
+  color: var(--fyra-text-secondary);
+  line-height: 1.5;
+}
+
+.fyra-signin-card__error {
+  padding: 10px 12px;
+  border-radius: var(--fyra-radius-sm);
+  background-color: rgba(220, 38, 38, 0.1);
+  border: 1px solid rgba(220, 38, 38, 0.26);
+  color: var(--fyra-status-danger);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.fyra-signin-card__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fyra-signin-card__divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--fyra-text-muted);
+  font-size: 12px;
+}
+
+.fyra-signin-card__divider::before,
+.fyra-signin-card__divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background-color: var(--fyra-border-subtle);
+}
+
+.fyra-signin-card__secondary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+
+.fyra-signin-card__footer {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--fyra-text-muted);
+  line-height: 1.5;
+}
+
+/* --- Auth Guard --- */
+
+.fyra-auth-guard-center {
+  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background-color: var(--fyra-bg-canvas);
+  color: var(--fyra-text-primary);
+}
+
+.fyra-auth-guard-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  max-width: 380px;
+}
+
+/* --- FyraX Standard User Menu Dropdown --- */
+
+.fyra-user-menu {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.fyra-user-menu__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 3px 10px 3px 4px;
+  border-radius: var(--fyra-radius-pill);
+  border: 1px solid var(--fyra-border-subtle);
+  background-color: var(--fyra-bg-surface);
+  color: var(--fyra-text-primary);
+  font-family: var(--fyra-font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.fyra-user-menu__trigger:hover {
+  background-color: var(--fyra-bg-elevated);
+  border-color: var(--fyra-border-strong);
+}
+
+.fyra-user-menu__trigger:focus-visible {
+  outline: 2px solid var(--fyra-accent);
+  outline-offset: 2px;
+}
+
+.fyra-user-menu__avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--fyra-accent);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  overflow: hidden;
+}
+
+.fyra-user-menu__name {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fyra-user-menu__caret {
+  width: 14px;
+  height: 14px;
+  color: var(--fyra-text-muted);
+  transition: transform 0.16s ease;
+}
+
+.fyra-user-menu__caret--open {
+  transform: rotate(180deg);
+}
+
+.fyra-user-menu__popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 1000;
+  width: 276px;
+  background-color: var(--fyra-bg-surface);
+  color: var(--fyra-text-primary);
+  border: 1px solid var(--fyra-border-subtle);
+  border-radius: var(--fyra-radius-lg);
+  box-shadow: var(--fyra-shadow-md);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fyra-user-menu__header {
+  padding: 10px 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.fyra-user-menu__header-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--fyra-text-primary);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fyra-user-menu__header-meta {
+  font-size: 12px;
+  color: var(--fyra-text-muted);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fyra-user-menu__divider {
+  height: 1px;
+  margin: 4px 6px;
+  background-color: var(--fyra-border-subtle);
+}
+
+.fyra-user-menu__item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: var(--fyra-radius-sm);
+  background: transparent;
+  color: var(--fyra-text-primary);
+  font-family: var(--fyra-font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.fyra-user-menu__item:hover {
+  background-color: var(--fyra-bg-muted);
+}
+
+.fyra-user-menu__item:focus-visible {
+  outline: 2px solid var(--fyra-accent);
+  outline-offset: -2px;
+}
+
+.fyra-user-menu__item--admin {
+  color: var(--fyra-accent);
+}
+
+.fyra-user-menu__item--danger {
+  color: var(--fyra-status-danger);
+}
+
+.fyra-user-menu__item--danger:hover {
+  background-color: rgba(220, 38, 38, 0.08);
+}
+
+.fyra-user-menu__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  font-size: 13px;
+  color: var(--fyra-text-secondary);
+}
+
+.fyra-user-menu__segment {
+  display: inline-flex;
+  align-items: center;
+  background-color: var(--fyra-bg-muted);
+  border-radius: var(--fyra-radius-pill);
+  padding: 2px;
+  gap: 2px;
+}
+
+.fyra-user-menu__seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--fyra-text-secondary);
+  font-family: var(--fyra-font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: var(--fyra-radius-pill);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.fyra-user-menu__seg-btn--active {
+  background-color: var(--fyra-bg-surface);
+  color: var(--fyra-text-primary);
+  box-shadow: var(--fyra-shadow-sm);
+}
+
+.fyra-user-menu__swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fyra-user-menu__swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.fyra-user-menu__swatch:hover {
+  transform: scale(1.1);
+}
+
+.fyra-user-menu__swatch--active {
+  box-shadow: 0 0 0 2px var(--fyra-bg-surface), 0 0 0 4px var(--fyra-accent);
+}

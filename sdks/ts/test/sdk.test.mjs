@@ -1419,7 +1419,7 @@ test("Native SMS auth & platform SMS config SDK endpoints", async () => {
   await client.iam.testPlatformSmsConfig({ phone: "13800138000", purpose: "login" });
 
   assert.deepEqual(seen, [
-    "GET /api/v1/auth/options?capabilities=email-recovery,login-methods,phone-entry,native-sms,registration",
+    "GET /api/v1/auth/options?capabilities=email-recovery,login-methods,phone-entry,native-sms,registration,captcha,client-branding",
     "POST /api/v1/auth/sms/send",
     "POST /api/v1/auth/sms/login",
     "POST /api/v1/auth/password-reset/sms/send",
@@ -1971,7 +1971,7 @@ test("ADR-003 Native Registration Governance, Invitations & Cross-Tenant Collabo
   assert.deepEqual(
     requests.map((r) => `${r.method} ${r.path}`),
     [
-      "GET /api/v1/auth/options?capabilities=email-recovery,login-methods,phone-entry,native-sms,registration&client_id=fyrabox-web&app_key=fyrabox",
+      "GET /api/v1/auth/options?capabilities=email-recovery,login-methods,phone-entry,native-sms,registration,captcha,client-branding&client_id=fyrabox-web&app_key=fyrabox",
       "POST /api/v1/auth/register/email/send",
       "POST /api/v1/auth/register",
       "POST /api/v1/auth/register",
@@ -5696,4 +5696,164 @@ test("Wave 105 Commerce SDK covers all 12 unified commerce, tenant billing read,
   assert.equal("stepUpTotpHeader" in calls[11].body, false);
   assert.equal(calls[13].headers["X-Fyra-StepUp-TOTP"], "990011");
   assert.equal("stepUpTotpHeader" in calls[13].body, false);
+});
+
+test("ADR-016 Captcha challenge, client branding, email password reset, MFA login & OIDC provider/login_hint", async () => {
+  const calls = [];
+  const client = createFyraxbaseClient({
+    baseUrl: "https://fyra.bimcc.com:8444",
+    fetch: async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      const method = init.method ?? "GET";
+      const body = init.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method, path: `${parsed.pathname}${parsed.search}`, body });
+
+      if (parsed.pathname === "/api/v1/auth/options") {
+        return jsonResponse({
+          mode: "session",
+          passwordLoginEnabled: true,
+          emailPasswordResetEnabled: true,
+          captcha: {
+            policy: "risk_based",
+            enabled: true,
+            challengeEndpoint: "/api/v1/auth/captcha/challenge",
+            riskFailureThreshold: 3,
+            length: 4,
+            expiresInSeconds: 180,
+            scenes: { login: true, smsSend: true, register: true, passwordReset: true },
+          },
+          clientBranding: {
+            clientId: "erp-web",
+            displayName: "Nebula ERP",
+            description: "Enterprise Resource Planning",
+            appKey: "nebula-erp",
+            logoUrl: "https://erp.example.test/logo.png",
+            accentColor: "#2563eb",
+          },
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/captcha/challenge") {
+        return jsonResponse({
+          captchaId: "cap_01",
+          imageDataUrl: "data:image/svg+xml;base64,PHN2Zy8+",
+          imageSvg: "<svg/>",
+          expiresInSeconds: 180,
+          expiresAt: "2026-12-14T16:00:00Z",
+          length: 4,
+          scene: body?.scene ?? "login",
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/login") {
+        return jsonResponse({
+          authenticated: false,
+          mfa_required: true,
+          mfa_challenge_token: "mfa_tok_01",
+          methods: ["totp"],
+        });
+      }
+      if (parsed.pathname === "/api/v1/auth/sms/send") {
+        return jsonResponse({ status: "accepted", expiresInSeconds: 300, cooldownSeconds: 60 });
+      }
+      if (parsed.pathname === "/api/v1/auth/password-reset/sms/send") {
+        return jsonResponse({ status: "accepted", expiresInSeconds: 300, cooldownSeconds: 60 });
+      }
+      if (parsed.pathname === "/api/v1/auth/password-reset/email/send") {
+        return jsonResponse({ status: "accepted", expiresInSeconds: 600, cooldownSeconds: 60 });
+      }
+      if (parsed.pathname === "/api/v1/auth/password-reset/email/confirm") {
+        return jsonResponse({ status: "ok", reauthenticationRequired: true });
+      }
+      if (parsed.pathname === "/api/v1/auth/register/email/send") {
+        return jsonResponse({ status: "accepted", expiresInSeconds: 600, cooldownSeconds: 60 });
+      }
+      if (parsed.pathname === "/api/v1/auth/register") {
+        return jsonResponse({ status: "pending_approval", requestId: "reg_1" });
+      }
+      return jsonResponse({ code: "not_found", message: "unexpected" }, 404);
+    },
+  });
+
+  const opts = await client.iam.getAuthOptions({ clientId: "erp-web" });
+  assert.equal(opts.captcha?.policy, "risk_based");
+  assert.equal(opts.captcha?.riskFailureThreshold, 3);
+  assert.equal(opts.clientBranding?.displayName, "Nebula ERP");
+
+  const challenge = await client.iam.createCaptchaChallenge({ scene: "login" });
+  assert.equal(challenge.captchaId, "cap_01");
+  assert.equal(challenge.scene, "login");
+
+  const loginRes = await client.iam.login({
+    username: "alice",
+    password: "Password123!",
+    captchaId: "cap_01",
+    captchaAnswer: "AB12",
+  });
+  assert.equal(loginRes.mfa_required, true);
+  assert.equal(loginRes.mfa_challenge_token, "mfa_tok_01");
+  assert.deepEqual(loginRes.methods, ["totp"]);
+
+  await client.iam.sendSmsLoginCode({ phone: "13800138000", captchaId: "cap_01", captchaAnswer: "AB12" });
+  await client.iam.sendSmsLoginCode("13800138001", { captchaId: "cap_02", captchaAnswer: "CD34" });
+  await client.iam.sendSmsPasswordResetCode({
+    phone: "13800138000",
+    username: "alice",
+    captchaId: "cap_01",
+    captchaAnswer: "AB12",
+  });
+  await client.iam.sendEmailPasswordResetCode({
+    username: "alice",
+    email: "alice@bimcc.com",
+    captchaId: "cap_01",
+    captchaAnswer: "AB12",
+  });
+  const resetConfirm = await client.iam.confirmEmailPasswordReset({
+    username: "alice",
+    email: "alice@bimcc.com",
+    code: "123456",
+    newPassword: "NewStrongPassword2026!",
+  });
+  assert.equal(resetConfirm.status, "ok");
+
+  await client.iam.sendRegistrationEmailCode({
+    email: "newuser@bimcc.com",
+    captchaId: "cap_01",
+    captchaAnswer: "AB12",
+  });
+  await client.iam.register({
+    email: "newuser@bimcc.com",
+    password: "NewStrongPassword2026!",
+    code: "654321",
+    captchaId: "cap_01",
+    captchaAnswer: "AB12",
+  });
+
+  assert.equal(calls[0].path, "/api/v1/auth/options?capabilities=email-recovery,login-methods,phone-entry,native-sms,registration,captcha,client-branding&client_id=erp-web");
+  assert.deepEqual(calls[1], { method: "POST", path: "/api/v1/auth/captcha/challenge", body: { scene: "login" } });
+  assert.equal(calls[2].body.captchaId, "cap_01");
+  assert.equal(calls[3].body.captchaId, "cap_01");
+  assert.deepEqual(calls[4].body, { phone: "13800138001", captchaId: "cap_02", captchaAnswer: "CD34" });
+  assert.equal(calls[5].body.captchaAnswer, "AB12");
+  assert.equal(calls[6].path, "/api/v1/auth/password-reset/email/send");
+  assert.equal(calls[6].body.captchaId, "cap_01");
+  assert.equal(calls[7].path, "/api/v1/auth/password-reset/email/confirm");
+  assert.equal(calls[8].body.captchaId, "cap_01");
+  assert.equal(calls[9].body.captchaAnswer, "AB12");
+
+  // External app OIDC authorize URL with loginHint + provider
+  const ext = createFyraxbaseExternalAppClient({
+    baseUrl: "https://fyra.bimcc.com:8444",
+    clientId: "erp-web",
+    redirectUri: "https://erp.example.test/auth/callback",
+  });
+  const authUrl = new URL(
+    ext.buildAuthorizeUrl({
+      state: "st-adr016",
+      codeChallenge: "cc-adr016",
+      loginHint: "alice@bimcc.com",
+      provider: "wecom",
+    })
+  );
+  assert.equal(authUrl.pathname, "/api/v1/oauth2/authorize");
+  assert.equal(authUrl.searchParams.get("login_hint"), "alice@bimcc.com");
+  assert.equal(authUrl.searchParams.get("provider"), "wecom");
 });

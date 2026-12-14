@@ -1,0 +1,82 @@
+{
+  "name": "@fyraopen/idp-login-ui",
+  "version": "1.0.0",
+  "license": "MIT",
+  "type": "module",
+  "description": "FyraX Decoupled First-Party IdP & L3 White-Label Login UI Suite (<FyraIdpLogin>, <FyraCaptchaField>, headless core controller, ADR-011 Same-Origin Guardrail, Shadow DOM <fyra-idp-login>, and Standalone IIFE)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bimcc/fyrax-sdk.git",
+    "directory": "sdks/idp-login-ui"
+  },
+  "homepage": "https://github.com/bimcc/fyrax-sdk#readme",
+  "bugs": {
+    "url": "https://git.bimcc.com/fyraopen/fyrax-sdk/-/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./core": {
+      "types": "./dist/types/core.d.ts",
+      "import": "./dist/core.js"
+    },
+    "./elements": {
+      "types": "./dist/types/elements.d.ts",
+      "import": "./dist/elements.js"
+    },
+    "./standalone": "./dist/fyra-idp-login-ui.iife.js",
+    "./style.css": "./dist/idp-login-ui.css",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json",
+    "build": "vite build && vite build -c vite.standalone.config.ts && vue-tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "prepack": "npm run build"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "@fyraopen/fyrax-sdk": "^2.5.0",
+    "@fyraopen/theme-tokens": "^1.0.0",
+    "vue": "^3.5.0"
+  },
+  "peerDependenciesMeta": {
+    "@fyraopen/fyrax-sdk": {
+      "optional": true
+    },
+    "@fyraopen/theme-tokens": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@fyraopen/fyrax-sdk": "file:../ts",
+    "@fyraopen/theme-tokens": "file:../theme-tokens",
+    "@types/node": "^22.0.0",
+    "@vitejs/plugin-vue": "^6.0.6",
+    "happy-dom": "^20.0.11",
+    "typescript": "^5.9.3",
+    "vite": "^8.0.10",
+    "vitest": "^4.0.15",
+    "vue": "^3.5.33",
+    "vue-tsc": "^3.2.7"
+  }
+}

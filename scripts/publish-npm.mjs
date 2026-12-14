@@ -21,6 +21,8 @@ const PACKAGES = [
   "sdks/harness-web-sdk",
   "sdks/ai-chat-vue",
   "sdks/ai-chat-widget",
+  "sdks/auth-kit",
+  "sdks/idp-login-ui",
   "sdks/desktop-shell",
 ];
 

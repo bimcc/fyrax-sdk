@@ -993,3 +993,35 @@ func TestOIDCVerifier_DelegatedAppToken_WorkspaceID_And_GetConvertEntitlement(t 
 	}
 }
 
+func TestBuildAuthorizeURL_LoginHintAndProvider(t *testing.T) {
+	client, err := fyraxbase.NewClient(fyraxbase.Config{
+		BaseURL:     "https://fyra.example.test",
+		ClientID:    "erp-web",
+		RedirectURI: "https://erp.example.test/auth/callback",
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	rawURL, err := client.BuildAuthorizeURL(fyraxbase.AuthorizeURLParams{
+		State:         "st-adr016",
+		CodeChallenge: "cc-123",
+		LoginHint:     "alice@bimcc.com",
+		Provider:      "wecom",
+	})
+	if err != nil {
+		t.Fatalf("BuildAuthorizeURL: %v", err)
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatalf("url.Parse: %v", err)
+	}
+	q := parsed.Query()
+	if q.Get("login_hint") != "alice@bimcc.com" {
+		t.Fatalf("expected login_hint=alice@bimcc.com, got %q", q.Get("login_hint"))
+	}
+	if q.Get("provider") != "wecom" {
+		t.Fatalf("expected provider=wecom, got %q", q.Get("provider"))
+	}
+}
+
+

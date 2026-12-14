@@ -3554,29 +3554,30 @@ paths:
     get:
       tags: [IAM Core]
       operationId: getAuthOptions
-      summary: Read public login and registration options including Logto social connectors, native/Logto SMS auth, email recovery, and per-system registration policy
+      summary: Read public login and registration options including Logto social connectors, native/Logto SMS auth, email recovery, graphical captcha policy, public client branding, and per-system registration policy
       description: >
         Returns public authentication capabilities. Optional additive capability flags
-        (`email-recovery`, `login-methods`, `phone-entry`, `native-sms`, `registration`)
-        are negotiated via the `capabilities` query parameter. When `registration` is
-        requested, optional `client_id` and `app_key` parameters resolve per-system
-        registration policies in precedence order (`oauth2_client` -> `app` -> `platform_default`).
+        (`email-recovery`, `login-methods`, `phone-entry`, `native-sms`, `registration`,
+        `captcha`, `client-branding`) are negotiated via the `capabilities` query parameter.
+        When `registration` or `client-branding` is requested, optional `client_id` and
+        `app_key` parameters resolve per-system registration policies and sanitized public
+        branding for enabled OAuth2 clients.
       security: []
       parameters:
         - name: capabilities
           in: query
           required: false
-          description: Comma-separated optional capability flags (email-recovery, login-methods, phone-entry, native-sms, registration)
+          description: Comma-separated optional capability flags (email-recovery, login-methods, phone-entry, native-sms, registration, captcha, client-branding)
           schema: { type: string }
         - name: client_id
           in: query
           required: false
-          description: Optional OAuth2 client identifier for per-client registration policy resolution
+          description: Optional OAuth2 client identifier for per-client registration policy and public client branding resolution
           schema: { type: string }
         - name: app_key
           in: query
           required: false
-          description: Optional application key for per-app registration policy resolution
+          description: Optional application key for per-app registration policy and public client branding resolution
           schema: { type: string }
       responses:
         "200":
@@ -3586,14 +3587,47 @@ paths:
               schema:
                 $ref: "#/components/schemas/AuthOptionsResponse"
 
+  /api/v1/auth/captcha/challenge:
+    post:
+      tags: [IAM Core]
+      operationId: createAuthCaptchaChallenge
+      summary: Issue a single-use pure-Go SVG graphical captcha challenge bound to an authentication scene
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CaptchaChallengeRequest"
+      responses:
+        "201":
+          description: Issued graphical captcha challenge with inline SVG and base64 data URL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CaptchaChallengeResponse"
+        "400":
+          description: Invalid captcha request payload or unsupported scene
+        "429":
+          description: Per-IP captcha challenge rate limit exceeded (captcha_rate_limited)
+
   /api/v1/auth/sms/send:
     post:
       tags: [IAM Core]
       operationId: sendSmsLoginCode
       summary: Send a 6-digit Fyraxbase native SMS verification code for login (anti-enumeration 202 Accepted)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SmsLoginSendRequest"
       responses:
         "202":
           description: Verification code request accepted
+        "400":
+          description: Invalid phone number or graphical captcha verification required/failed
 
   /api/v1/auth/sms/login:
     post:
@@ -3609,9 +3643,18 @@ paths:
       tags: [IAM Core]
       operationId: sendSmsPasswordResetCode
       summary: Send a 6-digit Fyraxbase native SMS verification code for forgot-password reset
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SmsPasswordResetSendRequest"
       responses:
         "202":
           description: Password reset SMS code request accepted
+        "400":
+          description: Invalid phone number or graphical captcha verification required/failed
 
   /api/v1/auth/password-reset/sms/confirm:
     post:
@@ -3621,6 +3664,42 @@ paths:
       responses:
         "200":
           description: Password reset succeeded
+
+  /api/v1/auth/password-reset/email/send:
+    post:
+      tags: [IAM Core]
+      operationId: sendEmailPasswordResetCode
+      summary: Send a 6-digit email verification code for tenant forgot-password reset (uniform 202 Accepted)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailPasswordResetSendRequest"
+      responses:
+        "202":
+          description: Password reset email code request accepted
+        "400":
+          description: Invalid recovery request or graphical captcha verification required/failed
+
+  /api/v1/auth/password-reset/email/confirm:
+    post:
+      tags: [IAM Core]
+      operationId: confirmEmailPasswordReset
+      summary: Confirm 6-digit email recovery code and replace tenant password while revoking active sessions
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailPasswordResetConfirmRequest"
+      responses:
+        "200":
+          description: Password reset succeeded
+        "400":
+          description: Invalid recovery code or password policy violation
 
   /api/v1/platform/auth/sms-config:
     get:
@@ -3835,6 +3914,19 @@ paths:
       tags: [IAM Core]
       operationId: authorizeOAuth2
       summary: Standard OIDC/OAuth2 Authorization Code endpoint with PKCE S256
+      parameters:
+        - name: login_hint
+          in: query
+          required: false
+          description: Optional safe account identifier hint (trimmed, max 160 chars, no control chars) forwarded to /login when unauthenticated
+          schema: { type: string, maxLength: 160 }
+        - name: provider
+          in: query
+          required: false
+          description: Optional allowlisted login channel hint forwarded to /login when unauthenticated
+          schema:
+            type: string
+            enum: [password, sms, qr, wecom, feishu, wechat, dingtalk, google, github, gitlab, microsoft, apple, logto]
       responses:
         "302":
           description: Redirect to client callback or login page
@@ -6937,6 +7029,8 @@ components:
           description: Optional alias for username (accepts username, email, or phone number)
         password: { type: string }
         scope: { type: string }
+        captchaId: { type: string }
+        captchaAnswer: { type: string }
     AuthUser:
       type: object
       properties:
@@ -8025,6 +8119,101 @@ components:
           $ref: "#/components/schemas/PublicRegistrationOptions"
         enterpriseAuth:
           $ref: "#/components/schemas/PublicEnterpriseAuthOptions"
+        captcha:
+          $ref: "#/components/schemas/AuthCaptchaOptions"
+        clientBranding:
+          $ref: "#/components/schemas/AuthClientBranding"
+    CaptchaChallengeRequest:
+      type: object
+      properties:
+        scene:
+          type: string
+          enum: [login, sms_send, register, password_reset]
+    CaptchaChallengeResponse:
+      type: object
+      required: [captchaId, imageDataUrl, imageSvg, expiresInSeconds, expiresAt, length, scene]
+      properties:
+        captchaId: { type: string }
+        imageDataUrl: { type: string }
+        imageSvg: { type: string }
+        expiresInSeconds: { type: integer }
+        expiresAt: { type: string, format: date-time }
+        length: { type: integer }
+        scene:
+          type: string
+          enum: [login, sms_send, register, password_reset]
+    AuthCaptchaOptions:
+      type: object
+      required: [policy, enabled, challengeEndpoint, riskFailureThreshold, length, expiresInSeconds, scenes]
+      properties:
+        policy:
+          type: string
+          enum: [off, risk_based, always]
+        enabled: { type: boolean }
+        challengeEndpoint: { type: string }
+        riskFailureThreshold: { type: integer }
+        length: { type: integer }
+        expiresInSeconds: { type: integer }
+        scenes:
+          type: object
+          required: [login, smsSend, register, passwordReset]
+          properties:
+            login:
+              type: string
+              enum: [off, risk_based, always]
+            smsSend:
+              type: string
+              enum: [off, risk_based, always]
+            register:
+              type: string
+              enum: [off, risk_based, always]
+            passwordReset:
+              type: string
+              enum: [off, risk_based, always]
+    AuthClientBranding:
+      type: object
+      required: [clientId, displayName]
+      properties:
+        clientId: { type: string }
+        displayName: { type: string }
+        description: { type: string }
+        appKey: { type: string }
+        logoUrl: { type: string }
+        accentColor: { type: string }
+    SmsLoginSendRequest:
+      type: object
+      required: [phone]
+      properties:
+        phone: { type: string }
+        username: { type: string }
+        captchaId: { type: string }
+        captchaAnswer: { type: string }
+    SmsPasswordResetSendRequest:
+      type: object
+      required: [phone]
+      properties:
+        phone: { type: string }
+        username: { type: string }
+        captchaId: { type: string }
+        captchaAnswer: { type: string }
+    EmailPasswordResetSendRequest:
+      type: object
+      required: [username, email]
+      properties:
+        username: { type: string }
+        email: { type: string }
+        scope: { type: string }
+        captchaId: { type: string }
+        captchaAnswer: { type: string }
+    EmailPasswordResetConfirmRequest:
+      type: object
+      required: [username, email, code, newPassword]
+      properties:
+        username: { type: string }
+        email: { type: string }
+        code: { type: string }
+        newPassword: { type: string }
+        scope: { type: string }
     SendRegistrationEmailCodeRequest:
       type: object
       required: [email]
@@ -8033,6 +8222,8 @@ components:
         appKey: { type: string }
         clientId: { type: string }
         inviteToken: { type: string }
+        captchaId: { type: string }
+        captchaAnswer: { type: string }
     SendRegistrationEmailCodeResponse:
       type: object
       required: [status, expiresInSeconds, cooldownSeconds]
@@ -8052,6 +8243,8 @@ components:
         appKey: { type: string }
         clientId: { type: string }
         inviteToken: { type: string }
+        captchaId: { type: string }
+        captchaAnswer: { type: string }
     RegisterAccountResponse:
       type: object
       required: [status]
@@ -8758,6 +8951,8 @@ components:
         username: { type: string }
         displayName: { type: string }
         password: { type: string }
+        captchaId: { type: string }
+        captchaAnswer: { type: string }
     InvitationAcceptResponse:
       type: object
       required: [status]

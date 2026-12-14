@@ -72,10 +72,14 @@ import {
   type AuthOptionsResponse,
   type AuthorizationDiagnosticRequest,
   type AuthorizationDiagnosticResponse,
+  type CaptchaChallengeRequest,
+  type CaptchaChallengeResponse,
   type ChangePersonalPasswordInput,
+  type ConfirmEmailPasswordResetInput,
   type ConsumerContextRequest,
   type ConsumerContextResponse,
   type CopyRoleInput,
+  type EmailPasswordResetCodeResponse,
   type CreateAppAdminRoleInput,
   type CreateIdentityUserInput,
   type CreateOAuth2ClientInput,
@@ -207,8 +211,10 @@ import {
   type RevokeWorkspaceMemberRoleInput,
   type RoleSummary,
   type RuntimeManifestInput,
+  type SendEmailPasswordResetCodeInput,
   type SendRegistrationEmailCodeInput,
   type SendRegistrationEmailCodeResponse,
+  type SendSmsCodeInput,
   type SetAppAdminMemberRolesResult,
   type SmsCodeAcceptedResponse,
   type SwitchTenantInput,
@@ -677,6 +683,7 @@ export class FyraxbaseClient {
     disableTotp: (input: DisableTotpInput) => Promise<TotpDisableResponse>;
     getDirectoryColleagues: () => Promise<ColleagueDirectoryResponse>;
     getAuthOptions: (params?: { clientId?: string; appKey?: string }) => Promise<AuthOptionsResponse>;
+    createCaptchaChallenge: (input?: CaptchaChallengeRequest) => Promise<CaptchaChallengeResponse>;
     sendRegistrationEmailCode: (
       input: SendRegistrationEmailCodeInput
     ) => Promise<SendRegistrationEmailCodeResponse>;
@@ -739,15 +746,24 @@ export class FyraxbaseClient {
     revokeInvitation: (id: string) => Promise<InvitationRecord>;
     listGuestMembers: (tenantId?: string) => Promise<TenantGuestMembersResponse>;
     revokeGuestMember: (userId: number | string, tenantId?: string) => Promise<void>;
-    sendSmsLoginCode: (phone: string) => Promise<SmsCodeAcceptedResponse>;
+    sendSmsLoginCode: (
+      phoneOrInput: string | SendSmsCodeInput,
+      captcha?: { captchaId?: string; captchaAnswer?: string }
+    ) => Promise<SmsCodeAcceptedResponse>;
     loginWithSmsCode: (input: { phone: string; code: string }) => Promise<LoginResponse>;
-    sendSmsPasswordResetCode: (input: { phone: string; username?: string }) => Promise<SmsCodeAcceptedResponse>;
+    sendSmsPasswordResetCode: (input: SendSmsCodeInput) => Promise<SmsCodeAcceptedResponse>;
     confirmSmsPasswordReset: (input: {
       phone: string;
       code: string;
       newPassword: string;
       username?: string;
     }) => Promise<{ status: string; reauthenticationRequired: boolean }>;
+    sendEmailPasswordResetCode: (
+      input: SendEmailPasswordResetCodeInput
+    ) => Promise<EmailPasswordResetCodeResponse>;
+    confirmEmailPasswordReset: (
+      input: ConfirmEmailPasswordResetInput
+    ) => Promise<{ status: string; reauthenticationRequired?: boolean }>;
     getPlatformSmsConfig: () => Promise<PlatformSmsConfigResponse>;
     updatePlatformSmsConfig: (input: PlatformSmsAuthConfigUpdateInput) => Promise<PlatformSmsConfigResponse>;
     testPlatformSmsConfig: (input: {
@@ -1863,7 +1879,7 @@ export class FyraxbaseClient {
         this.requestJson<ColleagueDirectoryResponse>("GET", "/api/v1/directory/colleagues"),
       getAuthOptions: (params) => {
         const queryParts = [
-          "capabilities=email-recovery,login-methods,phone-entry,native-sms,registration",
+          "capabilities=email-recovery,login-methods,phone-entry,native-sms,registration,captcha,client-branding",
         ];
         if (params?.clientId && params.clientId.trim()) {
           queryParts.push(`client_id=${encodeURIComponent(params.clientId.trim())}`);
@@ -1878,6 +1894,13 @@ export class FyraxbaseClient {
           true
         );
       },
+      createCaptchaChallenge: (input = {}) =>
+        this.requestJson<CaptchaChallengeResponse>(
+          "POST",
+          "/api/v1/auth/captcha/challenge",
+          input,
+          true
+        ),
       sendRegistrationEmailCode: (input) =>
         this.requestJson<SendRegistrationEmailCodeResponse>(
           "POST",
@@ -2112,13 +2135,22 @@ export class FyraxbaseClient {
           `/api/v1/iam/guest-members/${encodeURIComponent(String(userId))}${qs}`
         );
       },
-      sendSmsLoginCode: (phone) =>
-        this.requestJson<SmsCodeAcceptedResponse>(
+      sendSmsLoginCode: (phoneOrInput, captcha) => {
+        const payload: SendSmsCodeInput =
+          typeof phoneOrInput === "string"
+            ? {
+                phone: phoneOrInput,
+                ...(captcha?.captchaId ? { captchaId: captcha.captchaId } : {}),
+                ...(captcha?.captchaAnswer ? { captchaAnswer: captcha.captchaAnswer } : {}),
+              }
+            : phoneOrInput;
+        return this.requestJson<SmsCodeAcceptedResponse>(
           "POST",
           "/api/v1/auth/sms/send",
-          { phone },
+          payload,
           true
-        ),
+        );
+      },
       loginWithSmsCode: (input) =>
         this.requestJson<LoginResponse>(
           "POST",
@@ -2137,6 +2169,20 @@ export class FyraxbaseClient {
         this.requestJson<{ status: string; reauthenticationRequired: boolean }>(
           "POST",
           "/api/v1/auth/password-reset/sms/confirm",
+          input,
+          true
+        ),
+      sendEmailPasswordResetCode: (input) =>
+        this.requestJson<EmailPasswordResetCodeResponse>(
+          "POST",
+          "/api/v1/auth/password-reset/email/send",
+          input,
+          true
+        ),
+      confirmEmailPasswordReset: (input) =>
+        this.requestJson<{ status: string; reauthenticationRequired?: boolean }>(
+          "POST",
+          "/api/v1/auth/password-reset/email/confirm",
           input,
           true
         ),

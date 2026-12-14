@@ -1,5 +1,6 @@
 import {
   FyraxbaseApiError,
+  type AuthProviderHint,
   type ExternalModule,
   type ExternalNotificationItem,
   type FetchLike,
@@ -108,6 +109,8 @@ export function createFyraxbaseExternalAppClient(options: FyraxbaseExternalAppCl
     nonce?: string;
     codeChallenge?: string;
     codeChallengeMethod?: "S256";
+    loginHint?: string;
+    provider?: AuthProviderHint;
   }): string {
     const redirect = params.redirectUri || options.redirectUri;
     if (!redirect) {
@@ -124,6 +127,12 @@ export function createFyraxbaseExternalAppClient(options: FyraxbaseExternalAppCl
     if (params.codeChallenge) {
       qs.set("code_challenge", params.codeChallenge);
       qs.set("code_challenge_method", params.codeChallengeMethod || "S256");
+    }
+    if (params.loginHint && params.loginHint.trim()) {
+      qs.set("login_hint", params.loginHint.trim());
+    }
+    if (params.provider && params.provider.trim()) {
+      qs.set("provider", params.provider.trim());
     }
     return `${baseUrl}/api/v1/oauth2/authorize?${qs.toString()}`;
   }

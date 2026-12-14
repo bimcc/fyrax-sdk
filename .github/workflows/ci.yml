@@ -36,6 +36,8 @@ jobs:
           corepack enable
           (cd sdks/ai-chat-vue && pnpm install --no-frozen-lockfile && pnpm run typecheck && pnpm run build && pnpm test)
           (cd sdks/ai-chat-widget && pnpm install --no-frozen-lockfile && pnpm run typecheck && pnpm run build && pnpm test)
+          (cd sdks/auth-kit && pnpm install --no-frozen-lockfile && pnpm run typecheck && pnpm run build && pnpm test)
+          (cd sdks/idp-login-ui && pnpm install --no-frozen-lockfile && pnpm run typecheck && pnpm run build && pnpm test)
           node --check examples/standalone-ai-chat-bff/server.mjs
       - name: Verify Lightweight PC Desktop Shell SDK (@fyraopen/desktop-shell@2.0.0)
         run: |

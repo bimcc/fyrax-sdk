@@ -138,6 +138,8 @@ type AuthorizeURLParams struct {
 	Nonce               string
 	CodeChallenge       string
 	CodeChallengeMethod string
+	LoginHint           string
+	Provider            string
 }
 
 // ExchangeCodeInput exchanges an authorization code for OAuth2/OIDC tokens.

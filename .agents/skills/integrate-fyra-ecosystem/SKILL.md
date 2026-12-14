@@ -13,6 +13,7 @@ whenToUse: "Use whenever integrating an application or service into FyraBase, Fy
 - **应用作用域与多端投放契约（必读第二篇）**：`docs/architecture-app-scope-and-surfaces.md`（对应 `fyraxbase` 主仓 `ADR-012`：`not_required / optional / required` 三态作用域 + `surfaces.mobile` 移动端投放策略）
 - **文档型工具应用「同工具双形态」与统一界面范式（文档/工具类必读）**：`docs/architecture-document-tool-paradigm.md`（对应 `fyraxbase` 主仓 `ADR-013 v2`：`file_backed` 自由文档 vs `domain_governed` 工作区受控业务实体、FileBox 工作区 1:1 切片与定版成果自动投影归档、`contracts/document-paradigm-v1.schema.json`、`@fyraopen/fyrax-sdk/document` 与 `--fyra-tier-*` 统一归属胶囊规范）
 - **外部系统零摩擦接入与 Harness 独立赋能总纲（必读）**：`docs/external-system-integration-and-sdk-roadmap.md`（对应 `fyraharness` `ADR-014` 与 `fyraxbase` `ADR-015`：`fyra.app-manifest.v1`、`fyra:mfe:navigate`、`sdks/connector-sidecar`、PHP/Python 零依赖薄 SDK、`@fyraopen/doctor`、`examples/mfe-host-sandbox`）
+- **前端认证套件、图形验证码协议与第一方白标登录页解耦规范（前端必读）**：`docs/architecture-auth-kit-and-idp-login.md`（对应 `fyraxbase` 主仓 `ADR-016`：`@fyraopen/auth-kit@1.0.0` 零密码输入框 OIDC PKCE + `embed-ticket` + 标准 `<FyraUserMenu>`、`@fyraopen/idp-login-ui@1.0.0` 第一方/L3 白标同源护栏登录套件、风险自适应图形验证码与 OIDC `provider`/`login_hint`/`clientBranding` 契约）· 实操指南：`docs/auth-ui-integration-guide.md`
 - **权威产品术语表**：`docs/brand-and-product-glossary.md`
 
 ## 1. 铁律与协作边界（ADR-011 不可违背红线）
@@ -27,6 +28,8 @@ whenToUse: "Use whenever integrating an application or service into FyraBase, Fy
    - **语言无关接入 Sidecar（Go 单二进制，适合 PHP / Java / .NET / 老系统）**：`sdks/connector-sidecar`（托管零缓冲 SSE 反代、`trusted-bff` v1/v2+`kid` 签名、`embed-ticket`/模块/通知/JWKS 本地代理）
    - **PHP 8.1+ / Python 3.11+ 零依赖后端薄 SDK**：`sdks/php`（`fyraopen/fyrax-sdk`）、`sdks/python`（`fyraopen_sdk`）
    - **TS / Node / 浏览器**（零依赖，含统一 `./embed` 双向 `createFyraEmbedBridge` + `createFyraHostBridge`）：`@fyraopen/fyrax-sdk`
+   - **业务应用前端认证套件（零密码输入框 Hosted OIDC PKCE + `embed-ticket` + `<FyraUserMenu>` + Shadow DOM Web Components/IIFE）**：`@fyraopen/auth-kit`（`sdks/auth-kit`）
+   - **第一方 IdP & 私有化 L3 同源白标登录套件（ADR-011 同源护栏 + `<FyraIdpLogin>` + `<FyraCaptchaField>` + `<fyra-idp-login>`）**：`@fyraopen/idp-login-ui`（`sdks/idp-login-ui`）
    - **L1.5 轻量化样式令牌（零框架绑定 `--fyra-*` CSS）**：`@fyraopen/theme-tokens`
    - **L2 标准脱壳工作台壳 & AI 对话组件**：`@fyrax/web-shell-vue`、`@fyraopen/ai-chat-vue`、`@fyraopen/ai-chat-widget`
    - **L3 轻量 PC 白标桌面壳**：`@fyraopen/desktop-shell`
@@ -44,7 +47,7 @@ whenToUse: "Use whenever integrating an application or service into FyraBase, Fy
 - **路线 B（使用 FyraBase 全家桶）**：按三正交轴选型后执行 Step 1–5。
 
 ### Step 1：三正交轴选型（路线 B）
-- **轴 A（身份认证，唯一收口）**：独立域名 = OIDC RS256 + PKCE S256；内嵌 = 30s `embed-ticket` + `fyra.mfe.v1`；移动端 WebView = 会话 Cookie 同步 + `embed-ticket` + 静默 OIDC 放行。
+- **轴 A（身份认证，唯一收口）**：独立域名 = OIDC RS256 + PKCE S256（前端推荐使用 `@fyraopen/auth-kit`）；内嵌 = 30s `embed-ticket` + `fyra.mfe.v1`；移动端 WebView = 会话 Cookie 同步 + `embed-ticket` + 静默 OIDC 放行；第一方控制面或私有化同源白标 IdP 登录页使用 `@fyraopen/idp-login-ui`（默认强制 ADR-011 同源护栏）。
 - **轴 B（UI 与壳层，4 档按需选）**：
   - `L1`：保留自有 UI，仅接协议 SDK；
   - `L1.5`：不用我们的壳但要统一视觉风格 → 引入 `@fyraopen/theme-tokens`（`--fyra-*` CSS 变量 + 响应宿主亮暗主题）；
