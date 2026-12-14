@@ -3,7 +3,7 @@ import type { SafeStorageLike } from "./secure-session-store.js";
 /**
  * Minimal structural Electron API interfaces.
  *
- * Keeps `@fyraopen/desktop-shell` free of hard compile-time `electron` imports so
+ * Keeps the desktop shell SDK free of hard compile-time `electron` imports so
  * downstream consumers without `electron` installed still get clean `.d.ts` types,
  * and enables full in-process unit testing with lightweight mocks.
  */
@@ -45,8 +45,13 @@ export interface ElectronBrowserWindowOptionsLike {
   show?: boolean;
   autoHideMenuBar?: boolean;
   titleBarStyle?: "default" | "hidden" | "hiddenInset" | "customButtonsOnHover";
+  parent?: ElectronBrowserWindowLike;
+  modal?: boolean;
+  resizable?: boolean;
+  minimizable?: boolean;
+  maximizable?: boolean;
   webPreferences: {
-    preload: string;
+    preload?: string;
     contextIsolation: boolean;
     nodeIntegration: boolean;
     nodeIntegrationInWorker?: boolean;
@@ -55,6 +60,7 @@ export interface ElectronBrowserWindowOptionsLike {
     webSecurity: boolean;
     allowRunningInsecureContent?: boolean;
     webviewTag?: boolean;
+    partition?: string;
   };
 }
 

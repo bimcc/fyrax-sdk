@@ -5,6 +5,9 @@ export const DESKTOP_LITE_CONFIG_SCHEMA_VERSION = "fyra.desktop-lite.config.v1" 
 export const DEFAULT_FYRAXBASE_ORIGIN = "https://fyra.bimcc.com:8444" as const;
 export const DEFAULT_HARNESS_SERVER_URL = "https://fyra.bimcc.com:8451/api/dsh/v1" as const;
 export const DEFAULT_DEEP_LINK_SCHEME = "fyrax" as const;
+export const DEFAULT_AUTH_WINDOW_MODE = "system-browser" as const;
+
+export type DesktopLiteAuthWindowMode = "system-browser" | "embedded-window";
 
 export type DesktopLiteTitleBarStyle =
   | "default"
@@ -44,6 +47,7 @@ export interface DesktopLiteConfig {
   harnessServerUrl: string;
   allowedOrigins: string[];
   deepLinkScheme: string;
+  authWindowMode: DesktopLiteAuthWindowMode;
   singleInstance: boolean;
   tray: boolean;
   trayIconPath?: string;
@@ -63,6 +67,7 @@ export interface DesktopLiteConfigInput {
   harnessServerUrl?: string;
   allowedOrigins?: string[];
   deepLinkScheme?: string;
+  authWindowMode?: DesktopLiteAuthWindowMode;
   singleInstance?: boolean;
   tray?: boolean;
   trayIconPath?: string;
@@ -130,6 +135,11 @@ const VALID_TITLE_BAR_STYLES = new Set<DesktopLiteTitleBarStyle>([
   "customButtonsOnHover",
 ]);
 
+const VALID_AUTH_WINDOW_MODES = new Set<DesktopLiteAuthWindowMode>([
+  "system-browser",
+  "embedded-window",
+]);
+
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const WHITESPACE_RE = /\s/;
 const APP_ID_RE = /^[A-Za-z][A-Za-z0-9._-]{1,127}$/;
@@ -149,6 +159,7 @@ const TOP_LEVEL_KEYS = new Set([
   "harnessServerUrl",
   "allowedOrigins",
   "deepLinkScheme",
+  "authWindowMode",
   "singleInstance",
   "tray",
   "trayIconPath",
@@ -550,6 +561,23 @@ function validateDeepLinkScheme(raw: unknown): string {
   return trimmed;
 }
 
+function validateAuthWindowMode(raw: unknown): DesktopLiteAuthWindowMode {
+  if (raw === undefined) {
+    return DEFAULT_AUTH_WINDOW_MODE;
+  }
+  if (
+    typeof raw !== "string" ||
+    !VALID_AUTH_WINDOW_MODES.has(raw.trim() as DesktopLiteAuthWindowMode)
+  ) {
+    throw new DesktopLiteConfigError(
+      "INVALID_AUTH_WINDOW_MODE",
+      '"authWindowMode" must be either "system-browser" or "embedded-window".',
+      "authWindowMode"
+    );
+  }
+  return raw.trim() as DesktopLiteAuthWindowMode;
+}
+
 function validateWindowConfig(raw: unknown): DesktopLiteWindowConfig {
   if (raw === undefined) {
     return {
@@ -786,6 +814,7 @@ export function validateDesktopLiteConfig(raw: unknown): DesktopLiteConfig {
   }
 
   const deepLinkScheme = validateDeepLinkScheme(raw.deepLinkScheme);
+  const authWindowMode = validateAuthWindowMode(raw.authWindowMode);
   const singleInstance = validateBoolean(raw.singleInstance, true, "singleInstance");
   const tray = validateBoolean(raw.tray, true, "tray");
 
@@ -824,6 +853,7 @@ export function validateDesktopLiteConfig(raw: unknown): DesktopLiteConfig {
     harnessServerUrl,
     allowedOrigins: Array.from(allowedOriginsSet),
     deepLinkScheme,
+    authWindowMode,
     singleInstance,
     tray,
     ...(trayIconPath !== undefined ? { trayIconPath } : {}),

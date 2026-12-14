@@ -1,6 +1,6 @@
 {
   "name": "@fyraopen/desktop-shell",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Lightweight PC Desktop Shell SDK & White-Label Runtime Kit (FyraX-Desktop-Lite) for the Fyra ecosystem — zero Node24/Python/local-host bloat, native FyraBase auth & OS-encrypted session persistence, strict origin isolation, and remote FyraHarness Server Mode AI integration.",
   "license": "MIT",
   "type": "module",
@@ -34,6 +34,10 @@
     "./bridge": {
       "types": "./dist/bridge-types.d.ts",
       "import": "./dist/bridge-types.js"
+    },
+    "./qr-svg": {
+      "types": "./dist/qr-svg.d.ts",
+      "import": "./dist/qr-svg.js"
     },
     "./preload": "./dist/preload.cjs"
   },

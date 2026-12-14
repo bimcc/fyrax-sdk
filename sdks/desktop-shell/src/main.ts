@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { hostname as osHostname } from "node:os";
@@ -8,26 +8,34 @@ import {
   DESKTOP_LITE_BRIDGE_SCHEMA_VERSION,
   DESKTOP_LITE_IPC_CHANNELS,
   type DesktopLiteAppInfo,
-  type DesktopLiteDeviceSessionItem,
+  type DesktopLiteAuthWindowMode,
+  type DesktopLiteCancelQrResult,
   type DesktopLiteDeviceSessionsResult,
+  type DesktopLiteDisableTotpInput,
+  type DesktopLiteDisableTotpResult,
   type DesktopLiteNotifyInput,
   type DesktopLitePasswordSignInInput,
   type DesktopLitePickFilesOptions,
   type DesktopLitePickFilesResult,
+  type DesktopLitePkceProvider,
   type DesktopLitePkceSignInOptions,
+  type DesktopLitePkceTab,
   type DesktopLiteQrChallengeCreateOptions,
-  type DesktopLiteQrChallengeInfo,
-  type DesktopLiteQrChallengeStatus,
+  type DesktopLiteQrChallengeSnapshot,
   type DesktopLiteQrExchangeInput,
-  type DesktopLiteQrPollResult,
-  type DesktopLiteRevokeDeviceSessionResult,
+  type DesktopLiteQrSignInOptions,
+  type DesktopLiteQrStatusEvent,
+  type DesktopLiteQrStatusSnapshot,
+  type DesktopLiteRevokeSessionResult,
   type DesktopLiteSendSmsCodeInput,
   type DesktopLiteSendSmsCodeResult,
   type DesktopLiteSessionSnapshot,
   type DesktopLiteSmsSignInInput,
-  type DesktopLiteTotpVerifyInput,
-  type DesktopLiteTotpVerifyResult,
-  type DesktopLiteUserSnapshot,
+  type DesktopLiteTotpEnrollResult,
+  type DesktopLiteTotpVerifyEnrollmentInput,
+  type DesktopLiteTotpVerifyEnrollmentResult,
+  type DesktopLiteVerifyTotpInput,
+  type DesktopLiteVerifyTotpResult,
 } from "./bridge-types.js";
 import {
   isOriginAllowed,
@@ -36,6 +44,7 @@ import {
   type DesktopLiteConfig,
   type DesktopLiteConfigInput,
 } from "./config.js";
+import { listDesktopSessions, revokeDesktopSession } from "./desktop-sessions.js";
 import type {
   ElectronBrowserWindowLike,
   ElectronIpcMainInvokeEventLike,
@@ -43,10 +52,112 @@ import type {
   ElectronTrayInstanceLike,
 } from "./electron-types.js";
 import {
+  buildStoredDesktopSession,
+  createPkceChallengePair,
+  extractUserSnapshot,
+  isCaptchaRequiredError,
+  requestFyraxbaseJson as sendFyraxbaseJson,
+  toCaptchaBrowserRequiredError,
+  type PkceChallengePair,
+} from "./http-client.js";
+import {
+  DesktopQrAuthEngine,
+  createDesktopQrLoginChallenge,
+  exchangeDesktopQrLogin,
+  pollDesktopQrLoginStatus,
+  type DesktopQrHelperOptions,
+} from "./qr-auth.js";
+import {
   STORED_DESKTOP_SESSION_SCHEMA_VERSION,
   SecureSessionStore,
   type StoredDesktopSession,
 } from "./secure-session-store.js";
+import { DesktopTotpMfaManager, parseMfaRequiredResponse } from "./totp-mfa.js";
+
+export {
+  createDesktopQrLoginChallenge,
+  createPkceChallengePair,
+  exchangeDesktopQrLogin,
+  pollDesktopQrLoginStatus,
+  type PkceChallengePair,
+};
+
+export type DesktopLiteAuthHelperOptions = DesktopQrHelperOptions;
+
+/**
+ * Standalone helper verifying RFC 6238 TOTP 2FA / Step-Up MFA (`POST /api/v1/auth/mfa/totp/verify`).
+ */
+export async function verifyDesktopTotp(
+  opts: DesktopLiteAuthHelperOptions,
+  input: DesktopLiteVerifyTotpInput,
+  authHeaders?: { accessToken?: string; cookieHeader?: string }
+): Promise<{ data: Record<string, unknown>; cookieHeader?: string }> {
+  const origin = String(opts.fyraxbaseOrigin ?? "").trim().replace(/\/+$/, "");
+  if (!origin) {
+    throw new Error("fyraxbaseOrigin is required.");
+  }
+  const code = String(input.code ?? "").trim().replace(/\s+/g, "");
+  if (!code || code.length < 6 || code.length > 32) {
+    throw new Error("A valid TOTP or recovery code is required.");
+  }
+  const challengeId =
+    typeof input.challengeId === "string" && input.challengeId.trim()
+      ? input.challengeId.trim()
+      : undefined;
+  const mfaToken =
+    typeof input.mfaChallengeToken === "string" && input.mfaChallengeToken.trim()
+      ? input.mfaChallengeToken.trim()
+      : undefined;
+  const fetchImpl = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  const res = await sendFyraxbaseJson(
+    origin,
+    fetchImpl,
+    "POST",
+    "/api/v1/auth/mfa/totp/verify",
+    {
+      code,
+      ...(challengeId ? { challenge_id: challengeId } : {}),
+      ...(mfaToken ? { mfa_challenge_token: mfaToken } : {}),
+      ...(input.purpose ? { purpose: input.purpose } : {}),
+    },
+    mfaToken ? undefined : authHeaders,
+    { timeoutMs: opts.timeoutMs }
+  );
+  return { data: res.data, cookieHeader: res.cookieHeader };
+}
+
+/**
+ * Standalone helper listing unified online desktop sessions (`GET /api/v1/auth/desktop/sessions`).
+ */
+export async function listOnlineDesktopSessions(
+  opts: DesktopLiteAuthHelperOptions,
+  authHeaders: { accessToken?: string; cookieHeader?: string },
+  currentSessionId?: string
+): Promise<DesktopLiteDeviceSessionsResult> {
+  return listDesktopSessions({
+    fyraxbaseOrigin: opts.fyraxbaseOrigin,
+    fetchImpl: opts.fetchImpl,
+    accessToken: authHeaders.accessToken,
+    cookieHeader: authHeaders.cookieHeader,
+    currentSessionId,
+  });
+}
+
+/**
+ * Standalone helper revoking an online desktop session (`POST /api/v1/auth/desktop/sessions/:id:revoke`).
+ */
+export async function revokeOnlineDesktopSession(
+  opts: DesktopLiteAuthHelperOptions,
+  authHeaders: { accessToken?: string; cookieHeader?: string },
+  sessionId: string
+): Promise<DesktopLiteRevokeSessionResult> {
+  return revokeDesktopSession(sessionId, {
+    fyraxbaseOrigin: opts.fyraxbaseOrigin,
+    fetchImpl: opts.fetchImpl,
+    accessToken: authHeaders.accessToken,
+    cookieHeader: authHeaders.cookieHeader,
+  });
+}
 
 export interface DesktopLiteLogger {
   info(message: string, ...args: unknown[]): void;
@@ -80,16 +191,10 @@ export interface DesktopLiteAppController {
   start(): Promise<ElectronBrowserWindowLike | null>;
   getMainWindow(): ElectronBrowserWindowLike | null;
   getSessionStore(): SecureSessionStore | null;
+  getQrAuthEngine(): DesktopQrAuthEngine | null;
   getSessionSnapshot(): DesktopLiteSessionSnapshot;
   handleDeepLink(rawUrl: string): Promise<boolean>;
   dispose(): Promise<void>;
-}
-
-export interface PkceChallengePair {
-  codeVerifier: string;
-  codeChallenge: string;
-  codeChallengeMethod: "S256";
-  state: string;
 }
 
 interface PendingPkceAuth {
@@ -99,331 +204,99 @@ interface PendingPkceAuth {
   cleanup: () => void;
 }
 
-interface PendingQrChallengeState {
-  codeVerifier: string;
-  deviceName: string;
-  expiresAtMs: number;
-}
-
-interface PendingMfaChallengeState {
-  token: string;
-  username?: string;
-  authMethod: "password" | "sms";
-  createdAtMs: number;
-}
-
-export interface DesktopLiteAuthHelperOptions {
-  fyraxbaseOrigin: string;
-  fetchImpl?: typeof fetch;
-  timeoutMs?: number;
-}
-
-const DEFAULT_HTTP_TIMEOUT_MS = 15_000;
 const DEFAULT_PKCE_TIMEOUT_MS = 180_000;
 const MAX_PKCE_TIMEOUT_MS = 600_000;
-const MAX_PENDING_QR_CHALLENGES = 16;
-const SAFE_SESSION_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 
-function normalizeDesktopDeviceSessionItem(
-  raw: unknown,
-  currentSessionId?: string
-): DesktopLiteDeviceSessionItem | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  const rec = raw as Record<string, unknown>;
-  const sessionId = String(rec.sessionId ?? rec.session_id ?? rec.id ?? "").trim();
-  if (!sessionId) {
-    return null;
-  }
-  const clientId = String(rec.clientId ?? rec.client_id ?? "fyrax-desktop").trim();
-  const deviceName = String(rec.deviceName ?? rec.device_name ?? "Desktop Device").trim();
-  const createdAt = String(rec.createdAt ?? rec.created_at ?? "");
-  const expiresAt = String(rec.expiresAt ?? rec.expires_at ?? "");
-  const revokedRaw = rec.revokedAt ?? rec.revoked_at;
-  const revokedAt = typeof revokedRaw === "string" && revokedRaw.trim() ? revokedRaw.trim() : undefined;
-  const subjectId =
-    typeof (rec.subjectId ?? rec.subject_id) === "string"
-      ? String(rec.subjectId ?? rec.subject_id)
-      : undefined;
-  const tenantId =
-    typeof (rec.tenantId ?? rec.tenant_id) === "string"
-      ? String(rec.tenantId ?? rec.tenant_id)
-      : undefined;
-  const username = typeof rec.username === "string" ? rec.username : undefined;
+const VALID_PKCE_PROVIDERS = new Set<DesktopLitePkceProvider>(["wecom", "wechat", "feishu"]);
+const VALID_PKCE_TABS = new Set<DesktopLitePkceTab>(["password", "sms", "qr"]);
+const VALID_AUTH_WINDOW_MODES = new Set<DesktopLiteAuthWindowMode>([
+  "system-browser",
+  "embedded-window",
+]);
 
-  return {
-    sessionId,
-    clientId,
-    deviceName,
-    ...(subjectId ? { subjectId } : {}),
-    ...(tenantId ? { tenantId } : {}),
-    ...(username ? { username } : {}),
-    createdAt,
-    expiresAt,
-    ...(revokedAt ? { revokedAt } : {}),
-    ...(currentSessionId ? { current: sessionId === currentSessionId } : {}),
-  };
+function normalizeOptionalPkceProvider(raw: unknown): DesktopLitePkceProvider | undefined {
+  if (raw === undefined || raw === null || raw === "") {
+    return undefined;
+  }
+  if (typeof raw !== "string") {
+    throw new Error('PKCE option "provider" must be a string ("wecom", "wechat", or "feishu").');
+  }
+  const normalized = raw.trim().toLowerCase() as DesktopLitePkceProvider;
+  if (!normalized) {
+    return undefined;
+  }
+  if (!VALID_PKCE_PROVIDERS.has(normalized)) {
+    throw new Error(
+      `Unsupported PKCE provider "${raw}". Allowed providers: wecom, wechat, feishu.`
+    );
+  }
+  return normalized;
 }
 
-function normalizeQrStatusValue(raw: unknown): DesktopLiteQrChallengeStatus {
-  switch (String(raw ?? "").trim().toLowerCase()) {
-    case "scanned":
-      return "scanned";
-    case "approved":
-      return "approved";
-    case "rejected":
-      return "rejected";
-    case "expired":
-      return "expired";
-    case "consumed":
-      return "consumed";
-    default:
-      return "pending";
+function normalizeOptionalPkceTab(raw: unknown): DesktopLitePkceTab | undefined {
+  if (raw === undefined || raw === null || raw === "") {
+    return undefined;
   }
+  if (typeof raw !== "string") {
+    throw new Error('PKCE option "tab" must be a string ("password", "sms", or "qr").');
+  }
+  const normalized = raw.trim().toLowerCase() as DesktopLitePkceTab;
+  if (!normalized) {
+    return undefined;
+  }
+  if (!VALID_PKCE_TABS.has(normalized)) {
+    throw new Error(`Unsupported PKCE tab "${raw}". Allowed tabs: password, sms, qr.`);
+  }
+  return normalized;
 }
 
-async function requestDesktopAuthEndpoint(
-  opts: DesktopLiteAuthHelperOptions,
-  method: "GET" | "POST",
-  apiPath: string,
-  body?: Record<string, unknown>,
-  authHeaders?: { accessToken?: string; cookieHeader?: string }
-): Promise<{ status: number; data: Record<string, unknown>; cookieHeader?: string }> {
-  const origin = String(opts.fyraxbaseOrigin ?? "").trim().replace(/\/+$/, "");
-  if (!origin) {
-    throw new Error("fyraxbaseOrigin is required.");
+function normalizeOptionalAuthWindowMode(raw: unknown): DesktopLiteAuthWindowMode | undefined {
+  if (raw === undefined || raw === null || raw === "") {
+    return undefined;
   }
-  const fetchFn = opts.fetchImpl ?? globalThis.fetch.bind(globalThis);
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (body !== undefined) {
-    headers["Content-Type"] = "application/json";
+  if (typeof raw !== "string") {
+    throw new Error(
+      'PKCE option "authWindowMode" must be "system-browser" or "embedded-window".'
+    );
   }
-  if (authHeaders?.accessToken) {
-    headers.Authorization = `Bearer ${authHeaders.accessToken}`;
+  const normalized = raw.trim() as DesktopLiteAuthWindowMode;
+  if (!normalized) {
+    return undefined;
   }
-  if (authHeaders?.cookieHeader) {
-    headers.Cookie = authHeaders.cookieHeader;
+  if (!VALID_AUTH_WINDOW_MODES.has(normalized)) {
+    throw new Error(
+      `Unsupported authWindowMode "${raw}". Allowed modes: system-browser, embedded-window.`
+    );
   }
-  const response = await fetchFn(`${origin}${apiPath}`, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS),
-  });
-  const cookieHeader = extractCookieHeader(response.headers);
-  let parsed: unknown = {};
-  const text = await response.text();
-  if (text) {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = {};
+  return normalized;
+}
+
+function isSafeEmbeddedAuthNavigationUrl(
+  rawUrl: string,
+  config: DesktopLiteConfig,
+  allowedLoopbackOrigin?: string
+): boolean {
+  if (!isSafeExternalUrl(rawUrl)) {
+    return false;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  const proto = parsed.protocol.toLowerCase();
+  if (proto === "https:") {
+    // Allow first-party /desktop-auth, FyraBase, and enterprise SSO/IdP HTTPS redirects inside the zero-preload sandbox.
+    return Boolean(parsed.hostname);
+  }
+  if (proto === "http:") {
+    if (allowedLoopbackOrigin && parsed.origin === allowedLoopbackOrigin) {
+      return true;
     }
+    return isOriginAllowed(rawUrl, config);
   }
-  if (!response.ok) {
-    throw new Error(extractErrorMessage(parsed, response.status));
-  }
-  const data =
-    typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  return { status: response.status, data, cookieHeader };
-}
-
-/**
- * Creates a desktop PKCE QR / 8-char pairing code challenge (`client_type: "desktop"`).
- * Caller must keep `codeVerifier` strictly in main-process memory.
- */
-export async function createDesktopQrLoginChallenge(
-  opts: DesktopLiteAuthHelperOptions,
-  input: DesktopLiteQrChallengeCreateOptions = {}
-): Promise<{ challenge: DesktopLiteQrChallengeInfo; codeVerifier: string }> {
-  const pkce = createPkceChallengePair();
-  const clientId =
-    typeof input.clientId === "string" && input.clientId.trim()
-      ? input.clientId.trim().slice(0, 128)
-      : "fyrax-desktop";
-  const deviceName =
-    typeof input.deviceName === "string" && input.deviceName.trim()
-      ? input.deviceName.trim().slice(0, 160)
-      : osHostname();
-  const res = await requestDesktopAuthEndpoint(opts, "POST", "/api/v1/auth/qr/challenges", {
-    client_id: clientId,
-    client_type: "desktop",
-    device_name: deviceName,
-    code_challenge: pkce.codeChallenge,
-    code_challenge_method: "S256",
-  });
-  const challengeId = String(res.data.challenge_id ?? res.data.challengeId ?? "").trim();
-  const userCode = String(res.data.user_code ?? res.data.userCode ?? "").trim();
-  const qrUri = String(res.data.qr_uri ?? res.data.qrUri ?? "").trim();
-  const expiresAt = String(res.data.expires_at ?? res.data.expiresAt ?? "").trim();
-  const pollIntervalMs =
-    typeof (res.data.poll_interval_ms ?? res.data.pollIntervalMs) === "number"
-      ? Number(res.data.poll_interval_ms ?? res.data.pollIntervalMs)
-      : 2000;
-  if (!challengeId || !userCode || !qrUri) {
-    throw new Error("Invalid QR challenge response from FyraBase.");
-  }
-  return {
-    challenge: {
-      challengeId,
-      userCode,
-      qrUri,
-      expiresAt,
-      pollIntervalMs,
-    },
-    codeVerifier: pkce.codeVerifier,
-  };
-}
-
-/** Polls desktop QR challenge status (`GET /api/v1/auth/qr/challenges/:id/status`). */
-export async function pollDesktopQrLoginStatus(
-  opts: DesktopLiteAuthHelperOptions,
-  challengeId: string
-): Promise<DesktopLiteQrPollResult> {
-  const id = String(challengeId ?? "").trim();
-  if (!id || !SAFE_SESSION_ID_RE.test(id)) {
-    throw new Error("A valid challengeId is required.");
-  }
-  const res = await requestDesktopAuthEndpoint(
-    opts,
-    "GET",
-    `/api/v1/auth/qr/challenges/${encodeURIComponent(id)}/status`
-  );
-  const confirmRaw = res.data.confirm_code ?? res.data.confirmCode;
-  return {
-    challengeId: String(res.data.challenge_id ?? res.data.challengeId ?? id),
-    status: normalizeQrStatusValue(res.data.status),
-    ...(typeof confirmRaw === "string" && confirmRaw.trim() ? { confirmCode: confirmRaw.trim() } : {}),
-    expiresAt: String(res.data.expires_at ?? res.data.expiresAt ?? ""),
-  };
-}
-
-/** Exchanges an approved desktop QR challenge using the in-memory PKCE `codeVerifier`. */
-export async function exchangeDesktopQrLogin(
-  opts: DesktopLiteAuthHelperOptions,
-  input: { challengeId: string; codeVerifier: string; deviceName?: string }
-): Promise<{ data: Record<string, unknown>; cookieHeader?: string }> {
-  const id = String(input.challengeId ?? "").trim();
-  const verifier = String(input.codeVerifier ?? "").trim();
-  if (!id || !SAFE_SESSION_ID_RE.test(id) || !verifier) {
-    throw new Error("challengeId and codeVerifier are required.");
-  }
-  const deviceName =
-    typeof input.deviceName === "string" && input.deviceName.trim()
-      ? input.deviceName.trim().slice(0, 160)
-      : undefined;
-  const res = await requestDesktopAuthEndpoint(
-    opts,
-    "POST",
-    `/api/v1/auth/qr/challenges/${encodeURIComponent(id)}/exchange`,
-    {
-      code_verifier: verifier,
-      ...(deviceName ? { device_name: deviceName } : {}),
-    }
-  );
-  return { data: res.data, cookieHeader: res.cookieHeader };
-}
-
-/** Verifies RFC 6238 TOTP 2FA / Step-Up MFA (`POST /api/v1/auth/mfa/totp/verify`). */
-export async function verifyDesktopTotp(
-  opts: DesktopLiteAuthHelperOptions,
-  input: DesktopLiteTotpVerifyInput,
-  authHeaders?: { accessToken?: string; cookieHeader?: string }
-): Promise<{ data: Record<string, unknown>; cookieHeader?: string }> {
-  const code = String(input.code ?? "").trim().replace(/\s+/g, "");
-  if (!code || code.length < 6 || code.length > 32) {
-    throw new Error("A valid TOTP or recovery code is required.");
-  }
-  const challengeId =
-    typeof input.challengeId === "string" && input.challengeId.trim()
-      ? input.challengeId.trim()
-      : undefined;
-  const mfaToken =
-    typeof input.mfaChallengeToken === "string" && input.mfaChallengeToken.trim()
-      ? input.mfaChallengeToken.trim()
-      : undefined;
-  const res = await requestDesktopAuthEndpoint(
-    opts,
-    "POST",
-    "/api/v1/auth/mfa/totp/verify",
-    {
-      code,
-      ...(challengeId ? { challenge_id: challengeId } : {}),
-      ...(mfaToken ? { mfa_challenge_token: mfaToken } : {}),
-    },
-    mfaToken ? { accessToken: mfaToken } : authHeaders
-  );
-  return { data: res.data, cookieHeader: res.cookieHeader };
-}
-
-/** Lists unified online desktop sessions (`GET /api/v1/auth/desktop/sessions`). */
-export async function listOnlineDesktopSessions(
-  opts: DesktopLiteAuthHelperOptions,
-  authHeaders: { accessToken?: string; cookieHeader?: string },
-  currentSessionId?: string
-): Promise<DesktopLiteDeviceSessionsResult> {
-  if (!authHeaders.accessToken && !authHeaders.cookieHeader) {
-    throw new Error("An authenticated desktop session is required to list online devices.");
-  }
-  const res = await requestDesktopAuthEndpoint(
-    opts,
-    "GET",
-    "/api/v1/auth/desktop/sessions",
-    undefined,
-    authHeaders
-  );
-  const rawItems = Array.isArray(res.data.items)
-    ? res.data.items
-    : Array.isArray(res.data.sessions)
-      ? res.data.sessions
-      : [];
-  const items: DesktopLiteDeviceSessionItem[] = [];
-  for (const raw of rawItems) {
-    const normalized = normalizeDesktopDeviceSessionItem(raw, currentSessionId);
-    if (normalized) {
-      items.push(normalized);
-    }
-  }
-  const total = typeof res.data.total === "number" ? res.data.total : items.length;
-  return { items, total };
-}
-
-/** Revokes a desktop session (`POST /api/v1/auth/desktop/sessions/:id:revoke`). */
-export async function revokeOnlineDesktopSession(
-  opts: DesktopLiteAuthHelperOptions,
-  authHeaders: { accessToken?: string; cookieHeader?: string },
-  sessionId: string
-): Promise<{ revoked: boolean; sessionId: string }> {
-  if (!authHeaders.accessToken && !authHeaders.cookieHeader) {
-    throw new Error("An authenticated desktop session is required to revoke a device session.");
-  }
-  const id = String(sessionId ?? "").trim();
-  if (!id || !SAFE_SESSION_ID_RE.test(id)) {
-    throw new Error("A valid sessionId is required.");
-  }
-  await requestDesktopAuthEndpoint(
-    opts,
-    "POST",
-    `/api/v1/auth/desktop/sessions/${encodeURIComponent(id)}:revoke`,
-    undefined,
-    authHeaders
-  );
-  return { revoked: true, sessionId: id };
-}
-
-export function createPkceChallengePair(): PkceChallengePair {
-  const codeVerifier = randomBytes(48).toString("base64url");
-  const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
-  const state = randomBytes(24).toString("base64url");
-  return {
-    codeVerifier,
-    codeChallenge,
-    codeChallengeMethod: "S256",
-    state,
-  };
+  return false;
 }
 
 function timingSafeEqualStrings(a: string, b: string): boolean {
@@ -453,7 +326,7 @@ export function buildOfflineRecoveryHtml(
   details: { errorCode?: number } = {}
 ): string {
   const safeBrand = escapeHtml(config.brandName);
-  const safeSubtitle = escapeHtml(config.productSubtitle || "FyraX-Desktop-Lite");
+  const safeSubtitle = escapeHtml(config.productSubtitle || "Fyra Desktop Lite");
   const safeStartUrl = escapeHtml(config.startUrl);
   const safeErrorCode =
     typeof details.errorCode === "number" && Number.isFinite(details.errorCode)
@@ -555,10 +428,16 @@ function buildPkceCallbackHtml(brandName: string, success: boolean): string {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline';" />
 <title>${safeBrand}</title>
 <style>
-  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; font-family:system-ui,sans-serif; background:#0f172a; color:#f8fafc; }
-  .box { max-width:420px; padding:28px; border-radius:14px; background:#1e293b; border:1px solid #334155; text-align:center; }
+  :root { color-scheme: light dark; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; background:#f1f5f9; color:#0f172a; }
+  .box { max-width:420px; padding:28px; border-radius:16px; background:#ffffff; border:1px solid rgba(15,23,42,0.1); box-shadow:0 18px 40px rgba(15,23,42,0.1); text-align:center; }
   h1 { margin:0 0 12px; font-size:20px; }
-  p { margin:0; font-size:14px; color:#cbd5e1; line-height:1.6; }
+  p { margin:0; font-size:14px; color:#475569; line-height:1.6; }
+  @media (prefers-color-scheme: dark) {
+    body { background:#0f172a; color:#f8fafc; }
+    .box { background:#1e293b; border-color:#334155; box-shadow:0 20px 44px rgba(0,0,0,0.45); }
+    p { color:#cbd5e1; }
+  }
 </style>
 </head>
 <body><div class="box"><h1>${heading}</h1><p>${body}</p></div></body>
@@ -574,7 +453,7 @@ async function resolveElectronModule(provided?: ElectronModuleLike): Promise<Ele
   const resolved = imported.default ?? imported;
   if (!resolved || !resolved.app || !resolved.BrowserWindow || !resolved.ipcMain || !resolved.shell) {
     throw new Error(
-      "Electron runtime APIs are unavailable. Launch @fyraopen/desktop-shell inside an Electron main process."
+      "Electron runtime APIs are unavailable. Launch the Fyra Desktop Shell inside an Electron main process."
     );
   }
   return resolved as ElectronModuleLike;
@@ -598,109 +477,6 @@ function assertAuthorizedSender(
     throw new Error("IPC caller origin is not allowlisted.");
   }
   return senderUrl;
-}
-
-function extractCookieHeader(headers: Headers): string | undefined {
-  const rawCookies: string[] = [];
-  const headersWithGetSetCookie = headers as Headers & { getSetCookie?: () => string[] };
-  if (typeof headersWithGetSetCookie.getSetCookie === "function") {
-    rawCookies.push(...headersWithGetSetCookie.getSetCookie());
-  } else {
-    const single = headers.get("set-cookie");
-    if (single) {
-      rawCookies.push(single);
-    }
-  }
-  const pairs = rawCookies
-    .map((entry) => entry.split(";")[0]?.trim() ?? "")
-    .filter((pair) => pair.includes("="));
-  return pairs.length > 0 ? pairs.join("; ") : undefined;
-}
-
-function extractErrorMessage(payload: unknown, status: number): string {
-  if (typeof payload === "object" && payload !== null) {
-    const record = payload as Record<string, unknown>;
-    if (typeof record.message === "string" && record.message.trim()) {
-      return record.message.trim();
-    }
-    if (typeof record.error === "string" && record.error.trim()) {
-      return record.error.trim();
-    }
-    if (typeof record.error === "object" && record.error !== null) {
-      const nested = record.error as Record<string, unknown>;
-      if (typeof nested.message === "string" && nested.message.trim()) {
-        return nested.message.trim();
-      }
-    }
-  }
-  return `FyraBase request failed with HTTP ${status}.`;
-}
-
-function extractUserSnapshot(
-  payload: Record<string, unknown>,
-  fallbackUsername = ""
-): DesktopLiteUserSnapshot {
-  const userObj =
-    (typeof payload.user === "object" && payload.user !== null
-      ? (payload.user as Record<string, unknown>)
-      : null) ??
-    (typeof payload.actor === "object" && payload.actor !== null
-      ? (payload.actor as Record<string, unknown>)
-      : null) ??
-    {};
-
-  const username = String(userObj.username ?? payload.username ?? fallbackUsername ?? "");
-  const displayName = String(userObj.displayName ?? userObj.display_name ?? username);
-  const id = String(userObj.id ?? userObj.subjectId ?? userObj.subject_id ?? payload.subjectId ?? "");
-  const tenantId =
-    typeof userObj.tenantId === "string"
-      ? userObj.tenantId
-      : typeof payload.tenantId === "string"
-        ? payload.tenantId
-        : undefined;
-  const tenantCode =
-    typeof userObj.tenantCode === "string"
-      ? userObj.tenantCode
-      : typeof payload.tenantCode === "string"
-        ? payload.tenantCode
-        : undefined;
-  const tenantKind = typeof userObj.tenantKind === "string" ? userObj.tenantKind : undefined;
-  const workspaceId =
-    typeof userObj.workspaceId === "string"
-      ? userObj.workspaceId
-      : typeof payload.workspaceId === "string"
-        ? payload.workspaceId
-        : undefined;
-  const scope = typeof userObj.scope === "string" ? userObj.scope : undefined;
-  const email = typeof userObj.email === "string" ? userObj.email : undefined;
-  const phone = typeof userObj.phone === "string" ? userObj.phone : undefined;
-  const avatarUrl = typeof userObj.avatarUrl === "string" ? userObj.avatarUrl : undefined;
-  const rawRoles = Array.isArray(userObj.roles)
-    ? userObj.roles
-    : Array.isArray(payload.roles)
-      ? payload.roles
-      : [];
-  const rawPermissions = Array.isArray(userObj.permissions)
-    ? userObj.permissions
-    : Array.isArray(payload.permissions)
-      ? payload.permissions
-      : [];
-
-  return {
-    id,
-    username,
-    displayName,
-    ...(email ? { email } : {}),
-    ...(phone ? { phone } : {}),
-    ...(avatarUrl ? { avatarUrl } : {}),
-    ...(tenantId ? { tenantId } : {}),
-    ...(tenantCode ? { tenantCode } : {}),
-    ...(tenantKind ? { tenantKind } : {}),
-    ...(workspaceId ? { workspaceId } : {}),
-    ...(scope ? { scope } : {}),
-    roles: rawRoles.map((r) => String(r)),
-    permissions: rawPermissions.map((p) => String(p)),
-  };
 }
 
 function sanitizeFileFilters(
@@ -738,81 +514,30 @@ export function createDesktopLiteApp(
 
   let electronRef: ElectronModuleLike | null = null;
   let mainWindow: ElectronBrowserWindowLike | null = null;
+  let activeAuthWindow: ElectronBrowserWindowLike | null = null;
   let sessionStore: SecureSessionStore | null = null;
+  let qrAuthEngine: DesktopQrAuthEngine | null = null;
+  let totpMfaManager: DesktopTotpMfaManager | null = null;
   let trayRef: ElectronTrayInstanceLike | null = null;
   let pendingPkce: PendingPkceAuth | null = null;
-  const pendingQrChallenges = new Map<string, PendingQrChallengeState>();
-  let pendingMfaChallenge: PendingMfaChallengeState | null = null;
   let registeredChannels: string[] = [];
   let started = false;
 
-  const authHelperOpts: DesktopLiteAuthHelperOptions = {
-    fyraxbaseOrigin: config.fyraxbaseOrigin,
-    fetchImpl,
-  };
-
-  function pruneExpiredQrChallenges(): void {
-    const nowMs = Date.now();
-    for (const [id, entry] of pendingQrChallenges.entries()) {
-      if (entry.expiresAtMs > 0 && entry.expiresAtMs <= nowMs) {
-        pendingQrChallenges.delete(id);
-      }
-    }
-    while (pendingQrChallenges.size >= MAX_PENDING_QR_CHALLENGES) {
-      const oldestKey = pendingQrChallenges.keys().next().value;
-      if (!oldestKey) break;
-      pendingQrChallenges.delete(oldestKey);
-    }
-  }
-
   async function requestFyraxbaseJson(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "DELETE" | "PATCH",
     apiPath: string,
     body?: Record<string, unknown>,
     authHeaders?: { accessToken?: string; cookieHeader?: string }
   ): Promise<{ status: number; data: Record<string, unknown>; cookieHeader?: string }> {
-    const url = `${config.fyraxbaseOrigin}${apiPath}`;
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-    };
-    if (body !== undefined) {
-      headers["Content-Type"] = "application/json";
-    }
-    if (authHeaders?.accessToken) {
-      headers.Authorization = `Bearer ${authHeaders.accessToken}`;
-    }
-    if (authHeaders?.cookieHeader) {
-      headers.Cookie = authHeaders.cookieHeader;
-    }
-
-    const response = await fetchImpl(url, {
+    const res = await sendFyraxbaseJson(
+      config.fyraxbaseOrigin,
+      fetchImpl,
       method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(DEFAULT_HTTP_TIMEOUT_MS),
-    });
-
-    const cookieHeader = extractCookieHeader(response.headers);
-    let parsed: unknown = {};
-    const text = await response.text();
-    if (text) {
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        parsed = {};
-      }
-    }
-
-    if (!response.ok) {
-      throw new Error(extractErrorMessage(parsed, response.status));
-    }
-
-    const data =
-      typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : {};
-
-    return { status: response.status, data, cookieHeader };
+      apiPath,
+      body,
+      authHeaders
+    );
+    return { status: res.status, data: res.data, cookieHeader: res.cookieHeader };
   }
 
   function broadcastSessionSnapshot(snapshot: DesktopLiteSessionSnapshot): void {
@@ -820,7 +545,7 @@ export function createDesktopLiteApp(
       return;
     }
     for (const win of electronRef.BrowserWindow.getAllWindows()) {
-      if (win.isDestroyed()) {
+      if (win.isDestroyed() || win === activeAuthWindow) {
         continue;
       }
       const currentUrl = win.webContents.getURL();
@@ -830,8 +555,23 @@ export function createDesktopLiteApp(
     }
   }
 
+  function broadcastQrStatusEvent(event: DesktopLiteQrStatusEvent): void {
+    if (!electronRef) {
+      return;
+    }
+    for (const win of electronRef.BrowserWindow.getAllWindows()) {
+      if (win.isDestroyed() || win === activeAuthWindow) {
+        continue;
+      }
+      const currentUrl = win.webContents.getURL();
+      if (currentUrl && isOriginAllowed(currentUrl, config)) {
+        win.webContents.send(DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_STATUS_CHANGED, event);
+      }
+    }
+  }
+
   async function finalizeAuthSession(
-    authMethod: "password" | "sms" | "qr",
+    authMethod: "password" | "sms",
     payload: Record<string, unknown>,
     cookieHeader: string | undefined,
     fallbackUsername: string
@@ -840,118 +580,19 @@ export function createDesktopLiteApp(
       throw new Error("Session store is not initialized.");
     }
 
-    const accessToken =
-      typeof payload.token === "string" && payload.token.trim()
-        ? payload.token.trim()
-        : typeof payload.accessToken === "string" && payload.accessToken.trim()
-          ? payload.accessToken.trim()
-          : typeof payload.access_token === "string" && payload.access_token.trim()
-            ? payload.access_token.trim()
-            : undefined;
-    const refreshToken =
-      typeof payload.refreshToken === "string" && payload.refreshToken.trim()
-        ? payload.refreshToken.trim()
-        : typeof payload.refresh_token === "string" && payload.refresh_token.trim()
-          ? payload.refresh_token.trim()
-          : undefined;
-
-    let enrichedPayload = payload;
-    if (!payload.user && (accessToken || cookieHeader)) {
-      try {
-        const me = await requestFyraxbaseJson("GET", "/api/v1/auth/me", undefined, {
-          accessToken,
-          cookieHeader,
-        });
-        enrichedPayload = { ...payload, ...me.data };
-      } catch {
-        // Fallback to fields returned directly from login response.
-      }
-    }
-
-    const sessionMeta =
-      typeof enrichedPayload.session === "object" && enrichedPayload.session !== null
-        ? (enrichedPayload.session as Record<string, unknown>)
-        : undefined;
-    const sessionId =
-      typeof sessionMeta?.sessionId === "string" && sessionMeta.sessionId.trim()
-        ? sessionMeta.sessionId.trim()
-        : typeof sessionMeta?.session_id === "string" && sessionMeta.session_id.trim()
-          ? sessionMeta.session_id.trim()
-          : typeof enrichedPayload.sessionId === "string" && enrichedPayload.sessionId.trim()
-            ? enrichedPayload.sessionId.trim()
-            : typeof enrichedPayload.session_id === "string" && enrichedPayload.session_id.trim()
-              ? enrichedPayload.session_id.trim()
-              : undefined;
-    const expiresAt =
-      typeof enrichedPayload.expiresAt === "string"
-        ? enrichedPayload.expiresAt
-        : typeof enrichedPayload.expires_at === "string"
-          ? enrichedPayload.expires_at
-          : typeof sessionMeta?.expiresAt === "string"
-            ? sessionMeta.expiresAt
-            : typeof sessionMeta?.expires_at === "string"
-              ? sessionMeta.expires_at
-              : undefined;
-
-    const user = extractUserSnapshot(enrichedPayload, fallbackUsername);
-    const tenantId =
-      user.tenantId ||
-      (typeof enrichedPayload.active_tenant_id === "string" && enrichedPayload.active_tenant_id
-        ? enrichedPayload.active_tenant_id
-        : typeof sessionMeta?.tenantId === "string" && sessionMeta.tenantId
-          ? sessionMeta.tenantId
-          : undefined);
-    const stored: StoredDesktopSession = {
-      schemaVersion: STORED_DESKTOP_SESSION_SCHEMA_VERSION,
-      authenticated: true,
+    const stored = await buildStoredDesktopSession({
+      fyraxbaseOrigin: config.fyraxbaseOrigin,
+      fetchImpl,
       authMethod,
-      ...(accessToken ? { accessToken } : {}),
-      ...(refreshToken ? { refreshToken } : {}),
-      ...(cookieHeader ? { cookieHeader } : {}),
-      ...(sessionId ? { sessionId } : {}),
-      ...(expiresAt ? { expiresAt } : {}),
-      ...(tenantId ? { tenantId } : {}),
-      ...(user.tenantCode ? { tenantCode: user.tenantCode } : {}),
-      ...(user.workspaceId ? { workspaceId: user.workspaceId } : {}),
-      user,
-      updatedAt: new Date().toISOString(),
-    };
+      payload,
+      cookieHeader,
+      fallbackUsername,
+    });
 
     sessionStore.saveSession(stored);
     const snapshot = sessionStore.toPublicSessionSnapshot(stored);
     broadcastSessionSnapshot(snapshot);
     return snapshot;
-  }
-
-  function handlePotentialMfaChallenge(
-    authMethod: "password" | "sms",
-    data: Record<string, unknown>,
-    username: string
-  ): DesktopLiteSessionSnapshot | null {
-    const mfaRequired = data.mfa_required === true || data.mfaRequired === true;
-    if (!mfaRequired) {
-      return null;
-    }
-    const token = String(data.mfa_challenge_token ?? data.mfaChallengeToken ?? "").trim();
-    if (token) {
-      pendingMfaChallenge = {
-        token,
-        username,
-        authMethod,
-        createdAtMs: Date.now(),
-      };
-    }
-    const methods = Array.isArray(data.methods)
-      ? data.methods.map((m) => String(m))
-      : ["totp"];
-    return {
-      authenticated: false,
-      mfaRequired: true,
-      mfaMethods: methods,
-      user: null,
-      storageMode: sessionStore ? sessionStore.getStorageMode() : "memory-only",
-      updatedAt: new Date().toISOString(),
-    };
   }
 
   async function runPkceSignIn(
@@ -960,6 +601,22 @@ export function createDesktopLiteApp(
     if (!electronRef || !sessionStore) {
       throw new Error("Desktop shell is not started.");
     }
+
+    const validatedProvider = normalizeOptionalPkceProvider(pkceOptions.provider);
+    const validatedTab = normalizeOptionalPkceTab(pkceOptions.tab);
+    const authWindowMode =
+      normalizeOptionalAuthWindowMode(pkceOptions.authWindowMode) ?? config.authWindowMode;
+
+    const defaultAuthorizeOrigin = new URL(config.startUrl).origin;
+    const authorizeOrigin =
+      typeof pkceOptions.authorizeBaseUrl === "string" && pkceOptions.authorizeBaseUrl.trim()
+        ? pkceOptions.authorizeBaseUrl.trim().replace(/\/+$/, "")
+        : defaultAuthorizeOrigin;
+
+    if (!isOriginAllowed(authorizeOrigin, config)) {
+      throw new Error("PKCE authorizeBaseUrl is not in allowedOrigins.");
+    }
+
     if (pendingPkce) {
       pendingPkce.reject(new Error("Previous PKCE sign-in superseded by a new request."));
       pendingPkce.cleanup();
@@ -982,19 +639,13 @@ export function createDesktopLiteApp(
         ? Math.min(pkceOptions.timeoutMs, MAX_PKCE_TIMEOUT_MS)
         : DEFAULT_PKCE_TIMEOUT_MS;
 
-    const defaultAuthorizeOrigin = new URL(config.startUrl).origin;
-    const authorizeOrigin =
-      typeof pkceOptions.authorizeBaseUrl === "string" && pkceOptions.authorizeBaseUrl.trim()
-        ? pkceOptions.authorizeBaseUrl.trim().replace(/\/+$/, "")
-        : defaultAuthorizeOrigin;
-
-    if (!isOriginAllowed(authorizeOrigin, config)) {
-      throw new Error("PKCE authorizeBaseUrl is not in allowedOrigins.");
-    }
-
     let redirectUri: string;
+    let allowedLoopbackOrigin: string | undefined;
     let loopbackServer: Server | null = null;
+    let authWindow: ElectronBrowserWindowLike | null = null;
+    let closingAuthWindowProgrammatically = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+
     const cleanupPkce = () => {
       if (timer) {
         clearTimeout(timer);
@@ -1003,6 +654,21 @@ export function createDesktopLiteApp(
       if (loopbackServer) {
         loopbackServer.close();
         loopbackServer = null;
+      }
+      if (authWindow) {
+        const winToClose = authWindow;
+        authWindow = null;
+        if (activeAuthWindow === winToClose) {
+          activeAuthWindow = null;
+        }
+        if (!winToClose.isDestroyed()) {
+          closingAuthWindowProgrammatically = true;
+          try {
+            winToClose.close();
+          } finally {
+            closingAuthWindowProgrammatically = false;
+          }
+        }
       }
       if (pendingPkce?.state === pkce.state) {
         pendingPkce = null;
@@ -1069,7 +735,8 @@ export function createDesktopLiteApp(
         cleanupPkce();
         throw new Error("Failed to bind ephemeral loopback port for PKCE callback.");
       }
-      redirectUri = `http://127.0.0.1:${address.port}/callback`;
+      allowedLoopbackOrigin = `http://127.0.0.1:${address.port}`;
+      redirectUri = `${allowedLoopbackOrigin}/callback`;
     }
 
     const authorizeUrl = new URL("/desktop-auth", authorizeOrigin);
@@ -1079,6 +746,12 @@ export function createDesktopLiteApp(
     authorizeUrl.searchParams.set("code_challenge_method", pkce.codeChallengeMethod);
     authorizeUrl.searchParams.set("state", pkce.state);
     authorizeUrl.searchParams.set("device_name", deviceName);
+    if (validatedProvider) {
+      authorizeUrl.searchParams.set("provider", validatedProvider);
+    }
+    if (validatedTab) {
+      authorizeUrl.searchParams.set("tab", validatedTab);
+    }
 
     const authorizeUrlStr = authorizeUrl.toString();
     if (!isSafeExternalUrl(authorizeUrlStr)) {
@@ -1086,12 +759,94 @@ export function createDesktopLiteApp(
       throw new Error("Constructed PKCE authorization URL failed safety validation.");
     }
 
-    try {
-      await electronRef.shell.openExternal(authorizeUrlStr);
-    } catch (err) {
-      cleanupPkce();
-      throw err;
+    if (authWindowMode === "embedded-window") {
+      try {
+        const embeddedWin = new electronRef.BrowserWindow({
+          width: 520,
+          height: 700,
+          minWidth: 420,
+          minHeight: 560,
+          title: `${config.brandName} — 安全登录`,
+          show: !options.headless,
+          autoHideMenuBar: true,
+          ...(mainWindow && !mainWindow.isDestroyed() ? { parent: mainWindow } : {}),
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            nodeIntegrationInWorker: false,
+            nodeIntegrationInSubFrames: false,
+            sandbox: true,
+            webSecurity: true,
+            allowRunningInsecureContent: false,
+            webviewTag: false,
+          },
+        });
+        authWindow = embeddedWin;
+        activeAuthWindow = embeddedWin;
+
+        const deepLinkCallbackPrefix = `${config.deepLinkScheme}://auth/callback`;
+        const handleEmbeddedNavigation = (url: string, preventDefault: () => void) => {
+          if (
+            pkceOptions.useDeepLink &&
+            typeof url === "string" &&
+            url.trim().toLowerCase().startsWith(deepLinkCallbackPrefix)
+          ) {
+            preventDefault();
+            void handleDeepLink(url);
+            return;
+          }
+          if (isSafeEmbeddedAuthNavigationUrl(url, config, allowedLoopbackOrigin)) {
+            return;
+          }
+          preventDefault();
+          logger.warn(`[fyrax-desktop-lite] Blocked disallowed embedded auth navigation: ${url}`);
+        };
+
+        embeddedWin.webContents.setWindowOpenHandler(({ url }) => {
+          if (isSafeEmbeddedAuthNavigationUrl(url, config, allowedLoopbackOrigin)) {
+            void Promise.resolve(embeddedWin.loadURL(url)).catch((err) => {
+              logger.warn("[fyrax-desktop-lite] Failed to load embedded auth popup URL.", err);
+            });
+          } else {
+            logger.warn(`[fyrax-desktop-lite] Blocked disallowed embedded auth popup URL: ${url}`);
+          }
+          return { action: "deny" };
+        });
+
+        embeddedWin.webContents.on("will-navigate", (event, url) => {
+          handleEmbeddedNavigation(url, () => event.preventDefault());
+        });
+
+        embeddedWin.webContents.on("will-redirect", (event, url) => {
+          handleEmbeddedNavigation(url, () => event.preventDefault());
+        });
+
+        embeddedWin.on("closed", () => {
+          if (authWindow === embeddedWin) {
+            authWindow = null;
+          }
+          if (activeAuthWindow === embeddedWin) {
+            activeAuthWindow = null;
+          }
+          if (!closingAuthWindowProgrammatically && pendingPkce?.state === pkce.state) {
+            pendingPkce.reject(new Error("PKCE sign-in cancelled: authentication window was closed."));
+          }
+        });
+
+        await Promise.resolve(embeddedWin.loadURL(authorizeUrlStr));
+      } catch (err) {
+        cleanupPkce();
+        throw err;
+      }
+    } else {
+      try {
+        await electronRef.shell.openExternal(authorizeUrlStr);
+      } catch (err) {
+        cleanupPkce();
+        throw err;
+      }
     }
+
     const { code } = await callbackPromise;
 
     const exchanged = await requestFyraxbaseJson("POST", "/api/v1/auth/desktop/token", {
@@ -1137,6 +892,7 @@ export function createDesktopLiteApp(
     sessionStore.saveSession(stored);
     const snapshot = sessionStore.toPublicSessionSnapshot(stored);
     broadcastSessionSnapshot(snapshot);
+    focusMainWindow();
     return snapshot;
   }
 
@@ -1217,6 +973,7 @@ export function createDesktopLiteApp(
       fyraxbaseOrigin: config.fyraxbaseOrigin,
       harnessServerUrl: config.harnessServerUrl,
       deepLinkScheme: config.deepLinkScheme,
+      authWindowMode: config.authWindowMode,
       features: { ...config.features },
     }));
 
@@ -1246,16 +1003,26 @@ export function createDesktopLiteApp(
           throw new Error("Username and password are required.");
         }
 
-        const res = await requestFyraxbaseJson("POST", "/api/v1/auth/login", {
-          username,
-          password,
-          ...(scope ? { scope } : {}),
-        });
-        const mfaSnap = handlePotentialMfaChallenge("password", res.data, username);
-        if (mfaSnap) {
-          return mfaSnap;
+        let res;
+        try {
+          res = await requestFyraxbaseJson("POST", "/api/v1/auth/login", {
+            username,
+            password,
+            ...(scope ? { scope } : {}),
+          });
+        } catch (err) {
+          if (isCaptchaRequiredError(err)) {
+            throw toCaptchaBrowserRequiredError(err, "password");
+          }
+          throw err;
         }
-        pendingMfaChallenge = null;
+        const mfaRequired = parseMfaRequiredResponse(res.data);
+        if (mfaRequired) {
+          if (!totpMfaManager) {
+            throw new Error("MFA manager is not initialized.");
+          }
+          return totpMfaManager.registerLoginChallenge(mfaRequired, "password", username);
+        }
         return finalizeAuthSession("password", res.data, res.cookieHeader, username);
       }
     );
@@ -1268,7 +1035,15 @@ export function createDesktopLiteApp(
         if (!phone || !/^[+0-9 -]{6,32}$/.test(phone)) {
           throw new Error("A valid phone number is required.");
         }
-        const res = await requestFyraxbaseJson("POST", "/api/v1/auth/sms/send", { phone });
+        let res;
+        try {
+          res = await requestFyraxbaseJson("POST", "/api/v1/auth/sms/send", { phone });
+        } catch (err) {
+          if (isCaptchaRequiredError(err)) {
+            throw toCaptchaBrowserRequiredError(err, "sms_send");
+          }
+          throw err;
+        }
         return {
           status: typeof res.data.status === "string" ? res.data.status : "accepted",
           expiresInSeconds:
@@ -1288,12 +1063,22 @@ export function createDesktopLiteApp(
         if (!phone || !/^[+0-9 -]{6,32}$/.test(phone) || !code || code.length > 16) {
           throw new Error("Phone number and SMS verification code are required.");
         }
-        const res = await requestFyraxbaseJson("POST", "/api/v1/auth/sms/login", { phone, code });
-        const mfaSnap = handlePotentialMfaChallenge("sms", res.data, phone);
-        if (mfaSnap) {
-          return mfaSnap;
+        let res;
+        try {
+          res = await requestFyraxbaseJson("POST", "/api/v1/auth/sms/login", { phone, code });
+        } catch (err) {
+          if (isCaptchaRequiredError(err)) {
+            throw toCaptchaBrowserRequiredError(err, "sms_login");
+          }
+          throw err;
         }
-        pendingMfaChallenge = null;
+        const mfaRequired = parseMfaRequiredResponse(res.data);
+        if (mfaRequired) {
+          if (!totpMfaManager) {
+            throw new Error("MFA manager is not initialized.");
+          }
+          return totpMfaManager.registerLoginChallenge(mfaRequired, "sms", phone);
+        }
         return finalizeAuthSession("sms", res.data, res.cookieHeader, phone);
       }
     );
@@ -1310,201 +1095,195 @@ export function createDesktopLiteApp(
     );
 
     handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_START,
+      async (_event, rawOptions): Promise<DesktopLiteQrChallengeSnapshot> => {
+        if (!qrAuthEngine) {
+          throw new Error("QR authentication engine is not initialized.");
+        }
+        const qrOptions =
+          typeof rawOptions === "object" && rawOptions !== null
+            ? (rawOptions as DesktopLiteQrSignInOptions)
+            : {};
+        // Cancel superseded pending challenges before starting a new QR session.
+        qrAuthEngine.cancelChallenge();
+        return qrAuthEngine.createChallenge(qrOptions);
+      }
+    );
+
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_STATUS,
+      async (_event, rawChallengeId): Promise<DesktopLiteQrStatusSnapshot> => {
+        if (!qrAuthEngine) {
+          throw new Error("QR authentication engine is not initialized.");
+        }
+        return qrAuthEngine.pollStatus(String(rawChallengeId ?? ""));
+      }
+    );
+
+    // Backwards-compatible v2.1 grouped QR channels (`qrLogin.createChallenge` / `qrLogin.pollStatus`)
+    handleAuthorized(
       DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_CREATE,
-      async (_event, rawOptions): Promise<DesktopLiteQrChallengeInfo> => {
+      async (_event, rawOptions): Promise<DesktopLiteQrChallengeSnapshot> => {
+        if (!qrAuthEngine) {
+          throw new Error("QR authentication engine is not initialized.");
+        }
         const opts =
           typeof rawOptions === "object" && rawOptions !== null
             ? (rawOptions as DesktopLiteQrChallengeCreateOptions)
             : {};
-        pruneExpiredQrChallenges();
-        const deviceName =
-          typeof opts.deviceName === "string" && opts.deviceName.trim()
-            ? opts.deviceName.trim().slice(0, 160)
-            : osHostname();
-        const clientId =
-          typeof opts.clientId === "string" && opts.clientId.trim()
-            ? opts.clientId.trim().slice(0, 128)
-            : "fyrax-desktop";
-        const created = await createDesktopQrLoginChallenge(authHelperOpts, {
-          clientId,
-          deviceName,
+        return qrAuthEngine.createChallenge({
+          clientId: opts.clientId,
+          deviceName: opts.deviceName,
+          autoPoll: false,
         });
-        const parsedExpiry = Date.parse(created.challenge.expiresAt);
-        const expiresAtMs = Number.isNaN(parsedExpiry) ? Date.now() + 120_000 : parsedExpiry;
-        pendingQrChallenges.set(created.challenge.challengeId, {
-          codeVerifier: created.codeVerifier,
-          deviceName,
-          expiresAtMs,
-        });
-        return created.challenge;
       }
     );
 
     handleAuthorized(
       DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_POLL,
-      async (_event, rawChallengeId): Promise<DesktopLiteQrPollResult> => {
-        const challengeId = typeof rawChallengeId === "string" ? rawChallengeId.trim() : "";
-        const result = await pollDesktopQrLoginStatus(authHelperOpts, challengeId);
-        if (
-          result.status === "rejected" ||
-          result.status === "expired" ||
-          result.status === "consumed"
-        ) {
-          pendingQrChallenges.delete(challengeId);
+      async (_event, rawChallengeId): Promise<DesktopLiteQrStatusSnapshot> => {
+        if (!qrAuthEngine) {
+          throw new Error("QR authentication engine is not initialized.");
         }
-        return result;
+        return qrAuthEngine.pollStatus(String(rawChallengeId ?? ""));
       }
     );
 
     handleAuthorized(
       DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_EXCHANGE,
-      async (_event, rawInput): Promise<DesktopLiteSessionSnapshot> => {
-        const input = (rawInput ?? {}) as Partial<DesktopLiteQrExchangeInput>;
-        const challengeId = typeof input.challengeId === "string" ? input.challengeId.trim() : "";
-        const pending = pendingQrChallenges.get(challengeId);
-        if (!pending) {
-          throw new Error("QR login challenge is missing, expired, or already consumed.");
+      async (_event, rawChallengeOrInput): Promise<DesktopLiteSessionSnapshot> => {
+        if (!qrAuthEngine) {
+          throw new Error("QR authentication engine is not initialized.");
         }
-        // Single-use atomic removal before network exchange prevents replay.
-        pendingQrChallenges.delete(challengeId);
-        if (pending.expiresAtMs > 0 && pending.expiresAtMs <= Date.now()) {
-          throw new Error("QR login challenge has expired.");
+        if (
+          typeof rawChallengeOrInput === "object" &&
+          rawChallengeOrInput !== null &&
+          !Array.isArray(rawChallengeOrInput)
+        ) {
+          const input = rawChallengeOrInput as Partial<DesktopLiteQrExchangeInput>;
+          return qrAuthEngine.exchangeChallenge(
+            String(input.challengeId ?? ""),
+            typeof input.deviceName === "string" ? input.deviceName : undefined
+          );
         }
-        const deviceName =
-          typeof input.deviceName === "string" && input.deviceName.trim()
-            ? input.deviceName.trim().slice(0, 160)
-            : pending.deviceName;
-        const exchanged = await exchangeDesktopQrLogin(authHelperOpts, {
-          challengeId,
-          codeVerifier: pending.codeVerifier,
-          deviceName,
-        });
-        pendingMfaChallenge = null;
-        return finalizeAuthSession("qr", exchanged.data, exchanged.cookieHeader, "desktop-user");
+        return qrAuthEngine.exchangeChallenge(String(rawChallengeOrInput ?? ""));
       }
     );
 
     handleAuthorized(
       DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_CANCEL,
-      (_event, rawChallengeId): { canceled: boolean } => {
-        if (typeof rawChallengeId === "string" && rawChallengeId.trim()) {
-          return { canceled: pendingQrChallenges.delete(rawChallengeId.trim()) };
+      (_event, rawChallengeId): DesktopLiteCancelQrResult => {
+        if (!qrAuthEngine) {
+          return { cancelled: false, canceled: false };
         }
-        const hadAny = pendingQrChallenges.size > 0;
-        pendingQrChallenges.clear();
-        return { canceled: hadAny };
+        const id =
+          typeof rawChallengeId === "string" && rawChallengeId.trim() ? rawChallengeId : undefined;
+        const cancelled = qrAuthEngine.cancelChallenge(id);
+        return { cancelled, canceled: cancelled };
       }
     );
 
     handleAuthorized(
       DESKTOP_LITE_IPC_CHANNELS.AUTH_TOTP_VERIFY,
-      async (_event, rawInput): Promise<DesktopLiteTotpVerifyResult> => {
-        const input = (rawInput ?? {}) as Partial<DesktopLiteTotpVerifyInput>;
-        const code = typeof input.code === "string" ? input.code.trim() : "";
-        const explicitMfaToken =
-          typeof input.mfaChallengeToken === "string" && input.mfaChallengeToken.trim()
-            ? input.mfaChallengeToken.trim()
-            : undefined;
-        const mfaToken = explicitMfaToken ?? pendingMfaChallenge?.token;
-        const existing = sessionStore?.loadSession() ?? null;
-
-        const res = await verifyDesktopTotp(
-          authHelperOpts,
-          {
-            code,
-            ...(typeof input.challengeId === "string" && input.challengeId.trim()
-              ? { challengeId: input.challengeId.trim() }
-              : {}),
-            ...(mfaToken ? { mfaChallengeToken: mfaToken } : {}),
-          },
-          !mfaToken && existing
-            ? { accessToken: existing.accessToken, cookieHeader: existing.cookieHeader }
-            : undefined
-        );
-
-        const verified = res.data.verified === true;
-        const hasSessionMaterial = Boolean(
-          res.data.authenticated === true ||
-            res.data.access_token ||
-            res.data.accessToken ||
-            res.data.token ||
-            res.cookieHeader ||
-            res.data.user
-        );
-
-        if (verified && hasSessionMaterial && sessionStore) {
-          const authMethod = pendingMfaChallenge?.authMethod ?? existing?.authMethod ?? "password";
-          const fallbackUser = pendingMfaChallenge?.username ?? existing?.user.username ?? "user";
-          pendingMfaChallenge = null;
-          const snapshot = await finalizeAuthSession(
-            authMethod === "pkce" ? "password" : authMethod,
-            res.data,
-            res.cookieHeader,
-            fallbackUser
-          );
-          return {
-            verified: true,
-            authenticated: true,
-            session: snapshot,
-          };
+      async (_event, rawInput): Promise<DesktopLiteVerifyTotpResult> => {
+        if (!totpMfaManager) {
+          throw new Error("MFA manager is not initialized.");
         }
-
-        return {
-          verified,
-          authenticated: Boolean(existing),
-          ...(existing && sessionStore
-            ? { session: sessionStore.toPublicSessionSnapshot(existing) }
+        const input = (rawInput ?? {}) as Partial<DesktopLiteVerifyTotpInput>;
+        return totpMfaManager.verifyTotp({
+          code: String(input.code ?? ""),
+          ...(typeof input.challengeId === "string" ? { challengeId: input.challengeId } : {}),
+          ...(typeof input.mfaChallengeToken === "string"
+            ? { mfaChallengeToken: input.mfaChallengeToken }
             : {}),
-        };
+          ...(input.purpose === "login_2fa" || input.purpose === "step_up"
+            ? { purpose: input.purpose }
+            : {}),
+        });
+      }
+    );
+
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.AUTH_TOTP_ENROLL,
+      async (): Promise<DesktopLiteTotpEnrollResult> => {
+        if (!totpMfaManager) {
+          throw new Error("MFA manager is not initialized.");
+        }
+        return totpMfaManager.enrollTotp();
+      }
+    );
+
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.AUTH_TOTP_VERIFY_ENROLLMENT,
+      async (_event, rawInput): Promise<DesktopLiteTotpVerifyEnrollmentResult> => {
+        if (!totpMfaManager) {
+          throw new Error("MFA manager is not initialized.");
+        }
+        const input = (rawInput ?? {}) as Partial<DesktopLiteTotpVerifyEnrollmentInput>;
+        return totpMfaManager.verifyTotpEnrollment({ code: String(input.code ?? "") });
+      }
+    );
+
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.AUTH_TOTP_DISABLE,
+      async (_event, rawInput): Promise<DesktopLiteDisableTotpResult> => {
+        if (!totpMfaManager) {
+          throw new Error("MFA manager is not initialized.");
+        }
+        const input = (rawInput ?? {}) as Partial<DesktopLiteDisableTotpInput>;
+        return totpMfaManager.disableTotp({
+          ...(typeof input.currentPassword === "string"
+            ? { currentPassword: input.currentPassword }
+            : {}),
+          ...(typeof input.code === "string" ? { code: input.code } : {}),
+        });
       }
     );
 
     handleAuthorized(
       DESKTOP_LITE_IPC_CHANNELS.AUTH_LIST_DESKTOP_SESSIONS,
       async (): Promise<DesktopLiteDeviceSessionsResult> => {
-        const existing = sessionStore?.loadSession() ?? null;
+        const existing = sessionStore?.loadSession();
         if (!existing || (!existing.accessToken && !existing.cookieHeader)) {
-          throw new Error("Authentication required to list online desktop sessions.");
+          throw new Error("An authenticated session is required to list online devices.");
         }
-        return listOnlineDesktopSessions(
-          authHelperOpts,
-          { accessToken: existing.accessToken, cookieHeader: existing.cookieHeader },
-          existing.sessionId
-        );
+        return listDesktopSessions({
+          fyraxbaseOrigin: config.fyraxbaseOrigin,
+          fetchImpl,
+          accessToken: existing.accessToken,
+          cookieHeader: existing.cookieHeader,
+          currentSessionId: existing.sessionId,
+        });
       }
     );
 
     handleAuthorized(
       DESKTOP_LITE_IPC_CHANNELS.AUTH_REVOKE_DESKTOP_SESSION,
-      async (_event, rawSessionId): Promise<DesktopLiteRevokeDeviceSessionResult> => {
-        const existing = sessionStore?.loadSession() ?? null;
+      async (_event, rawSessionId): Promise<DesktopLiteRevokeSessionResult> => {
+        const existing = sessionStore?.loadSession();
         if (!existing || (!existing.accessToken && !existing.cookieHeader)) {
-          throw new Error("Authentication required to revoke a desktop session.");
+          throw new Error("An authenticated session is required to revoke an online device.");
         }
-        const targetId = typeof rawSessionId === "string" ? rawSessionId.trim() : "";
-        const result = await revokeOnlineDesktopSession(
-          authHelperOpts,
-          { accessToken: existing.accessToken, cookieHeader: existing.cookieHeader },
-          targetId
-        );
-        const signedOutCurrent = Boolean(existing.sessionId && existing.sessionId === targetId);
-        if (signedOutCurrent && sessionStore) {
+        const result = await revokeDesktopSession(String(rawSessionId ?? ""), {
+          fyraxbaseOrigin: config.fyraxbaseOrigin,
+          fetchImpl,
+          accessToken: existing.accessToken,
+          cookieHeader: existing.cookieHeader,
+          currentSessionId: existing.sessionId,
+        });
+        if (result.revokedCurrentSession && sessionStore) {
           sessionStore.clearSession();
           broadcastSessionSnapshot(sessionStore.toPublicSessionSnapshot(null));
         }
-        return {
-          revoked: result.revoked,
-          sessionId: result.sessionId,
-          signedOutCurrent,
-        };
+        return result;
       }
     );
 
     handleAuthorized(
       DESKTOP_LITE_IPC_CHANNELS.AUTH_SIGN_OUT,
       async (): Promise<DesktopLiteSessionSnapshot> => {
-        pendingMfaChallenge = null;
-        pendingQrChallenges.clear();
+        qrAuthEngine?.cancelChallenge();
+        totpMfaManager?.dispose();
         if (!sessionStore) {
           return {
             authenticated: false,
@@ -1518,14 +1297,15 @@ export function createDesktopLiteApp(
           if (
             (existing?.authMethod === "pkce" || existing?.authMethod === "qr") &&
             existing.sessionId &&
-            existing.accessToken
+            (existing.accessToken || existing.cookieHeader)
           ) {
-            await requestFyraxbaseJson(
-              "POST",
-              `/api/v1/auth/desktop/sessions/${encodeURIComponent(existing.sessionId)}:revoke`,
-              undefined,
-              { accessToken: existing.accessToken }
-            );
+            await revokeDesktopSession(existing.sessionId, {
+              fyraxbaseOrigin: config.fyraxbaseOrigin,
+              fetchImpl,
+              accessToken: existing.accessToken,
+              cookieHeader: existing.cookieHeader,
+              currentSessionId: existing.sessionId,
+            });
           } else if (existing?.accessToken || existing?.cookieHeader) {
             await requestFyraxbaseJson("POST", "/api/v1/auth/logout", undefined, {
               accessToken: existing.accessToken,
@@ -1833,6 +1613,21 @@ export function createDesktopLiteApp(
       safeStorage: electron.safeStorage ?? null,
     });
 
+    qrAuthEngine = new DesktopQrAuthEngine({
+      fyraxbaseOrigin: config.fyraxbaseOrigin,
+      sessionStore,
+      fetchImpl,
+      onSessionChange: broadcastSessionSnapshot,
+      onQrStatusChange: broadcastQrStatusEvent,
+    });
+
+    totpMfaManager = new DesktopTotpMfaManager({
+      fyraxbaseOrigin: config.fyraxbaseOrigin,
+      sessionStore,
+      fetchImpl,
+      onSessionChange: broadcastSessionSnapshot,
+    });
+
     registerIpcHandlers(electron);
     const win = createMainWindow(electron);
     setupTrayIfConfigured(electron);
@@ -1872,8 +1667,18 @@ export function createDesktopLiteApp(
       pendingPkce.cleanup();
       pendingPkce = null;
     }
-    pendingQrChallenges.clear();
-    pendingMfaChallenge = null;
+    if (activeAuthWindow && !activeAuthWindow.isDestroyed()) {
+      activeAuthWindow.close();
+    }
+    activeAuthWindow = null;
+    if (qrAuthEngine) {
+      qrAuthEngine.dispose();
+      qrAuthEngine = null;
+    }
+    if (totpMfaManager) {
+      totpMfaManager.dispose();
+      totpMfaManager = null;
+    }
     if (electronRef) {
       for (const channel of registeredChannels) {
         electronRef.ipcMain.removeHandler(channel);
@@ -1892,6 +1697,7 @@ export function createDesktopLiteApp(
     start,
     getMainWindow: () => mainWindow,
     getSessionStore: () => sessionStore,
+    getQrAuthEngine: () => qrAuthEngine,
     getSessionSnapshot: () =>
       sessionStore
         ? sessionStore.toPublicSessionSnapshot()

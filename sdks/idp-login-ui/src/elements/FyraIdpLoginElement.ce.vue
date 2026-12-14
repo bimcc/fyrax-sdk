@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, useHost } from 'vue';
 import {
+  localizeIdpError,
   normalizeIdpLocale,
   type IdpAuthSuccessPayload,
   type IdpBrandConfig,
@@ -110,7 +111,7 @@ function onSuccess(payload: IdpAuthSuccessPayload) {
 }
 
 function onError(err: Error) {
-  dispatchHostEvent('fyra-idp-error', { message: err.message });
+  dispatchHostEvent('fyra-idp-error', { message: localizeIdpError(err, resolvedLocale.value) });
 }
 
 function onGuardBlocked(guard: IdpLoginState['guard']) {

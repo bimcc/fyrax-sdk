@@ -281,6 +281,7 @@ test("validateDesktopLiteConfig applies canonical defaults and auto-populates al
   assert.equal(cfg.fyraxbaseOrigin, DEFAULT_FYRAXBASE_ORIGIN);
   assert.equal(cfg.harnessServerUrl, DEFAULT_HARNESS_SERVER_URL);
   assert.equal(cfg.deepLinkScheme, DEFAULT_DEEP_LINK_SCHEME);
+  assert.equal(cfg.authWindowMode, "system-browser");
   assert.equal(cfg.singleInstance, true);
   assert.equal(cfg.tray, true);
   assert.deepEqual(cfg.window, {
@@ -376,6 +377,26 @@ test("validateDesktopLiteConfig rejects missing fields, unsafe URL schemes, cred
         window: { width: 800, minWidth: 1000 },
       }),
     (err) => err instanceof DesktopLiteConfigError && err.code === "INVALID_DIMENSION"
+  );
+
+  // authWindowMode validation (additive schema field)
+  const embeddedCfg = validateDesktopLiteConfig({
+    appId: "com.bimcc.intranet",
+    brandName: "Intranet Shell",
+    startUrl: "https://erp.example.com",
+    authWindowMode: "embedded-window",
+  });
+  assert.equal(embeddedCfg.authWindowMode, "embedded-window");
+
+  assert.throws(
+    () =>
+      validateDesktopLiteConfig({
+        appId: "com.bimcc.intranet",
+        brandName: "Intranet Shell",
+        startUrl: "https://erp.example.com",
+        authWindowMode: "popup",
+      }),
+    (err) => err instanceof DesktopLiteConfigError && err.code === "INVALID_AUTH_WINDOW_MODE"
   );
 });
 
@@ -807,6 +828,7 @@ test("createDesktopLiteApp enforces single-instance lock, hardened BrowserWindow
     assert.equal(appInfo.schemaVersion, DESKTOP_LITE_BRIDGE_SCHEMA_VERSION);
     assert.equal(appInfo.mode, "lite");
     assert.equal(appInfo.appId, "com.bimcc.nebula.erp.lite");
+    assert.equal(appInfo.authWindowMode, "system-browser");
 
     // Authorized password sign-in -> encrypted on disk, zero token in snapshot or broadcast
     const pwdSnap = await mock.invokeIpc(
@@ -1043,11 +1065,19 @@ test("dist/preload.cjs exposes strictly allowlisted window.fyraDesktop bridge ma
   await bridge.auth.sendSmsCode({ phone: "13800138000" });
   await bridge.auth.signInSms({ phone: "13800138000", code: "123456" });
   await bridge.auth.signInPkce({});
+  await bridge.auth.startQrLogin({ autoPoll: false });
+  await bridge.auth.getQrLoginStatus("qr-1");
   await bridge.auth.qrLogin.createChallenge({});
   await bridge.auth.qrLogin.pollStatus("qr-1");
+  await bridge.auth.exchangeQrLogin("qr-1");
   await bridge.auth.qrLogin.exchange({ challengeId: "qr-1" });
+  await bridge.auth.cancelQrLogin("qr-1");
   await bridge.auth.qrLogin.cancel("qr-1");
+  await bridge.auth.verifyTotp({ code: "123456" });
   await bridge.auth.totpVerify({ code: "123456" });
+  await bridge.auth.enrollTotp();
+  await bridge.auth.verifyTotpEnrollment({ code: "123456" });
+  await bridge.auth.disableTotp({ code: "123456" });
   await bridge.auth.listDesktopSessions();
   await bridge.auth.revokeDesktopSession("dsk-1");
   await bridge.auth.signOut();
@@ -1059,11 +1089,15 @@ test("dist/preload.cjs exposes strictly allowlisted window.fyraDesktop bridge ma
   await bridge.window.close();
   await bridge.window.setTitle("Title");
 
+  const eventChannels = new Set([
+    DESKTOP_LITE_IPC_CHANNELS.AUTH_SESSION_CHANGED,
+    DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_STATUS_CHANGED,
+  ]);
   const expectedInvokeChannels = Object.values(DESKTOP_LITE_IPC_CHANNELS).filter(
-    (ch) => ch !== DESKTOP_LITE_IPC_CHANNELS.AUTH_SESSION_CHANGED
+    (ch) => !eventChannels.has(ch)
   );
   assert.deepEqual(
-    invoked.map((i) => i.channel).sort(),
+    Array.from(new Set(invoked.map((i) => i.channel))).sort(),
     expectedInvokeChannels.sort()
   );
 
@@ -1144,8 +1178,21 @@ test("CLI init scaffolds a white-label project that immediately passes validate 
     assert.equal(initJson.appId, "com.bimcc.nebula.collab");
 
     const generatedConfig = join(projectDir, "fyrax-desktop.config.json");
+    const generatedAuthHtml = join(projectDir, "desktop-auth.html");
+    assert.equal(existsSync(generatedAuthHtml), true);
+    const authHtmlText = readFileSync(generatedAuthHtml, "utf8");
+    assert.ok(authHtmlText.includes("星云协同轻端"));
+    assert.ok(authHtmlText.includes("打开浏览器安全登录"));
+    assert.ok(authHtmlText.includes("企业微信"));
+    assert.ok(authHtmlText.includes("微信扫码"));
+    assert.ok(authHtmlText.includes("短信登录"));
+    assert.ok(authHtmlText.includes("手机扫码直登"));
+    assert.ok(authHtmlText.includes("startQrLogin"));
+    assert.ok(authHtmlText.includes("qrSvgDataUrl"));
+    assert.equal(authHtmlText.includes("signInPassword"), false);
+    assert.equal(authHtmlText.includes('type="password"'), false);
     const generatedPkg = JSON.parse(readFileSync(join(projectDir, "package.json"), "utf8"));
-    assert.equal(generatedPkg.dependencies["@fyraopen/desktop-shell"], "^2.1.0");
+    assert.equal(generatedPkg.dependencies["@fyraopen/desktop-shell"], "^2.2.0");
     assert.equal(JSON.stringify(generatedPkg).includes("file:.."), false);
     assert.equal(JSON.stringify(generatedPkg).includes("workspace:*"), false);
 
@@ -1184,7 +1231,7 @@ test("CLI init scaffolds a white-label project that immediately passes validate 
 test("package exports, zero runtime deps, and self-contained .d.ts declarations", async () => {
   const pkg = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
   assert.equal(pkg.name, "@fyraopen/desktop-shell");
-  assert.equal(pkg.version, "2.1.0");
+  assert.equal(pkg.version, "2.2.0");
   assert.deepEqual(pkg.dependencies, {});
   assert.equal(pkg.publishConfig?.access, "public");
   assert.equal(pkg.repository?.directory, "sdks/desktop-shell");
@@ -1195,8 +1242,11 @@ test("package exports, zero runtime deps, and self-contained .d.ts declarations"
 
   const configMod = await import("../dist/config.js");
   const bridgeMod = await import("../dist/bridge-types.js");
+  const qrSvgMod = await import("../dist/qr-svg.js");
   assert.equal(typeof configMod.validateDesktopLiteConfig, "function");
   assert.equal(bridgeMod.DESKTOP_LITE_BRIDGE_SCHEMA_VERSION, "fyra.desktop-lite.v1");
+  assert.equal(typeof qrSvgMod.renderQrCodeSvg, "function");
+  assert.equal(typeof qrSvgMod.renderQrCodeSvgDataUrl, "function");
 
   // Ensure emitted .d.ts files never require `@types/electron` or `electron` at compile time.
   for (const dts of [
@@ -1205,6 +1255,12 @@ test("package exports, zero runtime deps, and self-contained .d.ts declarations"
     "dist/bridge-types.d.ts",
     "dist/secure-session-store.d.ts",
     "dist/electron-types.d.ts",
+    "dist/http-client.d.ts",
+    "dist/qr-auth.d.ts",
+    "dist/qr-svg.d.ts",
+    "dist/totp-mfa.d.ts",
+    "dist/desktop-sessions.d.ts",
+    "dist/desktop-auth-ui.d.ts",
     "dist/main.d.ts",
   ]) {
     const text = readFileSync(resolve(repoRoot, dts), "utf8");
@@ -1432,6 +1488,7 @@ test("HANDOFF-002 Desktop-Lite IPC: password login -> mfa_required -> totpVerify
   try {
     const mockElectron = createMockElectron({ userDataDir: tmpDir, encryptionAvailable: true });
     let capturedTotpAuth = null;
+    let capturedMfaBodyToken = null;
 
     const fetchImpl = async (url, init = {}) => {
       const parsed = new URL(String(url));
@@ -1448,6 +1505,7 @@ test("HANDOFF-002 Desktop-Lite IPC: password login -> mfa_required -> totpVerify
       if (parsed.pathname === "/api/v1/auth/mfa/totp/verify") {
         capturedTotpAuth = init.headers?.Authorization;
         const body = JSON.parse(String(init.body));
+        capturedMfaBodyToken = body.mfa_challenge_token;
         assert.equal(body.code, "123456");
         return new Response(
           JSON.stringify({
@@ -1498,7 +1556,8 @@ test("HANDOFF-002 Desktop-Lite IPC: password login -> mfa_required -> totpVerify
     const totpRes = await invoke(DESKTOP_LITE_IPC_CHANNELS.AUTH_TOTP_VERIFY, trustedEvent, {
       code: "123456",
     });
-    assert.equal(capturedTotpAuth, "Bearer mfa_secret_challenge_tok_12345");
+    assert.equal(capturedTotpAuth, undefined);
+    assert.equal(capturedMfaBodyToken, "mfa_secret_challenge_tok_12345");
     assert.equal(totpRes.verified, true);
     assert.equal(totpRes.authenticated, true);
     assert.equal(totpRes.session?.authenticated, true);

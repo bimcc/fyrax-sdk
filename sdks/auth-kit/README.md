@@ -4,6 +4,7 @@ Official ADR-011 / ADR-016 Hosted OIDC PKCE + `embed-ticket` Dual-Mode Auth Kit,
 
 - **Zero runtime dependencies** (`"dependencies": {}`)
 - **Zero password inputs in business apps**: Standalone mode redirects via OIDC Authorization Code + PKCE (`S256`) with optional `provider` & `login_hint`; Embedded mode exchanges 30-second one-shot `embed-ticket` through your backend BFF over strict-origin `fyra.mfe.v1` (wildcard `"*"` forbidden).
+- **ADR-017 Zero-Jargon Error Governance**: Exports `localizeAuthKitError`, `sanitizeAuthKitDisplayError`, and `formatAuthRoleLabel` so end-user sign-in cards, guards, and menus never expose raw `OIDC`/`PKCE`/`HTTP 4xx/5xx`/`snake_case` codes.
 - **Multi-entry exports**:
   - `@fyraopen/auth-kit` — Vue 3 composable (`provideFyraAuth`, `useFyraAuth`) & components (`<FyraAuthGuard>`, `<FyraSignInButton>`, `<FyraSignInCard>`, `<FyraUserMenu>`)
   - `@fyraopen/auth-kit/core` — Framework-agnostic zero-Vue headless auth kit (`createFyraAuthKit`)

@@ -227,13 +227,14 @@ export const AUTH_KIT_I18N = {
     signInPassword: '账号密码登录',
     signInQr: '扫码登录',
     cardTitle: '登录到应用',
-    cardSubtitle: '通过 FyraBase 统一身份认证安全接入',
-    cardFooter: '由 FyraBase OIDC PKCE 提供单点登录保障，本应用不触碰用户密码',
+    cardSubtitle: '使用 Fyra 统一账号安全登录',
+    cardFooter: '由统一安全登录中心提供保护，本应用不会获取或保存您的密码',
+    signInCardAriaLabel: 'Fyra 统一登录',
     orContinueWith: '或选择快捷登录方式',
-    loadingSession: '正在校验统一身份会话...',
+    loadingSession: '正在确认您的登录状态...',
     forbiddenTitle: '无权访问当前页面',
-    forbiddenDesc: '您的账号缺少访问此模块所需的角色或权限，请联系租户管理员。',
-    errorTitle: '身份认证遇到问题',
+    forbiddenDesc: '您当前的账号暂无权限访问此页面。请切换其他账号，或联系管理员为您开通权限。',
+    errorTitle: '登录遇到了一点问题',
     retrySignIn: '重新登录',
     myAppsAndOrders: '我的应用与订单',
     accountAndSecurity: '账号与安全',
@@ -256,13 +257,14 @@ export const AUTH_KIT_I18N = {
     signInPassword: 'Sign in with Password',
     signInQr: 'Sign in with QR Code',
     cardTitle: 'Sign in to continue',
-    cardSubtitle: 'Secured by FyraBase Unified Single Sign-On',
-    cardFooter: 'Protected by FyraBase OIDC PKCE — passwords are never handled by this app',
+    cardSubtitle: 'Sign in securely with your Fyra account',
+    cardFooter: 'Protected by Fyra unified sign-in — this app never sees or stores your password',
+    signInCardAriaLabel: 'Fyra Sign-In',
     orContinueWith: 'Or continue with',
-    loadingSession: 'Verifying unified identity session...',
+    loadingSession: 'Checking your sign-in status...',
     forbiddenTitle: 'Access Restricted',
-    forbiddenDesc: 'Your account does not have the required roles or permissions for this page.',
-    errorTitle: 'Authentication Error',
+    forbiddenDesc: 'Your account does not have access to this page. Please switch accounts or ask your administrator for permission.',
+    errorTitle: 'Unable to Sign In',
     retrySignIn: 'Try Again',
     myAppsAndOrders: 'My Apps & Orders',
     accountAndSecurity: 'Account & Security',
@@ -277,6 +279,220 @@ export const AUTH_KIT_I18N = {
     memberFallback: 'Member',
   },
 } as const;
+
+const KNOWN_ROLE_LABELS: Readonly<Record<string, Readonly<{ zh: string; en: string }>>> = {
+  platform_admin: { zh: '平台管理员', en: 'Platform Admin' },
+  tenant_admin: { zh: '组织管理员', en: 'Organization Admin' },
+  super_admin: { zh: '超级管理员', en: 'Super Admin' },
+  system_admin: { zh: '系统管理员', en: 'System Admin' },
+  admin: { zh: '管理员', en: 'Admin' },
+  owner: { zh: '负责人', en: 'Owner' },
+  member: { zh: '成员', en: 'Member' },
+  viewer: { zh: '只读成员', en: 'Viewer' },
+  guest: { zh: '访客', en: 'Guest' },
+};
+
+export function formatAuthRoleLabel(
+  role?: string | null,
+  locale: FyraAuthLocale | string = 'zh-CN',
+): string {
+  const raw = String(role ?? '').trim();
+  if (!raw) return '';
+  const loc = normalizeAuthLocale(locale);
+  const key = raw.toLowerCase();
+  const known = KNOWN_ROLE_LABELS[key];
+  if (known) {
+    return loc === 'en-US' ? known.en : known.zh;
+  }
+  // Avoid leaking raw snake_case role identifiers when no localized label is supplied
+  if (/^[a-z0-9]+(?:_[a-z0-9]+)+$/i.test(raw)) {
+    return loc === 'en-US'
+      ? raw
+          .split('_')
+          .map((w) => (w ? w[0].toUpperCase() + w.slice(1).toLowerCase() : ''))
+          .join(' ')
+      : AUTH_KIT_I18N['zh-CN'].memberFallback;
+  }
+  return raw;
+}
+
+const AUTH_KIT_JARGON_RE =
+  /\boidc\b|\bpkce\b|\bs256\b|\bidp\b|\btotp\b|code_challenge|code_verifier|redirect_uri|embed[-_]?ticket|租户上下文|租户域|\bhttp\s*[45]\d{2}\b|\bhttp\s*\d{3}\b|allowedHostOrigins|exchangeEmbedTicket|failed to fetch|networkerror|typeerror:|adr-\d+|\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/i;
+
+/**
+ * ADR-017 Human-Centered Auth Error Localizer for business applications:
+ * Ensures end users see warm, actionable zh-CN / en-US copy with ZERO developer jargon.
+ */
+export function localizeAuthKitError(
+  rawError: unknown,
+  locale: FyraAuthLocale | string = 'zh-CN',
+): string {
+  const loc = normalizeAuthLocale(locale);
+  let code = '';
+  let message = '';
+  let status: number | undefined;
+
+  if (typeof rawError === 'string') {
+    const trimmed = rawError.trim();
+    message = trimmed;
+    if (/^[a-z0-9][a-z0-9_.:-]*$/i.test(trimmed)) {
+      code = trimmed.toLowerCase();
+    }
+  } else if (rawError && typeof rawError === 'object') {
+    const obj = rawError as Record<string, unknown>;
+    const details =
+      obj.details && typeof obj.details === 'object'
+        ? (obj.details as Record<string, unknown>)
+        : undefined;
+    code = String(
+      (typeof obj.code === 'string' && obj.code.trim()) ||
+        (typeof obj.error === 'string' && obj.error.trim()) ||
+        (typeof details?.code === 'string' && details.code.trim()) ||
+        '',
+    ).toLowerCase();
+    message = String(
+      (typeof obj.message === 'string' && obj.message.trim()) ||
+        (typeof obj.error_description === 'string' && obj.error_description.trim()) ||
+        '',
+    );
+    if (typeof obj.status === 'number' && Number.isFinite(obj.status)) {
+      status = obj.status;
+    } else if (typeof obj.statusCode === 'number' && Number.isFinite(obj.statusCode)) {
+      status = obj.statusCode;
+    }
+  }
+
+  if (status === undefined) {
+    const m = `${code} ${message}`.match(/\b(?:http[_-]?|status(?:\s+code)?\s*[:=]?\s*)(\d{3})\b/i);
+    if (m) status = Number(m[1]);
+  }
+
+  const combined = `${code} ${message}`.trim();
+
+  // Platform-only accounts
+  if (
+    /platform[-_\s]?only|platform[-_\s]?admin[-_\s]?only|platform[-_\s]?account.*(?:tenant|workspace|denied|forbidden|not allowed)|仅(?:限)?平台|平台(?:专用|管理)?账号/i.test(
+      combined,
+    )
+  ) {
+    return loc === 'en-US'
+      ? 'This is a platform administrator account and cannot sign in to this workspace directly. Please switch to a member account or use the admin portal.'
+      : '该账号为平台管理账号，暂不支持直接登录当前工作台。请切换到成员账号登录，或前往平台管理入口使用。';
+  }
+
+  // Tenant / org context issues
+  if (
+    /租户上下文|租户域|tenant[\s_-]*(?:context|domain|scope)|no[\s_-]*tenant|user_not_in_tenant/i.test(
+      combined,
+    )
+  ) {
+    return loc === 'en-US'
+      ? 'Your account is not linked to an active organization for this app. Please check your account or ask an administrator for access.'
+      : '当前账号尚未加入对应组织，暂时无法进入该应用。请切换账号，或联系管理员为您开通访问权限。';
+  }
+
+  // User cancelled
+  if (/wecom_cancelled|feishu_cancelled|login_cancelled|user_cancelled|\bcancell?ed\b/i.test(combined)) {
+    return loc === 'en-US'
+      ? 'Sign-in was cancelled. Click below whenever you are ready to try again.'
+      : '您已取消本次登录，如需继续请点击下方按钮重新登录。';
+  }
+
+  // Permission / access denied
+  if (/access_denied|forbidden|permission_denied|insufficient_scope/i.test(combined) || status === 403) {
+    return loc === 'en-US'
+      ? 'Your account does not have permission to access this app. Please switch accounts or contact your administrator.'
+      : '您的账号暂无权限访问当前应用，请更换账号或联系管理员为您开通权限。';
+  }
+
+  // Embedded host / integration setup issues
+  if (/exchangeembedticket|allowedhostorigins/i.test(combined)) {
+    return loc === 'en-US'
+      ? 'Sign-in could not be initialized in this window. Please refresh the page or contact your administrator.'
+      : '当前页面的快捷登录未能正常初始化，请刷新页面重试或联系管理员。';
+  }
+
+  // Embed ticket expired / invalid
+  if (/embed[-_\s]?ticket/i.test(combined)) {
+    return loc === 'en-US'
+      ? 'Your quick sign-in pass has expired. Please refresh the page or click sign in again.'
+      : '快捷登录凭证已过期或失效，请刷新页面或点击下方按钮重新登录。';
+  }
+
+  // Callback state / PKCE / OIDC / authorization code expired or mismatch
+  if (
+    /state[\s_-]*mismatch|invalid_state|invalid_grant|missing authorization code|code_challenge|code_verifier|\boidc\b|\bpkce\b|redirect_uri/i.test(
+      combined,
+    )
+  ) {
+    return loc === 'en-US'
+      ? 'This sign-in request has expired or is no longer valid. Please click below to sign in again.'
+      : '本次登录请求已失效或过期，请点击下方按钮重新登录。';
+  }
+
+  // Session expired / invalid session
+  if (
+    /session_expired|unauthorized|unauthenticated|token_expired|invalid_token|valid session/i.test(
+      combined,
+    ) ||
+    status === 401
+  ) {
+    return loc === 'en-US'
+      ? 'Your sign-in session has expired. Please sign in again to continue.'
+      : '您的登录状态已过期，请重新登录以继续使用。';
+  }
+
+  // Rate limited
+  if (/rate_limited|too_many_requests|throttl/i.test(combined) || status === 429) {
+    return loc === 'en-US'
+      ? 'Too many sign-in attempts in a short time. Please wait a moment and try again.'
+      : '操作过于频繁，请稍候片刻后再试。';
+  }
+
+  // Network / timeout
+  if (
+    /failed to fetch|networkerror|network request failed|load failed|err_network|econnrefused|econnreset|enotfound|etimedout|timed?[\s_-]*out|abort/i.test(
+      combined,
+    )
+  ) {
+    return loc === 'en-US'
+      ? 'Unable to connect to the sign-in service. Please check your internet connection and try again.'
+      : '网络连接异常，暂时无法连接登录服务。请检查网络设置后重试。';
+  }
+
+  // Server 5xx
+  if (
+    /service_unavailable|internal_error|internal_server_error|bad_gateway|gateway_timeout/i.test(
+      combined,
+    ) ||
+    (typeof status === 'number' && status >= 500)
+  ) {
+    return loc === 'en-US'
+      ? 'The sign-in service is temporarily busy. Please try again in a moment, or contact your administrator.'
+      : '登录服务暂时繁忙，请稍候片刻再试；如持续异常请联系管理员。';
+  }
+
+  return loc === 'en-US'
+    ? 'Sign-in could not be completed. Please try again, or contact your administrator if the issue persists.'
+    : '暂时无法完成登录，请点击下方按钮重试；如问题持续存在，请联系管理员。';
+}
+
+/**
+ * Sanitizes an error string before rendering in UI: any raw developer jargon,
+ * HTTP status code, or backend snake_case code is mapped through `localizeAuthKitError`.
+ */
+export function sanitizeAuthKitDisplayError(
+  raw: string | null | undefined,
+  locale: FyraAuthLocale | string = 'zh-CN',
+): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (AUTH_KIT_JARGON_RE.test(trimmed)) {
+    return localizeAuthKitError(trimmed, locale);
+  }
+  return trimmed;
+}
 
 export function normalizeAuthLocale(raw?: string | null): FyraAuthLocale {
   if (!raw) return 'zh-CN';
@@ -576,6 +792,7 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
 
   let bridge: FyraEmbedBridgeHandle | null = null;
   let lastConsumedTicket: string | null = null;
+  let lastRawError: unknown | null = null;
   let destroyed = false;
   const listeners = new Set<(next: FyraAuthState) => void>();
 
@@ -610,6 +827,7 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
   const setSession = (sessionOrUser: FyraAuthSession | FyraAuthUser | null) => {
     const normalized = normalizeSessionResult(sessionOrUser, mode);
     if (normalized) {
+      lastRawError = null;
       patchState({
         status: 'authenticated',
         authenticated: true,
@@ -636,9 +854,11 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
       return state.session;
     }
     if (!options.exchangeEmbedTicket) {
+      const rawErr = 'exchangeEmbedTicket callback is required in embedded mode.';
+      lastRawError = rawErr;
       patchState({
         status: 'error',
-        error: 'exchangeEmbedTicket callback is required in embedded mode.',
+        error: localizeAuthKitError(rawErr, state.locale),
       });
       return null;
     }
@@ -649,13 +869,13 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
       setSession(normalized);
       return normalized;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      lastRawError = err;
       patchState({
         status: 'error',
         authenticated: false,
         user: null,
         session: null,
-        error: message,
+        error: localizeAuthKitError(err, state.locale),
       });
       return null;
     }
@@ -779,21 +999,37 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
     clearStoredPkce();
 
     if (errorCode) {
-      const message = errorDescription || errorCode;
-      patchState({ status: 'error', authenticated: false, user: null, session: null, error: message });
-      throw new Error(`OIDC callback error: ${message}`);
+      const rawMessage = errorDescription || errorCode;
+      lastRawError = { code: errorCode, message: rawMessage };
+      patchState({
+        status: 'error',
+        authenticated: false,
+        user: null,
+        session: null,
+        error: localizeAuthKitError(lastRawError, state.locale),
+      });
+      throw new Error(`OIDC callback error: ${rawMessage}`);
     }
     if (!code) {
       const message = 'Missing authorization code in OIDC callback URL.';
-      patchState({ status: 'error', error: message });
+      lastRawError = message;
+      patchState({ status: 'error', error: localizeAuthKitError(message, state.locale) });
       throw new Error(message);
     }
     if (!stored || !returnedState || stored.state !== returnedState) {
       const message = 'OIDC state mismatch or missing PKCE transaction.';
-      patchState({ status: 'error', authenticated: false, user: null, session: null, error: message });
+      lastRawError = 'state_mismatch';
+      patchState({
+        status: 'error',
+        authenticated: false,
+        user: null,
+        session: null,
+        error: localizeAuthKitError('state_mismatch', state.locale),
+      });
       throw new Error(message);
     }
 
+    lastRawError = null;
     patchState({ status: 'initializing', error: null });
     try {
       let session: FyraAuthSession | null = null;
@@ -820,13 +1056,13 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
       setSession(session);
       return { session, ...(stored.returnTo ? { returnTo: stored.returnTo } : {}) };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      lastRawError = err;
       patchState({
         status: 'error',
         authenticated: false,
         user: null,
         session: null,
-        error: message,
+        error: localizeAuthKitError(err, state.locale),
       });
       throw err;
     }
@@ -862,13 +1098,13 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
       }
       return state.session;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      lastRawError = err;
       patchState({
         status: 'unauthenticated',
         authenticated: false,
         user: null,
         session: null,
-        error: message,
+        error: localizeAuthKitError(err, state.locale),
       });
       return null;
     }
@@ -877,6 +1113,7 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
   const signOut = async (): Promise<void> => {
     clearStoredPkce();
     lastConsumedTicket = null;
+    lastRawError = null;
     try {
       await options.onSignOut?.();
     } finally {
@@ -907,11 +1144,17 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
 
   const setLocale = (locale: FyraAuthLocale) => {
     const normalized = normalizeAuthLocale(locale);
-    patchState({ locale: normalized });
+    patchState({
+      locale: normalized,
+      ...(state.error && lastRawError !== null
+        ? { error: localizeAuthKitError(lastRawError, normalized) }
+        : {}),
+    });
   };
 
   const init = async (): Promise<FyraAuthState> => {
     if (destroyed) return { ...state };
+    lastRawError = null;
     patchState({ status: 'initializing', error: null });
 
     if (mode === 'embedded') {
@@ -921,7 +1164,8 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
       if (allowedHostOrigins.length === 0) {
         const errMsg =
           'Embedded mode requires at least one valid origin in allowedHostOrigins (wildcard "*" is forbidden).';
-        patchState({ status: 'error', error: errMsg });
+        lastRawError = errMsg;
+        patchState({ status: 'error', error: localizeAuthKitError(errMsg, state.locale) });
         throw new Error(errMsg);
       }
 
@@ -983,9 +1227,10 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
           const existing = await options.fetchSession();
           setSession(existing);
         } catch (err) {
+          lastRawError = err;
           patchState({
             status: 'unauthenticated',
-            error: err instanceof Error ? err.message : String(err),
+            error: localizeAuthKitError(err, state.locale),
           });
         }
       } else if (!state.authenticated && state.status === 'initializing') {
@@ -1013,12 +1258,13 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
         const existing = await options.fetchSession();
         setSession(existing);
       } catch (err) {
+        lastRawError = err;
         patchState({
           status: 'unauthenticated',
           authenticated: false,
           user: null,
           session: null,
-          error: err instanceof Error ? err.message : String(err),
+          error: localizeAuthKitError(err, state.locale),
         });
       }
     } else {

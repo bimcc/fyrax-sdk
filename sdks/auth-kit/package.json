@@ -1,6 +1,6 @@
 {
   "name": "@fyraopen/auth-kit",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT",
   "type": "module",
   "description": "FyraX Hosted OIDC PKCE & embed-ticket Dual-Mode Auth Kit, Vue 3 Components (<FyraAuthGuard>, <FyraSignInButton>, <FyraSignInCard>, <FyraUserMenu>), Shadow DOM Web Components, and Standalone IIFE",

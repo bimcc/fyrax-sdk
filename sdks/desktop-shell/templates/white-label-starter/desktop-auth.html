@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{BRAND_NAME}} — 安全登录与设备管理</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg-start: #f4f7fb;
+    --bg-end: #e9eff8;
+    --card-bg: #ffffff;
+    --card-border: rgba(15, 23, 42, 0.08);
+    --card-shadow: 0 18px 48px rgba(15, 23, 42, 0.09);
+    --surface-subtle: #f8fafc;
+    --surface-hover: #f1f5f9;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --border-subtle: rgba(15, 23, 42, 0.1);
+    --confirm-bg: rgba(16, 185, 129, 0.1);
+    --confirm-border: rgba(16, 185, 129, 0.35);
+    --confirm-text: #047857;
+    --error-bg: rgba(239, 68, 68, 0.08);
+    --error-border: rgba(239, 68, 68, 0.28);
+    --error-text: #b91c1c;
+    --qr-badge-bg: rgba(15, 23, 42, 0.84);
+    --qr-badge-text: #f8fafc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg-start: #09111f;
+      --bg-end: #111c34;
+      --card-bg: rgba(15, 23, 42, 0.94);
+      --card-border: rgba(148, 163, 184, 0.18);
+      --card-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+      --surface-subtle: rgba(30, 41, 59, 0.72);
+      --surface-hover: rgba(51, 65, 85, 0.85);
+      --text-primary: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --border-subtle: rgba(148, 163, 184, 0.2);
+      --confirm-bg: rgba(16, 185, 129, 0.16);
+      --confirm-border: rgba(52, 211, 153, 0.42);
+      --confirm-text: #6ee7b7;
+      --error-bg: rgba(239, 68, 68, 0.16);
+      --error-border: rgba(248, 113, 113, 0.36);
+      --error-text: #fecaca;
+      --qr-badge-bg: rgba(15, 23, 42, 0.9);
+      --qr-badge-text: #f8fafc;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    padding: 28px 20px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: linear-gradient(150deg, var(--bg-start) 0%, var(--bg-end) 100%);
+    color: var(--text-primary);
+  }
+  .layout {
+    max-width: 880px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+  .card {
+    padding: 24px;
+    border-radius: 18px;
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    box-shadow: var(--card-shadow);
+  }
+  h1, h2 { margin: 0 0 6px; color: var(--text-primary); }
+  h1 { font-size: 20px; }
+  h2 { font-size: 16px; }
+  .muted { margin: 0 0 16px; font-size: 13px; color: var(--text-muted); line-height: 1.5; }
+  .btn {
+    width: 100%;
+    padding: 11px 14px;
+    border: 0;
+    border-radius: 11px;
+    background: var(--accent);
+    color: #ffffff;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn:hover { background: var(--accent-hover); }
+  .btn:disabled { opacity: 0.65; cursor: wait; }
+  .btn.secondary {
+    background: var(--surface-subtle);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-subtle);
+    margin-top: 10px;
+  }
+  .btn.secondary:hover { background: var(--surface-hover); color: var(--text-primary); }
+  .btn.danger { width: auto; background: #dc2626; padding: 6px 12px; font-size: 12px; border-radius: 8px; }
+  .channels {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .channel-btn {
+    padding: 8px 6px;
+    border-radius: 10px;
+    border: 1px solid var(--border-subtle);
+    background: var(--surface-subtle);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .channel-btn:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+    border-color: var(--accent);
+  }
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 18px 0 14px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .divider::before,
+  .divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--border-subtle);
+  }
+  .qr-box {
+    padding: 14px;
+    border-radius: 14px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+    text-align: center;
+  }
+  .qr-stage {
+    position: relative;
+    width: 184px;
+    height: 184px;
+    margin: 0 auto 12px;
+    padding: 8px;
+    border-radius: 12px;
+    background: #ffffff;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+  .qr-img { width: 100%; height: 100%; display: block; image-rendering: crisp-edges; }
+  .qr-img.hidden { display: none; }
+  .qr-placeholder { font-size: 12px; color: #64748b; }
+  .qr-overlay {
+    display: none;
+    position: absolute;
+    inset: 0;
+    background: rgba(255, 255, 255, 0.92);
+    color: #0f172a;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .qr-overlay.visible { display: flex; }
+  .qr-overlay-btn {
+    border: 0;
+    border-radius: 8px;
+    padding: 6px 12px;
+    background: #2563eb;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .qr-corner-bar {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--qr-badge-bg);
+    color: var(--qr-badge-text);
+    font-size: 11px;
+  }
+  .qr-refresh-inline {
+    border: 0;
+    background: transparent;
+    color: #93c5fd;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 0;
+    cursor: pointer;
+  }
+  .confirm-box {
+    display: none;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--confirm-bg);
+    border: 1px solid var(--confirm-border);
+    margin-bottom: 10px;
+  }
+  .confirm-box.visible { display: block; }
+  .confirm-label { font-size: 11px; color: var(--confirm-text); }
+  .confirm-digits {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 32px;
+    font-weight: 800;
+    color: var(--confirm-text);
+    letter-spacing: 0.22em;
+  }
+  .pairing-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--card-bg);
+    border: 1px solid var(--border-subtle);
+    margin-bottom: 8px;
+  }
+  .pairing-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+  }
+  .copy-btn {
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 4px 10px;
+    background: var(--surface-subtle);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .device-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-subtle);
+    margin-bottom: 8px;
+  }
+  .device-meta { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+  .error {
+    display: none;
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--error-bg);
+    border: 1px solid var(--error-border);
+    color: var(--error-text);
+    font-size: 12px;
+  }
+  .error.visible { display: block; }
+</style>
+</head>
+<body>
+  <div class="layout">
+    <section class="card">
+      <h1>{{BRAND_NAME}}</h1>
+      <p class="muted">安全登录 · 系统凭据保险箱加密保护</p>
+
+      <button id="browser-signin-btn" class="btn" type="button">打开浏览器安全登录</button>
+      <div class="channels">
+        <button id="quick-wecom" class="channel-btn" type="button" data-provider="wecom">企业微信</button>
+        <button id="quick-wechat" class="channel-btn" type="button" data-provider="wechat">微信扫码</button>
+        <button id="quick-sms" class="channel-btn" type="button" data-tab="sms">短信登录</button>
+      </div>
+
+      <div class="divider">手机扫码直登</div>
+
+      <div class="qr-box">
+        <div class="qr-stage">
+          <img id="qr-svg-img" class="qr-img hidden" alt="手机扫码登录二维码" />
+          <div id="qr-placeholder" class="qr-placeholder">正在准备登录二维码...</div>
+          <div id="qr-overlay" class="qr-overlay">
+            <span id="qr-overlay-text">二维码已失效</span>
+            <button id="qr-overlay-refresh" class="qr-overlay-btn" type="button">刷新二维码</button>
+          </div>
+          <div class="qr-corner-bar">
+            <span id="qr-countdown">120s</span>
+            <button id="qr-refresh" class="qr-refresh-inline" type="button">刷新</button>
+          </div>
+        </div>
+
+        <div id="qr-confirm" class="confirm-box">
+          <div class="confirm-label">防钓鱼确认数字（请在手机端核对一致）</div>
+          <div id="qr-confirm-digits" class="confirm-digits">--</div>
+        </div>
+
+        <div class="pairing-row">
+          <div>
+            <span style="font-size:11px;color:var(--text-muted);margin-right:8px;">8 位配对码</span>
+            <span id="qr-code" class="pairing-code">---- ----</span>
+          </div>
+          <button id="qr-copy" class="copy-btn" type="button">复制</button>
+        </div>
+
+        <p id="qr-status" class="muted" style="margin:0;">请使用手机端扫码，或输入 8 位配对码确认登录</p>
+      </div>
+
+      <div id="auth-error" class="error" role="alert"></div>
+    </section>
+
+    <section class="card">
+      <h2>在线设备管理（电脑 / 网页 / 手机同步）</h2>
+      <p id="session-info" class="muted">登录后可查看并一键下线其他在线设备</p>
+      <div id="device-list"></div>
+      <button id="refresh-devices" class="btn secondary" type="button">刷新在线设备</button>
+    </section>
+  </div>
+
+<script>
+(() => {
+  const START_URL = {{START_URL_JSON}};
+  const bridge = window.fyraDesktop;
+  const browserSignInBtn = document.getElementById("browser-signin-btn");
+  const quickWecom = document.getElementById("quick-wecom");
+  const quickWechat = document.getElementById("quick-wechat");
+  const quickSms = document.getElementById("quick-sms");
+  const qrImg = document.getElementById("qr-svg-img");
+  const qrPlaceholder = document.getElementById("qr-placeholder");
+  const qrOverlay = document.getElementById("qr-overlay");
+  const qrOverlayText = document.getElementById("qr-overlay-text");
+  const qrCountdown = document.getElementById("qr-countdown");
+  const qrCodeEl = document.getElementById("qr-code");
+  const qrCopyBtn = document.getElementById("qr-copy");
+  const qrStatusEl = document.getElementById("qr-status");
+  const qrConfirmEl = document.getElementById("qr-confirm");
+  const qrConfirmDigitsEl = document.getElementById("qr-confirm-digits");
+  const errorEl = document.getElementById("auth-error");
+  const deviceListEl = document.getElementById("device-list");
+  const sessionInfoEl = document.getElementById("session-info");
+
+  let activeQrId = null;
+  let activePairingCode = "";
+  let countdownTimer = null;
+
+  function toFriendlyError(err) {
+    const raw = err && typeof err.message === "string" ? err.message : (typeof err === "string" ? err : "");
+    const lower = raw.toLowerCase();
+    if (/captcha_required|人机验证/.test(lower) || /人机验证/.test(raw)) {
+      return "需要完成安全验证，请点击「打开浏览器安全登录」继续。";
+    }
+    if (/timed?\s*out|timeout|超时/.test(lower) || /超时/.test(raw)) {
+      return "等待登录超时，请重新点击登录按钮。";
+    }
+    if (/window was closed|cancel|cancelled|canceled|取消/.test(lower) || /取消/.test(raw)) {
+      return "本次登录已取消，您可以随时重新发起登录。";
+    }
+    if (/expired|410|已过期/.test(lower) || /已过期/.test(raw)) {
+      return "二维码已过期，请点击刷新获取新二维码。";
+    }
+    if (/econnrefused|enotfound|network|fetch failed|offline/.test(lower)) {
+      return "暂时无法连接到登录服务，请检查网络或代理设置后重试。";
+    }
+    return "登录暂时未完成，请稍后重试。";
+  }
+
+  function showError(msg) {
+    if (!msg) {
+      errorEl.textContent = "";
+      errorEl.classList.remove("visible");
+      return;
+    }
+    errorEl.textContent = msg;
+    errorEl.classList.add("visible");
+  }
+
+  function stopCountdown() {
+    if (countdownTimer) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+    }
+  }
+
+  function startCountdown(expiresAtIso) {
+    stopCountdown();
+    const expiresAt = Date.parse(expiresAtIso) || (Date.now() + 120000);
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+      qrCountdown.textContent = remaining > 0 ? (remaining + "s") : "已过期";
+      if (remaining === 0) {
+        stopCountdown();
+        qrOverlayText.textContent = "二维码已过期";
+        qrOverlay.classList.add("visible");
+      }
+    };
+    tick();
+    countdownTimer = setInterval(tick, 1000);
+  }
+
+  async function startQr() {
+    showError("");
+    qrOverlay.classList.remove("visible");
+    qrConfirmEl.classList.remove("visible");
+    if (!bridge || !bridge.auth || !bridge.auth.startQrLogin) {
+      showError("请在桌面客户端内打开此页面。");
+      return;
+    }
+    qrStatusEl.textContent = "正在准备登录二维码...";
+    try {
+      const challenge = await bridge.auth.startQrLogin({ autoPoll: true });
+      activeQrId = challenge.challengeId;
+      activePairingCode = challenge.userCode || "";
+      const svgDataUrl =
+        challenge.qrSvgDataUrl && challenge.qrSvgDataUrl.startsWith("data:image/svg+xml;")
+          ? challenge.qrSvgDataUrl
+          : challenge.qrSvg && challenge.qrSvg.trim().startsWith("<svg")
+            ? "data:image/svg+xml;charset=utf-8," + encodeURIComponent(challenge.qrSvg)
+            : "";
+      if (svgDataUrl) {
+        qrImg.src = svgDataUrl;
+        qrImg.classList.remove("hidden");
+        qrPlaceholder.style.display = "none";
+      } else {
+        qrImg.classList.add("hidden");
+        qrPlaceholder.style.display = "block";
+        qrPlaceholder.textContent = "请使用下方 8 位配对码完成登录";
+      }
+      qrCodeEl.textContent = activePairingCode || "---- ----";
+      qrStatusEl.textContent = "请使用手机端扫码，或输入 8 位配对码确认登录";
+      startCountdown(challenge.expiresAt);
+    } catch (err) {
+      qrOverlayText.textContent = "二维码加载失败";
+      qrOverlay.classList.add("visible");
+      showError(toFriendlyError(err));
+    }
+  }
+
+  async function launchBrowser(opts) {
+    showError("");
+    if (!bridge || !bridge.auth || !bridge.auth.signInPkce) {
+      showError("请在桌面客户端内打开此页面。");
+      return;
+    }
+    browserSignInBtn.disabled = true;
+    try {
+      const snap = await bridge.auth.signInPkce(opts || {});
+      if (snap && snap.authenticated) {
+        await refreshDevices();
+        window.location.href = START_URL;
+      }
+    } catch (err) {
+      showError(toFriendlyError(err));
+    } finally {
+      browserSignInBtn.disabled = false;
+    }
+  }
+
+  async function refreshDevices() {
+    if (!bridge || !bridge.auth) return;
+    try {
+      const snap = await bridge.auth.getSession();
+      const modeLabel = snap.storageMode === "os-encrypted" ? "系统凭据保险箱加密" : "仅内存保护";
+      sessionInfoEl.textContent = snap.authenticated
+        ? ("已登录：" + (snap.user ? snap.user.username : "-") + " · " + modeLabel)
+        : ("未登录 · " + modeLabel);
+      if (!snap.authenticated) {
+        deviceListEl.textContent = "请先登录以查看共享在线设备。";
+        return;
+      }
+      const res = await bridge.auth.listDesktopSessions();
+      deviceListEl.textContent = "";
+      for (const item of res.items || []) {
+        const row = document.createElement("div");
+        row.className = "device-row";
+        const info = document.createElement("div");
+        const title = document.createElement("div");
+        title.textContent = item.deviceName + (item.isCurrent ? "（当前设备）" : "");
+        const meta = document.createElement("div");
+        meta.className = "device-meta";
+        meta.textContent = [item.clientType || item.clientId, item.ipAddress, item.location]
+          .filter(Boolean)
+          .join(" · ");
+        info.appendChild(title);
+        info.appendChild(meta);
+        const btn = document.createElement("button");
+        btn.className = "btn danger";
+        btn.type = "button";
+        btn.textContent = item.isCurrent ? "退出本机" : "下线设备";
+        btn.addEventListener("click", async () => {
+          await bridge.auth.revokeDesktopSession(item.sessionId);
+          await refreshDevices();
+        });
+        row.appendChild(info);
+        row.appendChild(btn);
+        deviceListEl.appendChild(row);
+      }
+    } catch {
+      deviceListEl.textContent = "暂时无法获取设备列表，请稍后重试。";
+    }
+  }
+
+  browserSignInBtn.addEventListener("click", () => void launchBrowser({}));
+  quickWecom.addEventListener("click", () => void launchBrowser({ provider: "wecom" }));
+  quickWechat.addEventListener("click", () => void launchBrowser({ provider: "wechat" }));
+  quickSms.addEventListener("click", () => void launchBrowser({ tab: "sms" }));
+  document.getElementById("qr-refresh").addEventListener("click", () => void startQr());
+  document.getElementById("qr-overlay-refresh").addEventListener("click", () => void startQr());
+  document.getElementById("refresh-devices").addEventListener("click", () => void refreshDevices());
+  qrCopyBtn.addEventListener("click", async () => {
+    if (!activePairingCode) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(activePairingCode);
+      }
+      qrCopyBtn.textContent = "已复制";
+      setTimeout(() => { qrCopyBtn.textContent = "复制"; }, 2000);
+    } catch {}
+  });
+
+  if (bridge && bridge.auth && bridge.auth.onQrStatusChange) {
+    bridge.auth.onQrStatusChange((ev) => {
+      if (activeQrId && ev.challengeId !== activeQrId) return;
+      if (ev.status === "scanned") {
+        qrStatusEl.textContent = "手机已扫码，请在手机端核对确认数字并点击确认";
+        if (ev.confirmCode) {
+          qrConfirmDigitsEl.textContent = ev.confirmCode;
+          qrConfirmEl.classList.add("visible");
+        }
+      } else if (ev.status === "exchanged") {
+        stopCountdown();
+        qrStatusEl.textContent = "扫码登录成功，正在进入工作台...";
+        void refreshDevices();
+        window.location.href = START_URL;
+      } else if (ev.status === "rejected" || ev.status === "expired") {
+        stopCountdown();
+        qrConfirmEl.classList.remove("visible");
+        qrOverlayText.textContent = ev.status === "rejected" ? "手机端已取消登录" : "二维码已过期";
+        qrOverlay.classList.add("visible");
+        qrStatusEl.textContent = ev.status === "rejected" ? "手机端已取消，请刷新重试" : "二维码已过期，请刷新重试";
+      }
+    });
+  }
+
+  void startQr();
+  void refreshDevices();
+})();
+</script>
+</body>
+</html>

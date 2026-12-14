@@ -14,7 +14,7 @@ const { DesktopLiteConfigError, loadConfigFromFile, validateDesktopLiteConfig } 
 );
 
 function printUsage() {
-  console.log(`@fyraopen/desktop-shell v${pkgJson.version} — FyraX-Desktop-Lite Lightweight PC Desktop Shell CLI
+  console.log(`${pkgJson.name} v${pkgJson.version} — Lightweight PC Desktop Shell CLI
 
 Usage:
   fyrax-desktop-lite validate [--config <path>]
@@ -171,6 +171,7 @@ function cmdValidate(positionals, flags) {
             fyraxbaseOrigin: config.fyraxbaseOrigin,
             harnessServerUrl: config.harnessServerUrl,
             deepLinkScheme: config.deepLinkScheme,
+            authWindowMode: config.authWindowMode,
             allowedOrigins: config.allowedOrigins,
             singleInstance: config.singleInstance,
             tray: config.tray,
@@ -270,12 +271,30 @@ function cmdInit(positionals, flags) {
 
   const templatePkg = JSON.parse(readFileSync(join(templateDir, "package.json"), "utf8"));
   templatePkg.name = slug;
-  templatePkg.description = `${brandName} — Powered by @fyraopen/desktop-shell (FyraX-Desktop-Lite)`;
+  templatePkg.description = `${brandName} — Powered by ${pkgJson.name}`;
+
+  const escapeHtml = (value) =>
+    String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
 
   const templateReadme = readFileSync(join(templateDir, "README.md"), "utf8")
     .replaceAll("{{BRAND_NAME}}", brandName)
     .replaceAll("{{APP_ID}}", validated.appId)
     .replaceAll("{{START_URL}}", validated.startUrl);
+
+  const templateAuthHtmlPath = join(templateDir, "desktop-auth.html");
+  const templateAuthHtml = existsSync(templateAuthHtmlPath)
+    ? readFileSync(templateAuthHtmlPath, "utf8")
+        .replaceAll("{{BRAND_NAME}}", escapeHtml(brandName))
+        .replaceAll(
+          "{{START_URL_JSON}}",
+          JSON.stringify(validated.startUrl).replace(/</g, "\\u003c").replace(/>/g, "\\u003e")
+        )
+    : null;
 
   const templateGitignorePath = join(templateDir, "_gitignore");
   const templateGitignore = existsSync(templateGitignorePath)
@@ -295,18 +314,23 @@ function cmdInit(positionals, flags) {
   );
   writeFileSync(join(targetDir, "README.md"), templateReadme, "utf8");
   writeFileSync(join(targetDir, ".gitignore"), templateGitignore, "utf8");
+  const scaffoldedFiles = [
+    "package.json",
+    "fyrax-desktop.config.json",
+    "README.md",
+    ".gitignore",
+  ];
+  if (templateAuthHtml !== null) {
+    writeFileSync(join(targetDir, "desktop-auth.html"), templateAuthHtml, "utf8");
+    scaffoldedFiles.push("desktop-auth.html");
+  }
 
   console.log(
     JSON.stringify(
       {
         scaffolded: true,
         targetDir,
-        files: [
-          "package.json",
-          "fyrax-desktop.config.json",
-          "README.md",
-          ".gitignore",
-        ],
+        files: scaffoldedFiles,
         appId: validated.appId,
         brandName: validated.brandName,
         startUrl: validated.startUrl,

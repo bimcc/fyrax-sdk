@@ -13,13 +13,14 @@ whenToUse: "Use whenever integrating an application or service into FyraBase, Fy
 - **应用作用域与多端投放契约（必读第二篇）**：`docs/architecture-app-scope-and-surfaces.md`（对应 `fyraxbase` 主仓 `ADR-012`：`not_required / optional / required` 三态作用域 + `surfaces.mobile` 移动端投放策略）
 - **文档型工具应用「同工具双形态」与统一界面范式（文档/工具类必读）**：`docs/architecture-document-tool-paradigm.md`（对应 `fyraxbase` 主仓 `ADR-013 v2`：`file_backed` 自由文档 vs `domain_governed` 工作区受控业务实体、FileBox 工作区 1:1 切片与定版成果自动投影归档、`contracts/document-paradigm-v1.schema.json`、`@fyraopen/fyrax-sdk/document` 与 `--fyra-tier-*` 统一归属胶囊规范）
 - **外部系统零摩擦接入与 Harness 独立赋能总纲（必读）**：`docs/external-system-integration-and-sdk-roadmap.md`（对应 `fyraharness` `ADR-014` 与 `fyraxbase` `ADR-015`：`fyra.app-manifest.v1`、`fyra:mfe:navigate`、`sdks/connector-sidecar`、PHP/Python 零依赖薄 SDK、`@fyraopen/doctor`、`examples/mfe-host-sandbox`）
-- **前端认证套件、图形验证码协议与第一方白标登录页解耦规范（前端必读）**：`docs/architecture-auth-kit-and-idp-login.md`（对应 `fyraxbase` 主仓 `ADR-016`：`@fyraopen/auth-kit@1.0.0` 零密码输入框 OIDC PKCE + `embed-ticket` + 标准 `<FyraUserMenu>`、`@fyraopen/idp-login-ui@1.0.0` 第一方/L3 白标同源护栏登录套件、风险自适应图形验证码与 OIDC `provider`/`login_hint`/`clientBranding` 契约）· 实操指南：`docs/auth-ui-integration-guide.md`
+- **前端认证套件、图形验证码协议与第一方白标登录页解耦规范（前端必读）**：`docs/architecture-auth-kit-and-idp-login.md`（对应 `fyraxbase` 主仓 `ADR-016`：`@fyraopen/auth-kit@1.0.1` 零密码输入框 OIDC PKCE + `embed-ticket` + 标准 `<FyraUserMenu>`、`@fyraopen/idp-login-ui@1.1.0` 第一方/L3 白标同源护栏登录套件、风险自适应图形验证码与 OIDC `provider`/`login_hint`/`clientBranding` 契约）· 实操指南：`docs/auth-ui-integration-guide.md`
+- **桌面端登录强收敛与人性化认证错误治理规范（桌面端/认证 UI 必读）**：`docs/architecture-desktop-login-convergence.md`（对应 `fyraxbase` 主仓 `ADR-017`：桌面端默认 RFC 8252 系统浏览器 PKCE `/desktop-auth` + 可选应用内纯 SVG 无密扫码 `/api/v1/auth/qr/challenges` + 受限内网隔离 `BrowserWindow` 模式，废弃桌面渲染进程密码/短信表单，`fyrax-desktop-lite` 与 `@fyraopen/desktop-shell` 单一事实源收敛，以及全生态零黑话双语认证错误治理标准）
 - **权威产品术语表**：`docs/brand-and-product-glossary.md`
 
 ## 1. 铁律与协作边界（ADR-011 不可违背红线）
 
 1. **单仓写所有权**：只修改当前业务系统仓库的代码。除非操作者明确授权多仓推进，**严禁**越界直接修改其他仓库源码。
-2. **唯一登录页铁律**：**禁止**为接入 FyraBase（路线 B）的业务应用自绘第二套密码登录页或“连接门禁页”。独立域名统一走 **OIDC Authorization Code + PKCE (`S256`)** 跳转 `FyraBase` 唯一登录页；门户/移动端内嵌统一走 **30s 一次性 `embed-ticket`**。
+2. **唯一登录页与桌面端无密收敛铁律**：**禁止**为接入 FyraBase（路线 B）的业务应用或桌面客户端渲染进程自绘密码/短信登录表单或“连接门禁页”。独立 Web 域名统一走 **OIDC Authorization Code + PKCE (`S256`)** 跳转 `FyraBase` 唯一登录页；门户/移动端内嵌统一走 **30s 一次性 `embed-ticket`**；桌面客户端遵循 **ADR-017**，默认走 **RFC 8252 系统浏览器 PKCE（`/desktop-auth`）** + 可选应用内纯 SVG 无密扫码（`/api/v1/auth/qr/challenges`），所有用户可见认证错误提示严禁透传开发者黑话与后端原始码。
 3. **唯一容器协议铁律**：宿主与内嵌子应用统一收敛到 **唯一超集协议 `fyra.mfe.v1`**（`fyra:mfe:ready` / `fyra:mfe:context` / `fyra:mfe:navigate` / `fyra:mfe:action` / `fyra:mfe:ack` / `fyra:mfe:event` / `fyra:mfe:resize`，宿主向后兼容 `MFE_READY` / `MFE_INIT_CONTEXT` / `MFE_THEME_CHANGE` / `?ticket=` 与移动端 `window.FyraMobileBridge`），**禁止发明新方言**，严禁 `targetOrigin: "*"`。
 4. **硬壳安全不可变铁律**：AI 定制门户或调整外壳布局只允许输出受 Schema 校验的声明式 JSON（`fyra.portal-manifest.v1` 含 `shellLayout`/`themeTokens` + `FyraXCode PageIR v2`），严禁 `eval` 与自由脚本触碰鉴权或 Origin 沙箱。
 5. **零前端密钥铁律**：严禁 `client_secret`、私钥或第三方大模型明文 API Key 进入前端构建产物、仓库或 Issue。
@@ -47,7 +48,7 @@ whenToUse: "Use whenever integrating an application or service into FyraBase, Fy
 - **路线 B（使用 FyraBase 全家桶）**：按三正交轴选型后执行 Step 1–5。
 
 ### Step 1：三正交轴选型（路线 B）
-- **轴 A（身份认证，唯一收口）**：独立域名 = OIDC RS256 + PKCE S256（前端推荐使用 `@fyraopen/auth-kit`）；内嵌 = 30s `embed-ticket` + `fyra.mfe.v1`；移动端 WebView = 会话 Cookie 同步 + `embed-ticket` + 静默 OIDC 放行；第一方控制面或私有化同源白标 IdP 登录页使用 `@fyraopen/idp-login-ui`（默认强制 ADR-011 同源护栏）。
+- **轴 A（身份认证，唯一收口）**：独立域名 = OIDC RS256 + PKCE S256（前端推荐使用 `@fyraopen/auth-kit`）；内嵌 = 30s `embed-ticket` + `fyra.mfe.v1`；桌面端 = ADR-017 系统浏览器 PKCE `/desktop-auth` + 可选应用内纯 SVG 无密扫码（`fyrax-desktop-lite` 与 `@fyraopen/desktop-shell` 单一事实源，严禁桌面渲染进程密码/短信表单）；移动端 WebView = 会话 Cookie 同步 + `embed-ticket` + 静默 OIDC 放行；第一方控制面或私有化同源白标 IdP 登录页使用 `@fyraopen/idp-login-ui`（默认强制 ADR-011 同源护栏与 ADR-017 零黑话双语错误本地化）。
 - **轴 B（UI 与壳层，4 档按需选）**：
   - `L1`：保留自有 UI，仅接协议 SDK；
   - `L1.5`：不用我们的壳但要统一视觉风格 → 引入 `@fyraopen/theme-tokens`（`--fyra-*` CSS 变量 + 响应宿主亮暗主题）；

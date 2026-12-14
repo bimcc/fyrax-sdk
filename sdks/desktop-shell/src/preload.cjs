@@ -11,11 +11,17 @@ const CHANNELS = Object.freeze({
   AUTH_SEND_SMS_CODE: "fyraDesktop:auth:sendSmsCode",
   AUTH_SIGN_IN_SMS: "fyraDesktop:auth:signInSms",
   AUTH_SIGN_IN_PKCE: "fyraDesktop:auth:signInPkce",
+  AUTH_QR_START: "fyraDesktop:auth:qrStart",
+  AUTH_QR_STATUS: "fyraDesktop:auth:qrStatus",
   AUTH_QR_CREATE: "fyraDesktop:auth:qrCreate",
   AUTH_QR_POLL: "fyraDesktop:auth:qrPoll",
   AUTH_QR_EXCHANGE: "fyraDesktop:auth:qrExchange",
   AUTH_QR_CANCEL: "fyraDesktop:auth:qrCancel",
+  AUTH_QR_STATUS_CHANGED: "fyraDesktop:auth:qrStatusChanged",
   AUTH_TOTP_VERIFY: "fyraDesktop:auth:totpVerify",
+  AUTH_TOTP_ENROLL: "fyraDesktop:auth:totpEnroll",
+  AUTH_TOTP_VERIFY_ENROLLMENT: "fyraDesktop:auth:totpVerifyEnrollment",
+  AUTH_TOTP_DISABLE: "fyraDesktop:auth:totpDisable",
   AUTH_LIST_DESKTOP_SESSIONS: "fyraDesktop:auth:listDesktopSessions",
   AUTH_REVOKE_DESKTOP_SESSION: "fyraDesktop:auth:revokeDesktopSession",
   AUTH_SIGN_OUT: "fyraDesktop:auth:signOut",
@@ -60,9 +66,50 @@ const authBridge = Object.freeze({
   signInPkce(options) {
     return ipcRenderer.invoke(CHANNELS.AUTH_SIGN_IN_PKCE, options);
   },
+  startQrLogin(options) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_QR_START, options);
+  },
+  getQrLoginStatus(challengeId) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_QR_STATUS, challengeId);
+  },
+  exchangeQrLogin(challengeIdOrInput) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_QR_EXCHANGE, challengeIdOrInput);
+  },
+  cancelQrLogin(challengeId) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_QR_CANCEL, challengeId);
+  },
+  onQrStatusChange(callback) {
+    if (typeof callback !== "function") {
+      throw new TypeError("onQrStatusChange callback must be a function.");
+    }
+    const listener = (_event, statusEvent) => {
+      callback(statusEvent);
+    };
+    ipcRenderer.on(CHANNELS.AUTH_QR_STATUS_CHANGED, listener);
+    let disposed = false;
+    return () => {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      ipcRenderer.removeListener(CHANNELS.AUTH_QR_STATUS_CHANGED, listener);
+    };
+  },
   qrLogin: qrLoginBridge,
+  verifyTotp(input) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_TOTP_VERIFY, input);
+  },
   totpVerify(input) {
     return ipcRenderer.invoke(CHANNELS.AUTH_TOTP_VERIFY, input);
+  },
+  enrollTotp() {
+    return ipcRenderer.invoke(CHANNELS.AUTH_TOTP_ENROLL);
+  },
+  verifyTotpEnrollment(input) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_TOTP_VERIFY_ENROLLMENT, input);
+  },
+  disableTotp(input) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_TOTP_DISABLE, input);
   },
   listDesktopSessions() {
     return ipcRenderer.invoke(CHANNELS.AUTH_LIST_DESKTOP_SESSIONS);

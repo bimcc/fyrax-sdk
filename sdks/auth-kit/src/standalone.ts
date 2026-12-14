@@ -1,8 +1,11 @@
 import {
   createFyraAuthKit,
+  formatAuthRoleLabel,
   FYRA_AUTH_PALETTES,
   getAvatarMonogram,
   isFyraAdminUser,
+  localizeAuthKitError,
+  sanitizeAuthKitDisplayError,
 } from './core.ts';
 import {
   FyraSignInButtonElement,
@@ -20,6 +23,9 @@ export interface FyraAuthKitGlobal {
   readonly FYRA_AUTH_PALETTES: typeof FYRA_AUTH_PALETTES;
   readonly getAvatarMonogram: typeof getAvatarMonogram;
   readonly isFyraAdminUser: typeof isFyraAdminUser;
+  readonly localizeAuthKitError: typeof localizeAuthKitError;
+  readonly sanitizeAuthKitDisplayError: typeof sanitizeAuthKitDisplayError;
+  readonly formatAuthRoleLabel: typeof formatAuthRoleLabel;
   readonly tags: Readonly<{
     signInButton: typeof SIGN_IN_BUTTON_TAG_NAME;
     userMenu: typeof USER_MENU_TAG_NAME;
@@ -45,6 +51,9 @@ if (typeof window !== 'undefined') {
     FYRA_AUTH_PALETTES,
     getAvatarMonogram,
     isFyraAdminUser,
+    localizeAuthKitError,
+    sanitizeAuthKitDisplayError,
+    formatAuthRoleLabel,
     tags: Object.freeze({
       signInButton: SIGN_IN_BUTTON_TAG_NAME,
       userMenu: USER_MENU_TAG_NAME,
@@ -59,5 +68,8 @@ export {
   FyraUserMenuElement,
   getAvatarMonogram,
   isFyraAdminUser,
+  localizeAuthKitError,
+  sanitizeAuthKitDisplayError,
+  formatAuthRoleLabel,
   registerFyraAuthElements,
 };

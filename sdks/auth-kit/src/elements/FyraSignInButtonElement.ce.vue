@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, useHost } from 'vue';
 import {
+  localizeAuthKitError,
   normalizeAuthLocale,
   type FyraAuthLocale,
   type FyraAuthTheme,
@@ -101,6 +102,6 @@ function dispatchHostEvent<T>(name: string, detail: T) {
     :scope="scope"
     @click="dispatchHostEvent('fyra-sign-in', $event)"
     @sign-in-started="dispatchHostEvent('fyra-sign-in-started', $event)"
-    @error="dispatchHostEvent('fyra-auth-error', { message: $event.message })"
+    @error="dispatchHostEvent('fyra-auth-error', { message: localizeAuthKitError($event, resolvedLocale) })"
   />
 </template>

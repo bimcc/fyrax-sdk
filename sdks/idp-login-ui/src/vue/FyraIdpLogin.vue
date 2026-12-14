@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import type { FetchLike, FyraxbaseClient } from '@fyraopen/fyrax-sdk';
 import {
   createIdpLoginController,
+  formatIdpLoginMethodLabel,
   FYRA_IDP_PALETTES,
   IDP_LOGIN_I18N,
   normalizeIdpLocale,
@@ -204,8 +205,8 @@ const clientBadgeStyle = computed(() => {
 
 const guardOriginText = computed(() =>
   dict.value.guardOriginDetail
-    .replace('{current}', state.value.guard.currentOrigin || '(unknown)')
-    .replace('{idp}', state.value.guard.idpOrigin || '(invalid)'),
+    .replace('{current}', state.value.guard.currentOrigin || dict.value.guardUnknownOrigin)
+    .replace('{idp}', state.value.guard.idpOrigin || dict.value.guardInvalidOrigin),
 );
 
 function toggleTheme() {
@@ -331,15 +332,21 @@ async function onConfirmEmailReset() {
 
 function qrStatusLabel(status: IdpLoginState['qr']['status']): string {
   switch (status) {
+    case 'creating':
+      return dict.value.qrCreating;
     case 'scanned':
       return dict.value.qrScanned;
     case 'approved':
     case 'exchanging':
       return dict.value.qrApproved;
+    case 'authenticated':
+      return dict.value.qrAuthenticated;
     case 'expired':
       return dict.value.qrExpired;
     case 'rejected':
       return dict.value.qrRejected;
+    case 'consumed':
+      return dict.value.qrConsumed;
     default:
       return dict.value.qrPending;
   }
@@ -411,7 +418,7 @@ function qrStatusLabel(status: IdpLoginState['qr']['status']): string {
       <main class="fyra-idp-card">
         <!-- Theme / Palette / Locale Controls -->
         <div v-if="showThemeControls" class="fyra-idp-topbar">
-          <div class="fyra-idp-swatches" role="group" aria-label="Theme palettes">
+          <div class="fyra-idp-swatches" role="group" :aria-label="dict.paletteAriaLabel">
             <button
               v-for="pal in FYRA_IDP_PALETTES"
               :key="pal.id"
@@ -749,7 +756,7 @@ function qrStatusLabel(status: IdpLoginState['qr']['status']): string {
                 :data-provider-btn="method.id"
                 @click="controller.launchLoginMethod(method.id)"
               >
-                {{ method.id === 'wechat' ? dict.wechatLogin : `${dict.socialLoginPrefix} ${method.id}` }}
+                {{ formatIdpLoginMethodLabel(method, state.locale) }}
               </button>
             </div>
           </template>

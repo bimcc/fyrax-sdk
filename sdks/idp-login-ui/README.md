@@ -8,6 +8,7 @@ Official ADR-016 Decoupled First-Party IdP & L3 White-Label Login UI Suite for F
 - **Zero `portalStore` coupling**: Auto-discovers enabled login methods, graphical captcha policies, registration/recovery options, enterprise WeCom/Feishu org rules, and OIDC `clientBranding` from `GET /api/v1/auth/options`.
 - **Safe Captcha Rendering**: Renders SVG graphical captcha strictly via `<img :src="imageDataUrl">` (never `v-html`).
 - **In-Memory QR PKCE**: `codeVerifier` is strictly kept in memory (never `localStorage`/`sessionStorage`).
+- **ADR-017 Human-Centered Auth Error Governance**: Exports `localizeIdpError(rawCodeOrMessage, locale, scene?)` with comprehensive zh-CN & en-US actionable messages across login, SMS, captcha, QR, two-factor verification, registration, password reset, network/session, and platform-only accounts — zero raw developer jargon or backend `snake_case` codes exposed to end users.
 - **Multi-entry exports**:
   - `@fyraopen/idp-login-ui` — Vue 3 components (`<FyraIdpLogin>`, `<FyraCaptchaField>`) + core helpers
   - `@fyraopen/idp-login-ui/core` — Zero-Vue headless controller (`createIdpLoginController`) & utilities

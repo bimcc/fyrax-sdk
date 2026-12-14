@@ -5,6 +5,7 @@ import {
   getAvatarMonogram,
   normalizeAuthLocale,
   sanitizeAccentHex,
+  sanitizeAuthKitDisplayError,
   sanitizeSafeImageUrl,
   type FyraAuthKit,
   type FyraAuthLocale,
@@ -81,6 +82,7 @@ const cardTitle = computed(() => {
 });
 
 const brandInitials = computed(() => getAvatarMonogram(props.brandName || cardTitle.value, 'F'));
+const displayError = computed(() => sanitizeAuthKitDisplayError(props.error, resolvedLocale.value));
 </script>
 
 <template>
@@ -88,7 +90,7 @@ const brandInitials = computed(() => getAvatarMonogram(props.brandName || cardTi
     class="fyra-auth-scope fyra-signin-card"
     :data-fyra-theme="resolvedTheme"
     :style="customStyle"
-    aria-label="Fyra Hosted Sign-In"
+    :aria-label="dict.signInCardAriaLabel"
   >
     <header class="fyra-signin-card__header">
       <img
@@ -104,8 +106,8 @@ const brandInitials = computed(() => getAvatarMonogram(props.brandName || cardTi
       <p class="fyra-signin-card__subtitle">{{ subtitle || dict.cardSubtitle }}</p>
     </header>
 
-    <div v-if="error" class="fyra-signin-card__error" role="alert">
-      {{ error }}
+    <div v-if="displayError" class="fyra-signin-card__error" role="alert">
+      {{ displayError }}
     </div>
 
     <div class="fyra-signin-card__actions">

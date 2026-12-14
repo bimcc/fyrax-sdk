@@ -2,8 +2,10 @@ import {
   buildEnterpriseAuthStartUrl,
   createIdpLoginController,
   evaluateIdpSameOriginGuard,
+  formatIdpLoginMethodLabel,
   FYRA_IDP_PALETTES,
   IDP_LOGIN_I18N,
+  localizeIdpError,
   resolveEnterpriseReturnTo,
   resolveLoginEntryIntent,
   resolveWeComAutoLaunchAction,
@@ -23,6 +25,8 @@ export interface FyraIdpLoginUIGlobal {
   readonly buildEnterpriseAuthStartUrl: typeof buildEnterpriseAuthStartUrl;
   readonly resolveEnterpriseReturnTo: typeof resolveEnterpriseReturnTo;
   readonly sanitizeClientBranding: typeof sanitizeClientBranding;
+  readonly localizeIdpError: typeof localizeIdpError;
+  readonly formatIdpLoginMethodLabel: typeof formatIdpLoginMethodLabel;
   readonly registerFyraIdpLoginElement: typeof registerFyraIdpLoginElement;
   readonly FyraIdpLoginElement: typeof FyraIdpLoginElement;
   readonly FYRA_IDP_PALETTES: typeof FYRA_IDP_PALETTES;
@@ -49,6 +53,8 @@ if (typeof window !== 'undefined') {
     buildEnterpriseAuthStartUrl,
     resolveEnterpriseReturnTo,
     sanitizeClientBranding,
+    localizeIdpError,
+    formatIdpLoginMethodLabel,
     registerFyraIdpLoginElement,
     FyraIdpLoginElement,
     FYRA_IDP_PALETTES,
@@ -70,4 +76,6 @@ export {
   resolveLoginEntryIntent,
   resolveWeComAutoLaunchAction,
   sanitizeClientBranding,
+  localizeIdpError,
+  formatIdpLoginMethodLabel,
 };

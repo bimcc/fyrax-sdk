@@ -3,30 +3,48 @@ export {
   DESKTOP_LITE_IPC_CHANNELS,
   type DesktopLiteAppInfo,
   type DesktopLiteAuthMethod,
+  type DesktopLiteAuthWindowMode,
+  type DesktopLiteCancelQrResult,
+  type DesktopLiteDeviceSession,
   type DesktopLiteDeviceSessionItem,
   type DesktopLiteDeviceSessionsResult,
+  type DesktopLiteDisableTotpInput,
+  type DesktopLiteDisableTotpResult,
   type DesktopLiteFeaturesInfo,
   type DesktopLiteFileFilter,
   type DesktopLiteIpcChannel,
+  type DesktopLiteMfaChallenge,
   type DesktopLiteNotifyInput,
   type DesktopLitePasswordSignInInput,
   type DesktopLitePickFilesOptions,
   type DesktopLitePickFilesResult,
+  type DesktopLitePkceProvider,
   type DesktopLitePkceSignInOptions,
+  type DesktopLitePkceTab,
   type DesktopLiteQrChallengeCreateOptions,
   type DesktopLiteQrChallengeInfo,
+  type DesktopLiteQrChallengeSnapshot,
   type DesktopLiteQrChallengeStatus,
   type DesktopLiteQrExchangeInput,
   type DesktopLiteQrPollResult,
+  type DesktopLiteQrSignInOptions,
+  type DesktopLiteQrStatusEvent,
+  type DesktopLiteQrStatusSnapshot,
   type DesktopLiteRevokeDeviceSessionResult,
+  type DesktopLiteRevokeSessionResult,
   type DesktopLiteSendSmsCodeInput,
   type DesktopLiteSendSmsCodeResult,
   type DesktopLiteSessionSnapshot,
   type DesktopLiteSessionStorageMode,
   type DesktopLiteSmsSignInInput,
+  type DesktopLiteTotpEnrollResult,
+  type DesktopLiteTotpVerifyEnrollmentInput,
+  type DesktopLiteTotpVerifyEnrollmentResult,
   type DesktopLiteTotpVerifyInput,
   type DesktopLiteTotpVerifyResult,
   type DesktopLiteUserSnapshot,
+  type DesktopLiteVerifyTotpInput,
+  type DesktopLiteVerifyTotpResult,
   type FyraDesktopAuthBridge,
   type FyraDesktopBridge,
   type FyraDesktopQrLoginBridge,
@@ -35,6 +53,7 @@ export {
 } from "./bridge-types.js";
 
 export {
+  DEFAULT_AUTH_WINDOW_MODE,
   DEFAULT_DEEP_LINK_SCHEME,
   DEFAULT_FYRAXBASE_ORIGIN,
   DEFAULT_HARNESS_SERVER_URL,
@@ -62,6 +81,66 @@ export {
   type StoredDesktopSession,
 } from "./secure-session-store.js";
 
+export {
+  FyraxbaseHttpError,
+  createPkceChallengePair,
+  isCaptchaRequiredError,
+  toCaptchaBrowserRequiredError,
+  type PkceChallengePair,
+} from "./http-client.js";
+
+export {
+  buildQrSvgParts,
+  encodeQrMatrix,
+  renderQrCodeSvg,
+  renderQrCodeSvgDataUrl,
+  type QrMatrixResult,
+  type QrSvgParts,
+  type QrSvgRenderOptions,
+} from "./qr-svg.js";
+
+export {
+  DEFAULT_QR_CHALLENGE_TTL_MS,
+  DEFAULT_QR_CLIENT_ID,
+  DEFAULT_QR_CLIENT_TYPE,
+  DEFAULT_QR_POLL_INTERVAL_MS,
+  DesktopQrAuthEngine,
+  createDesktopQrLoginChallenge,
+  exchangeDesktopQrLogin,
+  formatQrUserCode,
+  isValidChallengeId,
+  isValidQrLoginUri,
+  pollDesktopQrLoginStatus,
+  type DesktopQrAuthEngineOptions,
+  type DesktopQrHelperOptions,
+  type DesktopQrWaitResult,
+  type WaitQrChallengeOptions,
+} from "./qr-auth.js";
+
+export {
+  DEFAULT_TOTP_PROMPT,
+  DesktopTotpMfaManager,
+  parseMfaRequiredResponse,
+  validateTotpCode,
+  type DesktopTotpMfaManagerOptions,
+  type ParsedMfaRequiredResponse,
+} from "./totp-mfa.js";
+
+export {
+  isValidDesktopSessionId,
+  listDesktopSessions,
+  normalizeDesktopSessionItem,
+  revokeDesktopSession,
+  type DesktopSessionsClientOptions,
+} from "./desktop-sessions.js";
+
+export {
+  buildDesktopLoginHtml,
+  buildDesktopSettingsHtml,
+  formatFriendlyDesktopAuthError,
+  type DesktopAuthUiOptions,
+} from "./desktop-auth-ui.js";
+
 export type {
   ElectronAppLike,
   ElectronBrowserWindowConstructorLike,
@@ -85,16 +164,11 @@ export type {
 export {
   buildOfflineRecoveryHtml,
   createDesktopLiteApp,
-  createDesktopQrLoginChallenge,
-  createPkceChallengePair,
-  exchangeDesktopQrLogin,
   listOnlineDesktopSessions,
-  pollDesktopQrLoginStatus,
   revokeOnlineDesktopSession,
   verifyDesktopTotp,
   type CreateDesktopLiteAppOptions,
   type DesktopLiteAppController,
   type DesktopLiteAuthHelperOptions,
   type DesktopLiteLogger,
-  type PkceChallengePair,
 } from "./main.js";

@@ -2,6 +2,7 @@
 import { computed, inject, onMounted, onUnmounted, ref } from 'vue';
 import {
   AUTH_KIT_I18N,
+  formatAuthRoleLabel,
   FYRA_AUTH_PALETTES,
   getAvatarMonogram,
   isFyraAdminUser,
@@ -94,7 +95,9 @@ const headerSubtitle = computed(() => {
   const u = resolvedUser.value;
   if (!u) return '';
   const tenantPart = u.tenantName || u.tenantCode || '';
-  const rolePart = u.roleLabel || (u.roles && u.roles.length > 0 ? u.roles[0] : '');
+  const rolePart =
+    u.roleLabel ||
+    (u.roles && u.roles.length > 0 ? formatAuthRoleLabel(u.roles[0], resolvedLocale.value) : '');
   if (tenantPart && rolePart) return `${tenantPart} · ${rolePart}`;
   if (tenantPart) return tenantPart;
   if (rolePart) return rolePart;
