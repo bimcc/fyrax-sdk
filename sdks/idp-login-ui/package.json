@@ -1,6 +1,6 @@
 {
   "name": "@fyraopen/idp-login-ui",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "license": "MIT",
   "type": "module",
   "description": "FyraX Decoupled First-Party IdP & L3 White-Label Login UI Suite (<FyraIdpLogin>, <FyraCaptchaField>, headless core controller, ADR-011 Same-Origin Guardrail, Shadow DOM <fyra-idp-login>, and Standalone IIFE)",

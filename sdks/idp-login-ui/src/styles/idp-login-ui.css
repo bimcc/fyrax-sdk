@@ -251,8 +251,8 @@
   gap: 10px;
   padding: 8px 10px;
   border-radius: var(--fyra-radius-md);
-  background-color: var(--fyra-accent-soft);
-  border: 1px solid var(--fyra-border-subtle);
+  background-color: color-mix(in srgb, var(--fyra-client-accent, var(--fyra-accent)) 9%, var(--fyra-bg-elevated));
+  border: 1px solid color-mix(in srgb, var(--fyra-client-accent, var(--fyra-accent)) 26%, var(--fyra-border-subtle));
 }
 
 .fyra-idp-client-badge__logo {

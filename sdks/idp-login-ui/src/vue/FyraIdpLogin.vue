@@ -192,10 +192,14 @@ const heroHighlights = computed(() =>
 
 const rootStyle = computed(() => {
   const accent =
-    state.value.clientBranding?.accentColor ||
     sanitizeHexColor(props.brand?.accentColor) ||
     state.value.accentColor;
   return accent ? { '--fyra-accent': accent } : undefined;
+});
+
+const clientBadgeStyle = computed(() => {
+  const accent = state.value.clientBranding?.accentColor;
+  return accent ? { '--fyra-client-accent': accent } : undefined;
 });
 
 const guardOriginText = computed(() =>
@@ -444,6 +448,7 @@ function qrStatusLabel(status: IdpLoginState['qr']['status']): string {
         <div
           v-if="state.clientBranding"
           class="fyra-idp-client-badge"
+          :style="clientBadgeStyle"
           data-client-branding="true"
         >
           <img
