@@ -470,7 +470,6 @@ function qrStatusLabel(status: IdpLoginState['qr']['status']): string {
         <template v-if="state.activeView === 'login'">
           <header class="fyra-idp-header">
             <h2 class="fyra-idp-header__title">{{ brandName }}</h2>
-            <p class="fyra-idp-header__subtitle">{{ brandTagline }}</p>
           </header>
 
           <!-- Login Method Tabs -->
@@ -688,28 +687,29 @@ function qrStatusLabel(status: IdpLoginState['qr']['status']): string {
 
           <!-- 1C. Mobile QR / 8-Char Pairing Code -->
           <div v-else-if="state.loginTab === 'qr' && enableQrLogin" class="fyra-idp-qr-box" data-panel="qr-login">
-            <strong>{{ dict.qrTitle }}</strong>
-            <span style="font-size: 12px; color: var(--fyra-text-secondary);">{{ dict.qrSubtitle }}</span>
-            <div v-if="state.qr.challenge" class="fyra-idp-qr-code" data-qr-user-code="true">
-              {{ state.qr.challenge.user_code }}
+            <div class="fyra-idp-qr-stage">
+              <div v-if="state.qr.challenge" class="fyra-idp-qr-code" data-qr-user-code="true">
+                {{ state.qr.challenge.user_code }}
+              </div>
+              <button
+                type="button"
+                class="fyra-idp-link fyra-idp-qr-corner-refresh"
+                data-action="refresh-qr"
+                @click="controller.startQrSession()"
+              >
+                {{ dict.qrRefresh }}
+              </button>
             </div>
+            <span class="fyra-idp-qr-subtitle">{{ dict.qrSubtitle }}</span>
             <div v-if="state.qr.challenge" class="fyra-idp-qr-uri" data-qr-uri="true">
               {{ state.qr.challenge.qr_uri }}
             </div>
             <div v-if="state.qr.confirmCode" style="font-size: 13px; font-weight: 600;">
               {{ dict.qrConfirmCode }}: {{ state.qr.confirmCode }}
             </div>
-            <div style="font-size: 13px; color: var(--fyra-text-secondary);" data-qr-status="true">
+            <div style="font-size: 12px; color: var(--fyra-text-secondary);" data-qr-status="true">
               {{ state.qr.error || qrStatusLabel(state.qr.status) }}
             </div>
-            <button
-              type="button"
-              class="fyra-idp-btn fyra-idp-btn--secondary"
-              data-action="refresh-qr"
-              @click="controller.startQrSession()"
-            >
-              {{ dict.qrRefresh }}
-            </button>
           </div>
 
           <!-- Enterprise & Social Login Providers -->
