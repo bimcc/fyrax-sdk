@@ -22,6 +22,8 @@ export {
   createFyraEmbedBridge,
   createFyraHostBridge,
   isEmbeddedInFyraBox,
+  normalizeOrigin,
+  FYRA_DESKTOP_APP_ORIGIN,
   FYRA_MFE_PROTOCOL,
 } from "./embed.js";
 export type {
@@ -31,6 +33,8 @@ export type {
   FyraHostActionMeta,
   FyraHostBridgeHandle,
   FyraHostBridgeOptions,
+  FyraHostCapabilitiesFlags,
+  FyraHostCapabilitiesInput,
   FyraHostContextPayload,
   FyraHostIframeLike,
   FyraHostNavigateTarget,
@@ -41,6 +45,7 @@ export type {
   FyraMfeNavigatePayload,
   FyraMfeNotifyType,
   FyraMfeTheme,
+  FyraMfeThemeTokensChangePayload,
 } from "./embed.js";
 export {
   generatePkceS256Pair,

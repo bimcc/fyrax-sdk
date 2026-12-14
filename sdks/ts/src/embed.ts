@@ -22,6 +22,9 @@
 
 export const FYRA_MFE_PROTOCOL = "fyra.mfe.v1" as const;
 
+/** Exact Electron Desktop renderer origin for FyraX-Desktop (`fyraharness`). */
+export const FYRA_DESKTOP_APP_ORIGIN = "dsh-app://app" as const;
+
 export type FyraMfeTheme = "light" | "dark";
 
 export type FyraMfeNotifyType = "info" | "success" | "warning" | "error";
@@ -29,6 +32,26 @@ export type FyraMfeNotifyType = "info" | "success" | "warning" | "error";
 export interface FyraMfeBreadcrumbItem {
   label: string;
   target?: string;
+}
+
+export interface FyraHostCapabilitiesFlags {
+  /**
+   * Tells embedded L2 apps whether the host shell already provides the standard
+   * topbar / user menu chrome (e.g. `true` for `fyrax-web`, `false` for `fyrax-desktop`).
+   */
+  readonly hostChrome?: boolean;
+  /** Optional list of named host capability strings (e.g. `"notify"`, `"ar.open"`). */
+  readonly capabilities?: readonly string[];
+  readonly [capability: string]: boolean | readonly string[] | undefined;
+}
+
+export type FyraHostCapabilitiesInput = readonly string[] | FyraHostCapabilitiesFlags;
+
+export interface FyraMfeThemeTokensChangePayload {
+  theme?: FyraMfeTheme;
+  paletteId?: string;
+  accentColor?: string;
+  themeTokens?: Record<string, string>;
 }
 
 export interface FyraEmbedInitContext {
@@ -43,6 +66,7 @@ export interface FyraEmbedInitContext {
   projectKey?: string;
   userName?: string;
   theme: FyraMfeTheme;
+  paletteId?: string;
   accentColor?: string;
   themeTokens?: Readonly<Record<string, string>>;
   locale: string;
@@ -50,6 +74,11 @@ export interface FyraEmbedInitContext {
   platform?: string;
   surface?: "web" | "desktop" | "mobile";
   mobileMode?: "native" | "dedicated_h5" | "responsive_web" | "desktop_only";
+  /**
+   * Tells embedded L2 apps whether the host shell already provides the standard
+   * topbar / user menu chrome (e.g. `true` for `fyrax-web`, `false` for `fyrax-desktop`).
+   */
+  hostChrome?: boolean;
   hostCapabilities?: readonly string[];
 }
 
@@ -76,8 +105,8 @@ export interface FyraMfeAckPayload {
 
 export interface FyraEmbedBridgeOptions {
   /**
-   * Explicit list of trusted FyraX-Web / FyraXCode / FyraX-Mobile host origins
-   * (e.g. ["https://fyrax.bimcc.com", "https://fyra.bimcc.com:8444"]).
+   * Explicit list of trusted FyraX-Web / FyraXCode / FyraX-Desktop / FyraX-Mobile host origins
+   * (e.g. ["https://fyrax.bimcc.com", "https://fyra.bimcc.com:8444", "dsh-app://app"]).
    * Wildcard "*" is explicitly rejected to prevent cross-origin ticket leakage.
    */
   allowedHostOrigins: string[];
@@ -85,6 +114,16 @@ export interface FyraEmbedBridgeOptions {
   onInitContext: (ctx: FyraEmbedInitContext, hostOrigin: string) => void | Promise<void>;
   /** Called whenever the host toggles light/dark theme (`MFE_THEME_CHANGE` or context update). */
   onThemeChange?: (theme: FyraMfeTheme, hostOrigin: string, accentColor?: string) => void;
+  /** Called whenever initial or subsequent host context/theme messages carry an updated `locale`. */
+  onLocaleChange?: (locale: string, hostOrigin: string) => void;
+  /**
+   * Called whenever initial or subsequent `fyra:mfe:context` or `MFE_THEME_CHANGE` messages
+   * carry updated `theme`, `paletteId`, `accentColor`, or `themeTokens`.
+   */
+  onThemeTokensChange?: (
+    payload: FyraMfeThemeTokensChangePayload,
+    hostOrigin: string
+  ) => void;
   /** Optional Host->Guest SPA navigation handler (`fyra:mfe:navigate`); advertises `spa-navigate` capability. */
   onNavigate?: FyraMfeNavigateHandler;
   /** Optional handshake timeout in milliseconds (default 10000ms). */
@@ -142,17 +181,35 @@ export interface FyraEmbedBridgeHandle {
 }
 
 const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const SAFE_PALETTE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const SAFE_TOPIC_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$/;
 
-function normalizeOrigin(raw: string): string | null {
+/**
+ * Normalizes a trusted MFE origin.
+ * Allows strictly `https:`, `http:`, and the exact FyraX-Desktop Electron renderer
+ * origin `dsh-app://app` (never arbitrary `dsh-app://` hosts, credentials, ports,
+ * wildcards `*`, or `javascript:` / `data:` / `file:`).
+ */
+export function normalizeOrigin(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed || trimmed === "*") return null;
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    if (parsed.username || parsed.password) {
       return null;
     }
-    if (parsed.username || parsed.password) {
+    if (parsed.protocol === "dsh-app:") {
+      if (
+        /^dsh-app:\/\/app(?:[/?#]|$)/i.test(trimmed) &&
+        parsed.host.toLowerCase() === "app" &&
+        parsed.hostname.toLowerCase() === "app" &&
+        !parsed.port
+      ) {
+        return FYRA_DESKTOP_APP_ORIGIN;
+      }
+      return null;
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return null;
     }
     return parsed.origin;
@@ -164,6 +221,12 @@ function normalizeOrigin(raw: string): string | null {
 const MAX_SAFE_THEME_TOKENS = 64;
 const UNSAFE_CSS_TOKEN_VALUE_RE =
   /(?:url\s*\(|image-set\s*\(|expression\s*\(|javascript\s*:|@import|[;{}<>\\]|[\u0000-\u001f\u007f])/i;
+
+function readSafePaletteId(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  return SAFE_PALETTE_ID_RE.test(trimmed) ? trimmed : undefined;
+}
 
 function readSafeThemeTokens(raw: unknown): Record<string, string> | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
@@ -187,11 +250,98 @@ function readSafeThemeTokens(raw: unknown): Record<string, string> | undefined {
   return count > 0 ? out : undefined;
 }
 
+function parseHostCapabilities(
+  rawCaps: unknown,
+  rawHostChrome: unknown
+): { hostCapabilities?: string[]; hostChrome?: boolean } {
+  let hostChrome: boolean | undefined =
+    typeof rawHostChrome === "boolean" ? rawHostChrome : undefined;
+  let caps: string[] | undefined;
+
+  if (Array.isArray(rawCaps)) {
+    const list: string[] = [];
+    const seen = new Set<string>();
+    for (const item of rawCaps) {
+      if (typeof item !== "string") continue;
+      const trimmed = item.trim();
+      if (!trimmed || trimmed.length > 64 || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      list.push(trimmed);
+    }
+    caps = list;
+    if (hostChrome === undefined && (seen.has("hostChrome") || seen.has("host-chrome"))) {
+      hostChrome = true;
+    }
+  } else if (rawCaps && typeof rawCaps === "object") {
+    const obj = rawCaps as Record<string, unknown>;
+    if (hostChrome === undefined && typeof obj.hostChrome === "boolean") {
+      hostChrome = obj.hostChrome;
+    }
+    const list: string[] = [];
+    const seen = new Set<string>();
+    if (Array.isArray(obj.capabilities)) {
+      for (const item of obj.capabilities) {
+        if (typeof item !== "string") continue;
+        const trimmed = item.trim();
+        if (!trimmed || trimmed.length > 64 || seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        list.push(trimmed);
+      }
+    }
+    for (const [key, value] of Object.entries(obj)) {
+      if (key === "capabilities") continue;
+      const trimmed = key.trim();
+      if (!trimmed || trimmed.length > 64) continue;
+      if (value === true && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        list.push(trimmed);
+      }
+    }
+    caps = list;
+  }
+
+  return {
+    ...(caps ? { hostCapabilities: caps } : {}),
+    ...(typeof hostChrome === "boolean" ? { hostChrome } : {}),
+  };
+}
+
+function shallowTokensEqual(
+  a?: Readonly<Record<string, string>>,
+  b?: Readonly<Record<string, string>>
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const aKeys = Object.keys(a);
+  const bKeys = Object.keys(b);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const k of aKeys) {
+    if (a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+function themeTokensPayloadEqual(
+  a: FyraMfeThemeTokensChangePayload | null,
+  b: FyraMfeThemeTokensChangePayload
+): boolean {
+  if (!a) return false;
+  return (
+    a.theme === b.theme &&
+    a.paletteId === b.paletteId &&
+    a.accentColor === b.accentColor &&
+    shallowTokensEqual(a.themeTokens, b.themeTokens)
+  );
+}
+
 function parseContextFields(p: Record<string, unknown>): FyraEmbedInitContext {
   const rawAccent = typeof p.accentColor === "string" ? p.accentColor.trim() : "";
-  const rawCaps = Array.isArray(p.hostCapabilities)
-    ? p.hostCapabilities.filter((c): c is string => typeof c === "string" && c.trim().length > 0)
-    : undefined;
+  const safePaletteId = readSafePaletteId(p.paletteId);
+  const safeTokens = readSafeThemeTokens(p.themeTokens);
+  const { hostCapabilities: rawCaps, hostChrome } = parseHostCapabilities(
+    p.hostCapabilities,
+    p.hostChrome
+  );
   return {
     ticket: typeof p.ticket === "string" ? p.ticket.trim() : "",
     clientId: typeof p.clientId === "string" ? p.clientId : "",
@@ -203,9 +353,10 @@ function parseContextFields(p: Record<string, unknown>): FyraEmbedInitContext {
     ...(typeof p.projectKey === "string" && p.projectKey.trim() ? { projectKey: p.projectKey.trim() } : {}),
     ...(typeof p.userName === "string" && p.userName.trim() ? { userName: p.userName.trim() } : {}),
     theme: p.theme === "dark" ? "dark" : "light",
+    ...(safePaletteId ? { paletteId: safePaletteId } : {}),
     ...(SAFE_HEX_COLOR_RE.test(rawAccent) ? { accentColor: rawAccent } : {}),
-    ...(readSafeThemeTokens(p.themeTokens) ? { themeTokens: readSafeThemeTokens(p.themeTokens) } : {}),
-    locale: typeof p.locale === "string" ? p.locale : "zh-CN",
+    ...(safeTokens ? { themeTokens: safeTokens } : {}),
+    locale: typeof p.locale === "string" && p.locale.trim() ? p.locale.trim() : "zh-CN",
     verifyEndpoint: typeof p.verifyEndpoint === "string" ? p.verifyEndpoint : "",
     ...(typeof p.platform === "string" && p.platform.trim() ? { platform: p.platform.trim() } : {}),
     ...(p.surface === "web" || p.surface === "desktop" || p.surface === "mobile"
@@ -217,13 +368,14 @@ function parseContextFields(p: Record<string, unknown>): FyraEmbedInitContext {
     p.mobileMode === "desktop_only"
       ? { mobileMode: p.mobileMode }
       : {}),
+    ...(typeof hostChrome === "boolean" ? { hostChrome } : {}),
     ...(rawCaps ? { hostCapabilities: rawCaps } : {}),
   };
 }
 
 /**
  * Returns true if the current page is loaded inside an iframe (FyraX-Web /
- * FyraXCode Studio) or a FyraX-Mobile WebView host (`window.FyraMobileBridge`).
+ * FyraXCode Studio / FyraX-Desktop) or a FyraX-Mobile WebView host (`window.FyraMobileBridge`).
  */
 export function isEmbeddedInFyraBox(): boolean {
   if (typeof window === "undefined") return false;
@@ -239,8 +391,14 @@ export function isEmbeddedInFyraBox(): boolean {
       return true;
     }
     const params = new URLSearchParams(window.location.search);
-    const embedVal = params.get("embed") || params.get("embedded");
-    return embedVal === "fyrabox" || embedVal === "fyrax-web" || embedVal === "1" || embedVal === "true";
+    const embedVal = (params.get("embed") || params.get("embedded") || "").trim().toLowerCase();
+    return (
+      embedVal === "fyrabox" ||
+      embedVal === "fyrax-web" ||
+      embedVal === "fyrax-desktop" ||
+      embedVal === "1" ||
+      embedVal === "true"
+    );
   } catch {
     return false;
   }
@@ -260,7 +418,7 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
   );
   if (normalizedOrigins.length === 0) {
     throw new Error(
-      "createFyraEmbedBridge requires at least one valid http(s) origin in allowedHostOrigins (wildcard '*' is forbidden)."
+      "createFyraEmbedBridge requires at least one valid http(s) or dsh-app://app origin in allowedHostOrigins (wildcard '*' is forbidden)."
     );
   }
   const allowedSet = new Set(normalizedOrigins);
@@ -276,6 +434,8 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
   let activeHostOrigin: string | null = null;
   let latestContext: FyraEmbedInitContext | null = null;
   let lastHandledTicket: string | null = null;
+  let lastNotifiedLocale: string | null = null;
+  let lastNotifiedThemeTokens: FyraMfeThemeTokensChangePayload | null = null;
   let requestSeq = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let navigateHandler: FyraMfeNavigateHandler | null =
@@ -337,10 +497,80 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
     return delivered;
   };
 
+  const emitLocaleIfChanged = (explicitLocale: string | undefined, origin: string) => {
+    if (!explicitLocale || explicitLocale === lastNotifiedLocale) return;
+    lastNotifiedLocale = explicitLocale;
+    options.onLocaleChange?.(explicitLocale, origin);
+  };
+
+  const emitThemeTokensIfChanged = (
+    payload: FyraMfeThemeTokensChangePayload,
+    hasThemeVisualUpdate: boolean,
+    origin: string
+  ) => {
+    if (!hasThemeVisualUpdate) return;
+    if (themeTokensPayloadEqual(lastNotifiedThemeTokens, payload)) return;
+    const snapshot: FyraMfeThemeTokensChangePayload = {
+      ...(payload.theme ? { theme: payload.theme } : {}),
+      ...(payload.paletteId ? { paletteId: payload.paletteId } : {}),
+      ...(payload.accentColor ? { accentColor: payload.accentColor } : {}),
+      ...(payload.themeTokens ? { themeTokens: { ...payload.themeTokens } } : {}),
+    };
+    lastNotifiedThemeTokens = snapshot;
+    options.onThemeTokensChange?.(
+      {
+        ...snapshot,
+        ...(snapshot.themeTokens ? { themeTokens: { ...snapshot.themeTokens } } : {}),
+      },
+      origin
+    );
+  };
+
   const handleContextMessage = (rawPayload: Record<string, unknown>, origin: string) => {
     const prev = latestContext;
     const prevTheme = prev?.theme;
     const parsed = parseContextFields(rawPayload);
+    const explicitTheme: FyraMfeTheme | undefined =
+      rawPayload.theme === "dark" || rawPayload.theme === "light" ? rawPayload.theme : undefined;
+    const explicitPaletteId = readSafePaletteId(rawPayload.paletteId);
+    const explicitAccent =
+      typeof rawPayload.accentColor === "string" &&
+      SAFE_HEX_COLOR_RE.test(rawPayload.accentColor.trim())
+        ? rawPayload.accentColor.trim()
+        : undefined;
+    const explicitTokens = readSafeThemeTokens(rawPayload.themeTokens);
+    const explicitLocale =
+      typeof rawPayload.locale === "string" && rawPayload.locale.trim()
+        ? rawPayload.locale.trim()
+        : undefined;
+    const paletteChanged = Boolean(
+      explicitPaletteId && prev?.paletteId && explicitPaletteId !== prev.paletteId
+    );
+    const nextTheme: FyraMfeTheme = explicitTheme ?? prev?.theme ?? parsed.theme;
+    const nextPaletteId = explicitPaletteId ?? prev?.paletteId;
+    const nextAccent = explicitAccent ?? (paletteChanged ? undefined : prev?.accentColor);
+    let nextTokens: Record<string, string> | undefined = explicitTokens
+      ? paletteChanged
+        ? { ...explicitTokens }
+        : { ...(prev?.themeTokens || {}), ...explicitTokens }
+      : paletteChanged
+        ? undefined
+        : prev?.themeTokens
+          ? { ...prev.themeTokens }
+          : undefined;
+    if (
+      nextTokens &&
+      explicitAccent &&
+      (!explicitTokens || !explicitTokens["--fyra-accent"]) &&
+      nextTokens["--fyra-accent"]
+    ) {
+      nextTokens = { ...nextTokens, "--fyra-accent": explicitAccent };
+    }
+    const nextLocale = explicitLocale ?? prev?.locale ?? parsed.locale;
+    const nextHostChrome =
+      typeof parsed.hostChrome === "boolean" ? parsed.hostChrome : prev?.hostChrome;
+    const nextHostCapabilities = parsed.hostCapabilities ?? prev?.hostCapabilities;
+
     const merged: FyraEmbedInitContext = prev
       ? {
           ticket: parsed.ticket || prev.ticket,
@@ -352,25 +582,30 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
           workspaceId: parsed.workspaceId || prev.workspaceId,
           ...(parsed.projectKey || prev.projectKey ? { projectKey: parsed.projectKey || prev.projectKey } : {}),
           ...(parsed.userName || prev.userName ? { userName: parsed.userName || prev.userName } : {}),
-          theme: parsed.theme,
-          ...(parsed.accentColor || prev.accentColor
-            ? { accentColor: parsed.accentColor || prev.accentColor }
-            : {}),
-          ...(parsed.themeTokens || prev.themeTokens
-            ? { themeTokens: { ...(prev.themeTokens || {}), ...(parsed.themeTokens || {}) } }
-            : {}),
-          locale: parsed.locale || prev.locale,
+          theme: nextTheme,
+          ...(nextPaletteId ? { paletteId: nextPaletteId } : {}),
+          ...(nextAccent ? { accentColor: nextAccent } : {}),
+          ...(nextTokens ? { themeTokens: nextTokens } : {}),
+          locale: nextLocale,
           verifyEndpoint: parsed.verifyEndpoint || prev.verifyEndpoint,
           ...(parsed.platform || prev.platform ? { platform: parsed.platform || prev.platform } : {}),
           ...(parsed.surface || prev.surface ? { surface: parsed.surface || prev.surface } : {}),
           ...(parsed.mobileMode || prev.mobileMode
             ? { mobileMode: parsed.mobileMode || prev.mobileMode }
             : {}),
-          ...(parsed.hostCapabilities || prev.hostCapabilities
-            ? { hostCapabilities: parsed.hostCapabilities || prev.hostCapabilities }
-            : {}),
+          ...(typeof nextHostChrome === "boolean" ? { hostChrome: nextHostChrome } : {}),
+          ...(nextHostCapabilities ? { hostCapabilities: nextHostCapabilities } : {}),
         }
-      : parsed;
+      : {
+          ...parsed,
+          theme: nextTheme,
+          ...(nextPaletteId ? { paletteId: nextPaletteId } : {}),
+          ...(nextAccent ? { accentColor: nextAccent } : {}),
+          ...(nextTokens ? { themeTokens: nextTokens } : {}),
+          locale: nextLocale,
+          ...(typeof nextHostChrome === "boolean" ? { hostChrome: nextHostChrome } : {}),
+          ...(nextHostCapabilities ? { hostCapabilities: nextHostCapabilities } : {}),
+        };
     activeHostOrigin = origin;
     latestContext = merged;
     if (merged.ticket && merged.ticket !== lastHandledTicket) {
@@ -382,6 +617,17 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
     if (options.onThemeChange && prevTheme && prevTheme !== merged.theme) {
       options.onThemeChange(merged.theme, origin, merged.accentColor);
     }
+    emitLocaleIfChanged(explicitLocale, origin);
+    emitThemeTokensIfChanged(
+      {
+        theme: merged.theme,
+        ...(merged.paletteId ? { paletteId: merged.paletteId } : {}),
+        ...(merged.accentColor ? { accentColor: merged.accentColor } : {}),
+        ...(merged.themeTokens ? { themeTokens: merged.themeTokens } : {}),
+      },
+      Boolean(explicitTheme || explicitPaletteId || explicitAccent || explicitTokens),
+      origin
+    );
   };
 
   const handleMessage = (event: MessageEvent) => {
@@ -398,39 +644,103 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
       : hasMobileBridge && event.source === window;
     if (!sourceAllowed) return;
 
+    const normalizedEventOrigin = normalizeOrigin(event.origin || "");
     const originAllowed =
-      allowedSet.has(event.origin) ||
+      (normalizedEventOrigin !== null && allowedSet.has(normalizedEventOrigin)) ||
       (!isEmbeddedIframe &&
         hasMobileBridge &&
         event.origin === window.location?.origin);
     if (!originAllowed) return;
+    const canonicalOrigin = normalizedEventOrigin ?? event.origin;
 
     const data = event.data as Record<string, unknown> | null;
     if (!data || typeof data !== "object" || data.protocol !== FYRA_MFE_PROTOCOL) return;
 
     // 1. Legacy MFE_INIT_CONTEXT
     if (data.type === "MFE_INIT_CONTEXT" && data.payload && typeof data.payload === "object") {
-      handleContextMessage(data.payload as Record<string, unknown>, event.origin);
+      handleContextMessage(data.payload as Record<string, unknown>, canonicalOrigin);
       return;
     }
 
-    // 2. Canonical ADR-011 fyra:mfe:context
+    // 2. Canonical ADR-011 fyra:mfe:context (defensively unwrap legacy nested payload; top-level takes precedence)
     if (data.type === "fyra:mfe:context") {
-      handleContextMessage(data, event.origin);
+      const ctxSource =
+        data.payload && typeof data.payload === "object" && !Array.isArray(data.payload)
+          ? { ...(data.payload as Record<string, unknown>), ...data }
+          : data;
+      handleContextMessage(ctxSource, canonicalOrigin);
       return;
     }
 
     // 3. Legacy MFE_THEME_CHANGE
     if (data.type === "MFE_THEME_CHANGE") {
-      const theme: FyraMfeTheme = data.theme === "dark" ? "dark" : "light";
-      const accent =
+      const explicitTheme: FyraMfeTheme | undefined =
+        data.theme === "dark" || data.theme === "light" ? data.theme : undefined;
+      const theme: FyraMfeTheme = explicitTheme ?? latestContext?.theme ?? "light";
+      const explicitPaletteId = readSafePaletteId(data.paletteId);
+      const explicitAccent =
         typeof data.accentColor === "string" && SAFE_HEX_COLOR_RE.test(data.accentColor.trim())
           ? data.accentColor.trim()
           : undefined;
-      if (latestContext) {
-        latestContext = { ...latestContext, theme, ...(accent ? { accentColor: accent } : {}) };
+      const explicitTokens = readSafeThemeTokens(data.themeTokens);
+      const explicitLocale =
+        typeof data.locale === "string" && data.locale.trim() ? data.locale.trim() : undefined;
+      const { hostCapabilities: explicitCaps, hostChrome: explicitHostChrome } =
+        parseHostCapabilities(data.hostCapabilities, data.hostChrome);
+      const paletteChanged = Boolean(
+        explicitPaletteId &&
+          latestContext?.paletteId &&
+          explicitPaletteId !== latestContext.paletteId
+      );
+      const nextPaletteId = explicitPaletteId ?? latestContext?.paletteId;
+      const nextAccent = explicitAccent ?? (paletteChanged ? undefined : latestContext?.accentColor);
+      let nextTokens: Record<string, string> | undefined = explicitTokens
+        ? paletteChanged
+          ? { ...explicitTokens }
+          : { ...(latestContext?.themeTokens || {}), ...explicitTokens }
+        : paletteChanged
+          ? undefined
+          : latestContext?.themeTokens
+            ? { ...latestContext.themeTokens }
+            : undefined;
+      if (
+        nextTokens &&
+        explicitAccent &&
+        (!explicitTokens || !explicitTokens["--fyra-accent"]) &&
+        nextTokens["--fyra-accent"]
+      ) {
+        nextTokens = { ...nextTokens, "--fyra-accent": explicitAccent };
       }
-      options.onThemeChange?.(theme, event.origin, accent);
+
+      activeHostOrigin = canonicalOrigin;
+      if (latestContext) {
+        const updated: FyraEmbedInitContext = {
+          ...latestContext,
+          theme,
+          locale: explicitLocale ?? latestContext.locale,
+        };
+        if (nextPaletteId) updated.paletteId = nextPaletteId;
+        else delete updated.paletteId;
+        if (nextAccent) updated.accentColor = nextAccent;
+        else delete updated.accentColor;
+        if (nextTokens) updated.themeTokens = nextTokens;
+        else delete updated.themeTokens;
+        if (typeof explicitHostChrome === "boolean") updated.hostChrome = explicitHostChrome;
+        if (explicitCaps) updated.hostCapabilities = explicitCaps;
+        latestContext = updated;
+      }
+      options.onThemeChange?.(theme, canonicalOrigin, explicitAccent);
+      emitLocaleIfChanged(explicitLocale, canonicalOrigin);
+      emitThemeTokensIfChanged(
+        {
+          theme,
+          ...(nextPaletteId ? { paletteId: nextPaletteId } : {}),
+          ...(nextAccent ? { accentColor: nextAccent } : {}),
+          ...(nextTokens ? { themeTokens: nextTokens } : {}),
+        },
+        Boolean(explicitTheme || explicitPaletteId || explicitAccent || explicitTokens),
+        canonicalOrigin
+      );
       return;
     }
 
@@ -469,7 +779,7 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
       const requestId = data.requestId.trim();
       const route = typeof data.route === "string" ? data.route.trim() : "";
       if (!requestId) return;
-      activeHostOrigin = event.origin;
+      activeHostOrigin = canonicalOrigin;
 
       const replyAck = (ack: Omit<FyraMfeAckPayload, "requestId">) => {
         if (destroyed) return;
@@ -487,7 +797,7 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
               ...(ack.code ? { code: ack.code } : {}),
               ...(ack.error ? { error: ack.error } : {}),
             },
-            event.origin
+            canonicalOrigin
           );
         } catch {
           // Ignore postMessage failure if parent closed
@@ -521,7 +831,7 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
 
       const handlerRef = navigateHandler;
       void Promise.resolve()
-        .then(() => handlerRef(payload, event.origin))
+        .then(() => handlerRef(payload, canonicalOrigin))
         .then((res) => {
           if (res === false) {
             replyAck({ ok: false, code: "navigation_declined", error: "Guest declined navigation." });
@@ -705,8 +1015,14 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
     onNavigate,
     reportResize,
     getContext: () => (latestContext ? { ...latestContext } : null),
-    hasHostCapability: (capability: string) =>
-      Boolean(latestContext?.hostCapabilities?.includes(capability)),
+    hasHostCapability: (capability: string) => {
+      if (capability === "hostChrome" || capability === "host-chrome") {
+        if (typeof latestContext?.hostChrome === "boolean") {
+          return latestContext.hostChrome;
+        }
+      }
+      return Boolean(latestContext?.hostCapabilities?.includes(capability));
+    },
     invokeAction,
     notify: ({ type = "info", message }) =>
       invokeAction("notify", { type, message: String(message || "").trim().slice(0, 300) }),
@@ -772,15 +1088,16 @@ export interface FyraHostNavigateTarget {
   readonly replace?: boolean;
 }
 
-export type FyraHostContextPayload = Partial<FyraEmbedInitContext> & {
+export type FyraHostContextPayload = Omit<Partial<FyraEmbedInitContext>, "hostCapabilities"> & {
   readonly theme: FyraMfeTheme;
+  readonly hostCapabilities?: FyraHostCapabilitiesInput;
 };
 
 export interface FyraHostBridgeOptions {
   /** Target guest iframe element (or getter returning its contentWindow). */
   iframe: FyraHostIframeLike | (() => Window | null);
   /**
-   * Explicit allowlist of trusted guest http(s) origins.
+   * Explicit allowlist of trusted guest http(s) or `dsh-app://app` origins.
    * Wildcard "*" is strictly rejected to prevent cross-origin token/context leakage.
    */
   allowedGuestOrigins: string[];
@@ -809,7 +1126,11 @@ export interface FyraHostBridgeHandle {
   /** Sends theme/token update (`fyra:mfe:context` + legacy `MFE_THEME_CHANGE`) to the guest iframe. */
   sendTheme: (
     theme: FyraMfeTheme,
-    options?: { accentColor?: string; themeTokens?: Readonly<Record<string, string>> }
+    options?: {
+      paletteId?: string;
+      accentColor?: string;
+      themeTokens?: Readonly<Record<string, string>>;
+    }
   ) => boolean;
   /** Dispatches `fyra:mfe:navigate` and awaits the guest's `fyra:mfe:ack` (or timeout/error ack). */
   navigate: (
@@ -845,7 +1166,7 @@ export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBr
   );
   if (normalizedOrigins.length === 0) {
     throw new Error(
-      "createFyraHostBridge requires at least one valid http(s) origin in allowedGuestOrigins (wildcard '*' is forbidden)."
+      "createFyraHostBridge requires at least one valid http(s) or dsh-app://app origin in allowedGuestOrigins (wildcard '*' is forbidden)."
     );
   }
   const allowedSet = new Set(normalizedOrigins);
@@ -898,7 +1219,8 @@ export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBr
 
   const handleMessage = (event: MessageEvent) => {
     if (destroyed) return;
-    if (!allowedSet.has(event.origin)) return;
+    const normalizedEventOrigin = normalizeOrigin(event.origin || "");
+    if (!normalizedEventOrigin || !allowedSet.has(normalizedEventOrigin)) return;
     const targetWindow = resolveTargetWindow();
     if (!targetWindow || event.source !== targetWindow) return;
 
@@ -907,7 +1229,7 @@ export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBr
 
     // 1. Guest ready handshake
     if (data.type === "fyra:mfe:ready" || data.type === "MFE_READY") {
-      activeGuestOrigin = event.origin;
+      activeGuestOrigin = normalizedEventOrigin;
       const legacy = data.type === "MFE_READY";
       const caps = Array.isArray(data.capabilities)
         ? data.capabilities
@@ -927,16 +1249,16 @@ export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBr
           capabilities: [...guestCapabilities],
           legacy,
         },
-        event.origin
+        normalizedEventOrigin
       );
       return;
     }
 
     // 2. Auto-height resize
     if (data.type === "fyra:mfe:resize" && typeof data.height === "number" && Number.isFinite(data.height)) {
-      activeGuestOrigin = event.origin;
+      activeGuestOrigin = normalizedEventOrigin;
       const clamped = Math.max(1, Math.min(4000, Math.round(data.height)));
-      options.onResize?.(clamped, event.origin);
+      options.onResize?.(clamped, normalizedEventOrigin);
       return;
     }
 
@@ -946,7 +1268,7 @@ export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBr
       typeof data.requestId === "string" &&
       typeof data.action === "string"
     ) {
-      activeGuestOrigin = event.origin;
+      activeGuestOrigin = normalizedEventOrigin;
       const requestId = data.requestId.trim();
       const action = data.action.trim();
       if (!requestId || !action) return;
@@ -963,14 +1285,14 @@ export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBr
             code: "not_implemented",
             error: `Host has not registered a handler for action "${action}".`,
           },
-          event.origin
+          normalizedEventOrigin
         );
         return;
       }
       const meta: FyraHostActionMeta = {
         requestId,
         ...(typeof data.instanceId === "string" ? { instanceId: data.instanceId } : {}),
-        guestOrigin: event.origin,
+        guestOrigin: normalizedEventOrigin,
       };
       void Promise.resolve()
         .then(() => options.onAction!(action, payload, meta))
@@ -982,7 +1304,7 @@ export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBr
               ok: true,
               ...(res && typeof res === "object" && !Array.isArray(res) ? { result: res } : {}),
             },
-            event.origin
+            normalizedEventOrigin
           );
         })
         .catch((err: unknown) => {
@@ -994,7 +1316,7 @@ export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBr
               code: "action_failed",
               error: err instanceof Error ? err.message : String(err),
             },
-            event.origin
+            normalizedEventOrigin
           );
         });
       return;
@@ -1023,7 +1345,7 @@ export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBr
     if (data.type === "fyra:mfe:event" && typeof data.topic === "string") {
       const topic = data.topic.trim();
       if (!SAFE_TOPIC_RE.test(topic)) return;
-      options.onEvent?.(topic, data.payload, event.origin);
+      options.onEvent?.(topic, data.payload, normalizedEventOrigin);
     }
   };
 
@@ -1038,12 +1360,25 @@ export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBr
         typeof ctx.accentColor === "string" && SAFE_HEX_COLOR_RE.test(ctx.accentColor.trim())
           ? ctx.accentColor.trim()
           : undefined;
+      const safePaletteId = readSafePaletteId(ctx.paletteId);
+      const { hostCapabilities: parsedCaps, hostChrome: parsedHostChrome } = parseHostCapabilities(
+        ctx.hostCapabilities,
+        ctx.hostChrome
+      );
+      const {
+        paletteId: _rawPalette,
+        accentColor: _rawAccent,
+        themeTokens: _rawTokens,
+        ...restCtx
+      } = ctx;
       const canonical = {
         type: "fyra:mfe:context",
-        ...ctx,
+        ...restCtx,
         theme: ctx.theme === "dark" ? "dark" : "light",
+        ...(safePaletteId ? { paletteId: safePaletteId } : {}),
         ...(safeAccent ? { accentColor: safeAccent } : {}),
         ...(safeTokens ? { themeTokens: safeTokens } : {}),
+        ...(typeof parsedHostChrome === "boolean" ? { hostChrome: parsedHostChrome } : {}),
       };
       const ok = postToGuest(canonical);
       if (sendOpts?.includeLegacyAlias && ctx.ticket) {
@@ -1059,13 +1394,16 @@ export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBr
             workspaceId: ctx.workspaceId ?? "",
             ...(ctx.projectKey ? { projectKey: ctx.projectKey } : {}),
             theme: ctx.theme === "dark" ? "dark" : "light",
+            ...(safePaletteId ? { paletteId: safePaletteId } : {}),
             ...(safeAccent ? { accentColor: safeAccent } : {}),
+            ...(safeTokens ? { themeTokens: safeTokens } : {}),
             locale: ctx.locale ?? "zh-CN",
             verifyEndpoint: ctx.verifyEndpoint ?? "",
             ...(ctx.platform ? { platform: ctx.platform } : {}),
             ...(ctx.surface ? { surface: ctx.surface } : {}),
             ...(ctx.mobileMode ? { mobileMode: ctx.mobileMode } : {}),
-            ...(ctx.hostCapabilities ? { hostCapabilities: ctx.hostCapabilities } : {}),
+            ...(typeof parsedHostChrome === "boolean" ? { hostChrome: parsedHostChrome } : {}),
+            ...(parsedCaps ? { hostCapabilities: parsedCaps } : {}),
           },
         });
       }
@@ -1074,6 +1412,7 @@ export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBr
 
     sendTheme(theme, themeOpts) {
       const normalizedTheme: FyraMfeTheme = theme === "dark" ? "dark" : "light";
+      const safePaletteId = readSafePaletteId(themeOpts?.paletteId);
       const safeAccent =
         typeof themeOpts?.accentColor === "string" &&
         SAFE_HEX_COLOR_RE.test(themeOpts.accentColor.trim())
@@ -1083,13 +1422,16 @@ export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBr
       const sentCanonical = postToGuest({
         type: "fyra:mfe:context",
         theme: normalizedTheme,
+        ...(safePaletteId ? { paletteId: safePaletteId } : {}),
         ...(safeAccent ? { accentColor: safeAccent } : {}),
         ...(safeTokens ? { themeTokens: safeTokens } : {}),
       });
       const sentLegacy = postToGuest({
         type: "MFE_THEME_CHANGE",
         theme: normalizedTheme,
+        ...(safePaletteId ? { paletteId: safePaletteId } : {}),
         ...(safeAccent ? { accentColor: safeAccent } : {}),
+        ...(safeTokens ? { themeTokens: safeTokens } : {}),
       });
       return sentCanonical || sentLegacy;
     },

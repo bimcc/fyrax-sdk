@@ -49,6 +49,11 @@
         "projectKey": { "type": "string" },
         "userName": { "type": "string" },
         "theme": { "enum": ["light", "dark"] },
+        "paletteId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "maxLength": 64
+        },
         "accentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
         "themeTokens": {
           "type": "object",
@@ -59,9 +64,31 @@
         "platform": { "enum": ["fyrax-web", "fyraxcode-studio", "fyrax-desktop", "fyrax-mobile"] },
         "surface": { "enum": ["web", "desktop", "mobile"] },
         "mobileMode": { "enum": ["native", "dedicated_h5", "responsive_web", "desktop_only"] },
+        "hostChrome": {
+          "type": "boolean",
+          "description": "Whether the host shell already provides the standard topbar/user menu chrome (e.g. fyrax-web = true, fyrax-desktop = false)."
+        },
         "hostCapabilities": {
-          "type": "array",
-          "items": { "type": "string", "maxLength": 64 }
+          "oneOf": [
+            {
+              "type": "array",
+              "items": { "type": "string", "maxLength": 64 }
+            },
+            {
+              "type": "object",
+              "properties": {
+                "hostChrome": {
+                  "type": "boolean",
+                  "description": "Whether the host shell already provides the standard topbar/user menu chrome (e.g. fyrax-web = true, fyrax-desktop = false)."
+                },
+                "capabilities": {
+                  "type": "array",
+                  "items": { "type": "string", "maxLength": 64 }
+                }
+              },
+              "additionalProperties": { "type": "boolean" }
+            }
+          ]
         }
       }
     },
@@ -169,15 +196,46 @@
             "workspaceId": { "type": "string" },
             "projectKey": { "type": "string" },
             "theme": { "enum": ["light", "dark"] },
+            "paletteId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+              "maxLength": 64
+            },
             "accentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+            "themeTokens": {
+              "type": "object",
+              "additionalProperties": { "type": "string", "maxLength": 128 }
+            },
             "locale": { "type": "string" },
             "verifyEndpoint": { "type": "string" },
             "platform": { "type": "string" },
             "surface": { "enum": ["web", "desktop", "mobile"] },
             "mobileMode": { "enum": ["native", "dedicated_h5", "responsive_web", "desktop_only"] },
+            "hostChrome": {
+              "type": "boolean",
+              "description": "Whether the host shell already provides the standard topbar/user menu chrome (e.g. fyrax-web = true, fyrax-desktop = false)."
+            },
             "hostCapabilities": {
-              "type": "array",
-              "items": { "type": "string" }
+              "oneOf": [
+                {
+                  "type": "array",
+                  "items": { "type": "string", "maxLength": 64 }
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "hostChrome": {
+                      "type": "boolean",
+                      "description": "Whether the host shell already provides the standard topbar/user menu chrome (e.g. fyrax-web = true, fyrax-desktop = false)."
+                    },
+                    "capabilities": {
+                      "type": "array",
+                      "items": { "type": "string", "maxLength": 64 }
+                    }
+                  },
+                  "additionalProperties": { "type": "boolean" }
+                }
+              ]
             }
           }
         }
@@ -192,7 +250,43 @@
         "protocol": { "const": "fyra.mfe.v1" },
         "type": { "const": "MFE_THEME_CHANGE" },
         "theme": { "enum": ["light", "dark"] },
-        "accentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" }
+        "paletteId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "maxLength": 64
+        },
+        "accentColor": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+        "themeTokens": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "maxLength": 128 }
+        },
+        "locale": { "type": "string" },
+        "hostChrome": {
+          "type": "boolean",
+          "description": "Whether the host shell already provides the standard topbar/user menu chrome (e.g. fyrax-web = true, fyrax-desktop = false)."
+        },
+        "hostCapabilities": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": { "type": "string", "maxLength": 64 }
+            },
+            {
+              "type": "object",
+              "properties": {
+                "hostChrome": {
+                  "type": "boolean",
+                  "description": "Whether the host shell already provides the standard topbar/user menu chrome (e.g. fyrax-web = true, fyrax-desktop = false)."
+                },
+                "capabilities": {
+                  "type": "array",
+                  "items": { "type": "string", "maxLength": 64 }
+                }
+              },
+              "additionalProperties": { "type": "boolean" }
+            }
+          ]
+        }
       }
     }
   ]

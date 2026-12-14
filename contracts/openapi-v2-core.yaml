@@ -2222,6 +2222,34 @@ paths:
         "404": { description: Tenant or grant not found }
         "503": { description: Entitlement authority unavailable }
 
+  /api/v1/apps/fyraconvert/licensing-policy/current:
+    get:
+      tags: [App & Action Registry]
+      operationId: getConvertLicensingPolicyFeed
+      summary: Read the current read-only Ed25519-signed FyraConvert licensing policy feed envelope (supports ETag / 304)
+      security: []
+      responses:
+        "200":
+          description: Canonical signed licensing policy feed envelope JSON
+        "304":
+          description: Not Modified (matching ETag)
+        "404":
+          description: Signed licensing policy feed is not configured
+
+  /api/v1/apps/fyraconvert/licensing-trust/current:
+    get:
+      tags: [App & Action Registry]
+      operationId: getConvertLicensingTrustUpdate
+      summary: Read the current read-only bootstrap-root-signed FyraConvert licensing trust update envelope (supports ETag / 304)
+      security: []
+      responses:
+        "200":
+          description: Canonical signed licensing trust update envelope JSON
+        "304":
+          description: Not Modified (matching ETag)
+        "404":
+          description: Signed licensing trust update is not configured
+
   /api/v1/apps/fyraconvert/entitlement:
     get:
       tags: [App & Action Registry]
@@ -10159,8 +10187,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/ColleagueDirectoryMembership"
-    ConvertEdition: { type: string, enum: [none, free, standard, pro, flagship] }
-    ConvertSeatEdition: { type: string, enum: [none, standard, pro, flagship] }
+    ConvertEdition: { type: string, enum: [none, free, standard, plus, pro, flagship] }
+    ConvertSeatEdition: { type: string, enum: [none, standard, plus, pro, flagship] }
     ConvertEntitlementSource: { type: string, enum: [free_default, enterprise_seat, personal_subscription] }
     ConvertExecutionMode: { type: string, enum: [local, cloud] }
     ConvertFundingSource: { type: string, enum: [local_included, retry_protected, daily_free, quota_pack, credits] }

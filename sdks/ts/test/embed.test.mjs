@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  FYRA_DESKTOP_APP_ORIGIN,
   FYRA_MFE_PROTOCOL,
   createFyraEmbedBridge,
   createFyraHostBridge,
   isEmbeddedInFyraBox,
+  normalizeOrigin,
 } from "../dist/embed.js";
 
 function installMockWindow({
@@ -648,6 +651,516 @@ test("Guest createFyraEmbedBridge rejects non-parent event.source (sibling ifram
     assert.equal(tokens["--fyra-ctrl"], undefined);
     assert.equal(tokens["not-fyra-prefix"], undefined);
     assert.equal(Object.keys(tokens).length, 64);
+
+    bridge.destroy();
+  } finally {
+    env.restore();
+  }
+});
+
+test("normalizeOrigin allows http(s) and exact dsh-app://app while rejecting unsafe/arbitrary origins", () => {
+  assert.equal(FYRA_DESKTOP_APP_ORIGIN, "dsh-app://app");
+  assert.equal(normalizeOrigin("https://fyrax.bimcc.com"), "https://fyrax.bimcc.com");
+  assert.equal(normalizeOrigin("https://fyra.bimcc.com:8444/workspace"), "https://fyra.bimcc.com:8444");
+  assert.equal(normalizeOrigin("http://127.0.0.1:5173/"), "http://127.0.0.1:5173");
+  assert.equal(normalizeOrigin("dsh-app://app"), "dsh-app://app");
+  assert.equal(normalizeOrigin("dsh-app://app/"), "dsh-app://app");
+  assert.equal(normalizeOrigin("dsh-app://app/workbench?tab=1"), "dsh-app://app");
+  assert.equal(normalizeOrigin("DSH-APP://APP"), "dsh-app://app");
+
+  for (const invalid of [
+    "",
+    "*",
+    "dsh-app://evil",
+    "dsh-app://app.evil.com",
+    "dsh-app://app:8080",
+    "dsh-app://user:pass@app",
+    "dsh-app:app",
+    "dsh-app:///app",
+    "javascript:alert(1)",
+    "data:text/html,<h1>hi</h1>",
+    "file:///etc/passwd",
+    "https://user:pass@fyrax.bimcc.com",
+    "null",
+  ]) {
+    assert.equal(normalizeOrigin(invalid), null, `Expected normalizeOrigin(${JSON.stringify(invalid)}) to return null`);
+  }
+});
+
+test("isEmbeddedInFyraBox recognizes ?embed=fyrax-desktop and standard embed query flags", () => {
+  const env = installMockWindow({ embeddedIframe: false, hasMobileBridge: false });
+  try {
+    for (const search of [
+      "?embed=fyrax-desktop",
+      "?embed=fyrax-web",
+      "?embed=fyrabox",
+      "?embed=1",
+      "?embedded=1",
+      "?embed=true",
+    ]) {
+      env.mockWindow.location.search = search;
+      assert.equal(isEmbeddedInFyraBox(), true, `Expected ${search} to report embedded=true`);
+    }
+    for (const search of ["", "?embed=0", "?embed=other", "?foo=bar"]) {
+      env.mockWindow.location.search = search;
+      assert.equal(isEmbeddedInFyraBox(), false, `Expected ${search} to report embedded=false`);
+    }
+  } finally {
+    env.restore();
+  }
+});
+
+test("FyraX-Desktop dsh-app://app strict handshake, hostChrome negotiation, and RPC without '*'", async () => {
+  const env = installMockWindow({ embeddedIframe: true });
+  try {
+    const receivedContexts = [];
+    const bridge = createFyraEmbedBridge({
+      allowedHostOrigins: ["dsh-app://app", "dsh-app://evil", "javascript:alert(1)"],
+      onInitContext(ctx, origin) {
+        receivedContexts.push({ ctx, origin });
+      },
+    });
+
+    // Ready messages posted strictly to dsh-app://app (never '*' or dsh-app://evil)
+    assert.equal(env.postedToParent.length, 2);
+    assert.equal(env.postedToParent[0].targetOrigin, "dsh-app://app");
+    assert.equal(env.postedToParent[0].msg.type, "fyra:mfe:ready");
+    assert.equal(env.postedToParent[1].targetOrigin, "dsh-app://app");
+    assert.equal(env.postedToParent[1].msg.type, "MFE_READY");
+
+    // Arbitrary dsh-app:// origin is rejected even from window.parent
+    env.mockWindow.dispatchMessage("dsh-app://evil", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      ticket: "tk_evil_desktop",
+      theme: "dark",
+    });
+    assert.equal(receivedContexts.length, 0);
+
+    // Exact dsh-app://app origin succeeds with hostCapabilities object (`hostChrome: false`)
+    env.mockWindow.dispatchMessage("dsh-app://app", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      ticket: "tk_desktop_001",
+      clientId: "fyrabim",
+      moduleKey: "models",
+      tenantId: "t-desktop",
+      tenantCode: "bimcc",
+      workspaceId: "ws-desktop",
+      theme: "dark",
+      paletteId: "indigo",
+      accentColor: "#6366f1",
+      locale: "zh-CN",
+      verifyEndpoint: "https://fyrax.bimcc.com/api/v1/oauth2/embed-tickets:verify",
+      platform: "fyrax-desktop",
+      surface: "desktop",
+      hostCapabilities: {
+        hostChrome: false,
+        capabilities: ["notify", "set-title", "refresh-ticket"],
+      },
+    });
+
+    assert.equal(receivedContexts.length, 1);
+    assert.equal(receivedContexts[0].origin, "dsh-app://app");
+    assert.equal(receivedContexts[0].ctx.platform, "fyrax-desktop");
+    assert.equal(receivedContexts[0].ctx.paletteId, "indigo");
+    assert.equal(receivedContexts[0].ctx.hostChrome, false);
+    assert.equal(bridge.hasHostCapability("hostChrome"), false);
+    assert.equal(bridge.hasHostCapability("notify"), true);
+    assert.equal(bridge.hasHostCapability("refresh-ticket"), true);
+
+    // Subsequent RPC uses exact targetOrigin "dsh-app://app"
+    const titlePromise = bridge.setTitle("Desktop Tab");
+    const lastPost = env.postedToParent.at(-1);
+    assert.equal(lastPost.targetOrigin, "dsh-app://app");
+    assert.equal(lastPost.msg.action, "set-title");
+    env.mockWindow.dispatchMessage("dsh-app://app", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:ack",
+      requestId: lastPost.msg.requestId,
+      ok: true,
+      result: { title: "Desktop Tab" },
+    });
+    const ack = await titlePromise;
+    assert.equal(ack.ok, true);
+
+    // Updating hostChrome: true (e.g. FyraX-Web style top-level flag) flips hasHostCapability("hostChrome")
+    env.mockWindow.dispatchMessage("dsh-app://app", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      theme: "light",
+      hostChrome: true,
+    });
+    assert.equal(bridge.getContext()?.hostChrome, true);
+    assert.equal(bridge.hasHostCapability("hostChrome"), true);
+
+    bridge.destroy();
+  } finally {
+    env.restore();
+  }
+});
+
+test("paletteId, onLocaleChange, and onThemeTokensChange fire on initial and subsequent context/theme updates without duplicates", () => {
+  const env = installMockWindow({ embeddedIframe: true });
+  try {
+    const localeEvents = [];
+    const tokenEvents = [];
+    const legacyThemes = [];
+
+    const bridge = createFyraEmbedBridge({
+      allowedHostOrigins: ["https://fyrax.bimcc.com"],
+      onInitContext() {},
+      onThemeChange(theme, origin, accentColor) {
+        legacyThemes.push({ theme, origin, accentColor });
+      },
+      onLocaleChange(locale, origin) {
+        localeEvents.push({ locale, origin });
+      },
+      onThemeTokensChange(payload, origin) {
+        tokenEvents.push({ payload, origin });
+      },
+    });
+
+    // 1. Initial fyra:mfe:context triggers both onLocaleChange and onThemeTokensChange
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      ticket: "tk_wave1_001",
+      theme: "light",
+      paletteId: "indigo",
+      accentColor: "#4f46e5",
+      themeTokens: {
+        "--fyra-accent": "#4f46e5",
+        "--fyra-accent-hover": "#4338ca",
+      },
+      locale: "zh-CN",
+      hostChrome: true,
+      hostCapabilities: ["notify", "navigate"],
+    });
+
+    assert.deepEqual(localeEvents, [{ locale: "zh-CN", origin: "https://fyrax.bimcc.com" }]);
+    assert.deepEqual(tokenEvents, [
+      {
+        origin: "https://fyrax.bimcc.com",
+        payload: {
+          theme: "light",
+          paletteId: "indigo",
+          accentColor: "#4f46e5",
+          themeTokens: {
+            "--fyra-accent": "#4f46e5",
+            "--fyra-accent-hover": "#4338ca",
+          },
+        },
+      },
+    ]);
+    assert.equal(bridge.getContext()?.paletteId, "indigo");
+    assert.equal(bridge.getContext()?.hostChrome, true);
+
+    // 2. Duplicate MFE_INIT_CONTEXT with identical theme/locale does NOT double-fire callbacks
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "MFE_INIT_CONTEXT",
+      payload: {
+        ticket: "tk_wave1_001",
+        theme: "light",
+        paletteId: "indigo",
+        accentColor: "#4f46e5",
+        locale: "zh-CN",
+      },
+    });
+    assert.equal(localeEvents.length, 1);
+    assert.equal(tokenEvents.length, 1);
+
+    // 3. Subsequent locale-only fyra:mfe:context fires onLocaleChange and preserves theme/palette
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      locale: "en-US",
+    });
+    assert.equal(localeEvents.length, 2);
+    assert.deepEqual(localeEvents[1], { locale: "en-US", origin: "https://fyrax.bimcc.com" });
+    assert.equal(tokenEvents.length, 1);
+    assert.equal(bridge.getContext()?.locale, "en-US");
+    assert.equal(bridge.getContext()?.theme, "light");
+    assert.equal(bridge.getContext()?.paletteId, "indigo");
+
+    // 4. Subsequent fyra:mfe:context changing paletteId + theme fires onThemeTokensChange without resetting locale
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      theme: "dark",
+      paletteId: "emerald",
+      accentColor: "#14b8a6",
+      themeTokens: { "--fyra-accent": "#14b8a6" },
+    });
+    assert.equal(localeEvents.length, 2);
+    assert.equal(bridge.getContext()?.locale, "en-US");
+    assert.equal(tokenEvents.length, 2);
+    assert.deepEqual(tokenEvents[1], {
+      origin: "https://fyrax.bimcc.com",
+      payload: {
+        theme: "dark",
+        paletteId: "emerald",
+        accentColor: "#14b8a6",
+        themeTokens: { "--fyra-accent": "#14b8a6" },
+      },
+    });
+
+    // 5. Subsequent MFE_THEME_CHANGE updating paletteId, accentColor, and themeTokens fires callbacks
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "MFE_THEME_CHANGE",
+      theme: "light",
+      paletteId: "amber",
+      accentColor: "#d97706",
+      themeTokens: {
+        "--fyra-accent": "#d97706",
+        "--fyra-accent-hover": "#b45309",
+      },
+    });
+    assert.equal(tokenEvents.length, 3);
+    assert.deepEqual(tokenEvents[2], {
+      origin: "https://fyrax.bimcc.com",
+      payload: {
+        theme: "light",
+        paletteId: "amber",
+        accentColor: "#d97706",
+        themeTokens: {
+          "--fyra-accent": "#d97706",
+          "--fyra-accent-hover": "#b45309",
+        },
+      },
+    });
+    assert.equal(legacyThemes.at(-1)?.theme, "light");
+    assert.equal(legacyThemes.at(-1)?.accentColor, "#d97706");
+    assert.equal(bridge.getContext()?.paletteId, "amber");
+    assert.equal(bridge.getContext()?.accentColor, "#d97706");
+
+    bridge.destroy();
+  } finally {
+    env.restore();
+  }
+});
+
+test("createFyraHostBridge forwards paletteId/hostChrome and supports dsh-app://app origin", () => {
+  const listeners = new Set();
+  const postedToGuest = [];
+  const guestWindow = {
+    postMessage(msg, targetOrigin) {
+      postedToGuest.push({ msg, targetOrigin });
+    },
+  };
+  const mockHostWindow = {
+    addEventListener(type, fn) {
+      if (type === "message") listeners.add(fn);
+    },
+    removeEventListener(type, fn) {
+      if (type === "message") listeners.delete(fn);
+    },
+  };
+  const prevWindow = globalThis.window;
+  globalThis.window = mockHostWindow;
+  try {
+    const host = createFyraHostBridge({
+      iframe: { contentWindow: guestWindow },
+      allowedGuestOrigins: ["dsh-app://app"],
+    });
+
+    assert.equal(
+      host.sendContext({
+        ticket: "tk_desktop_host_1234",
+        theme: "dark",
+        paletteId: "violet",
+        accentColor: "#8b5cf6",
+        hostCapabilities: { hostChrome: false, notify: true },
+      }),
+      true
+    );
+    assert.equal(postedToGuest[0].targetOrigin, "dsh-app://app");
+    assert.equal(postedToGuest[0].msg.paletteId, "violet");
+    assert.equal(postedToGuest[0].msg.hostChrome, false);
+
+    assert.equal(
+      host.sendTheme("light", {
+        paletteId: "ocean",
+        accentColor: "#2563eb",
+        themeTokens: { "--fyra-accent": "#2563eb" },
+      }),
+      true
+    );
+    const canonicalThemeMsg = postedToGuest.at(-2).msg;
+    const legacyThemeMsg = postedToGuest.at(-1).msg;
+    assert.equal(canonicalThemeMsg.type, "fyra:mfe:context");
+    assert.equal(canonicalThemeMsg.paletteId, "ocean");
+    assert.equal(legacyThemeMsg.type, "MFE_THEME_CHANGE");
+    assert.equal(legacyThemeMsg.paletteId, "ocean");
+    assert.deepEqual(legacyThemeMsg.themeTokens, { "--fyra-accent": "#2563eb" });
+
+    host.destroy();
+  } finally {
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+  }
+});
+
+test("contracts/fyra-mfe-v1.schema.json declares paletteId, hostChrome, and hostCapabilities on context and theme messages", () => {
+  const schema = JSON.parse(
+    readFileSync(new URL("../../../contracts/fyra-mfe-v1.schema.json", import.meta.url), "utf8")
+  );
+  const byType = new Map(
+    schema.oneOf.map((entry) => [entry?.properties?.type?.const, entry])
+  );
+
+  const contextProps = byType.get("fyra:mfe:context")?.properties;
+  assert.ok(contextProps?.paletteId, "fyra:mfe:context must declare paletteId");
+  assert.equal(contextProps?.hostChrome?.type, "boolean");
+  assert.ok(Array.isArray(contextProps?.hostCapabilities?.oneOf));
+  assert.equal(
+    contextProps.hostCapabilities.oneOf[1]?.properties?.hostChrome?.type,
+    "boolean"
+  );
+
+  const legacyInitProps = byType.get("MFE_INIT_CONTEXT")?.properties?.payload?.properties;
+  assert.ok(legacyInitProps?.paletteId, "MFE_INIT_CONTEXT.payload must declare paletteId");
+  assert.equal(legacyInitProps?.hostChrome?.type, "boolean");
+  assert.equal(
+    legacyInitProps?.hostCapabilities?.oneOf?.[1]?.properties?.hostChrome?.type,
+    "boolean"
+  );
+
+  const themeChangeProps = byType.get("MFE_THEME_CHANGE")?.properties;
+  assert.ok(themeChangeProps?.paletteId, "MFE_THEME_CHANGE must declare paletteId");
+  assert.ok(themeChangeProps?.themeTokens, "MFE_THEME_CHANGE must declare themeTokens");
+  assert.equal(themeChangeProps?.hostChrome?.type, "boolean");
+  assert.equal(
+    themeChangeProps?.hostCapabilities?.oneOf?.[1]?.properties?.hostChrome?.type,
+    "boolean"
+  );
+});
+
+test("fyra:mfe:context accepts both flat and nested-payload envelopes and preserves all 6 hostCapabilities with hostChrome=true", () => {
+  const env = installMockWindow({ embeddedIframe: true });
+  try {
+    const receivedContexts = [];
+    const receivedLocales = [];
+    const receivedThemes = [];
+    const expectedCaps = [
+      "notify",
+      "navigate",
+      "refresh-ticket",
+      "set-title",
+      "set-dirty",
+      "document.origin",
+    ];
+
+    const bridge = createFyraEmbedBridge({
+      allowedHostOrigins: ["https://fyrax.bimcc.com"],
+      onInitContext(ctx, origin) {
+        receivedContexts.push({ ctx, origin });
+      },
+      onLocaleChange(locale, origin) {
+        receivedLocales.push({ locale, origin });
+      },
+      onThemeTokensChange(payload, origin) {
+        receivedThemes.push({ payload, origin });
+      },
+    });
+
+    // 1. Nested-payload fyra:mfe:context (legacy emitter shape) with top-level precedence check
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      theme: "dark",
+      payload: {
+        ticket: "tk_nested_001",
+        clientId: "fyrabim",
+        moduleKey: "models",
+        tenantId: "t-nested",
+        tenantCode: "bimcc",
+        workspaceId: "ws-nested",
+        theme: "light", // overridden by top-level theme: "dark"
+        paletteId: "ocean",
+        accentColor: "#3b82f6",
+        locale: "en-US",
+        verifyEndpoint: "https://fyrax.bimcc.com/api/v1/oauth2/embed-tickets:verify",
+        platform: "fyrax-web",
+        hostCapabilities: {
+          hostChrome: true,
+          capabilities: expectedCaps,
+        },
+      },
+    });
+
+    assert.equal(receivedContexts.length, 1);
+    const nestedCtx = receivedContexts[0].ctx;
+    assert.equal(nestedCtx.ticket, "tk_nested_001");
+    assert.equal(nestedCtx.theme, "dark");
+    assert.equal(nestedCtx.paletteId, "ocean");
+    assert.equal(nestedCtx.accentColor, "#3b82f6");
+    assert.equal(nestedCtx.locale, "en-US");
+    assert.equal(nestedCtx.hostChrome, true);
+    assert.equal(bridge.hasHostCapability("hostChrome"), true);
+    for (const cap of expectedCaps) {
+      assert.equal(
+        bridge.hasHostCapability(cap),
+        true,
+        `Expected nested payload hostCapabilities to preserve ${cap}`
+      );
+      assert.ok(
+        nestedCtx.hostCapabilities?.includes(cap),
+        `Expected ctx.hostCapabilities to contain ${cap}`
+      );
+    }
+    assert.deepEqual(receivedLocales, [{ locale: "en-US", origin: "https://fyrax.bimcc.com" }]);
+    assert.equal(receivedThemes.length, 1);
+    assert.equal(receivedThemes[0].payload.theme, "dark");
+    assert.equal(receivedThemes[0].payload.paletteId, "ocean");
+
+    // 2. Canonical flat fyra:mfe:context envelope with hostChrome=true + all 6 capabilities
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      ticket: "tk_flat_002",
+      clientId: "fyrabim",
+      moduleKey: "models",
+      tenantId: "t-flat",
+      tenantCode: "bimcc",
+      workspaceId: "ws-flat",
+      theme: "light",
+      paletteId: "indigo",
+      accentColor: "#4f46e5",
+      locale: "zh-CN",
+      verifyEndpoint: "https://fyrax.bimcc.com/api/v1/oauth2/embed-tickets:verify",
+      platform: "fyrax-web",
+      hostCapabilities: {
+        hostChrome: true,
+        capabilities: expectedCaps,
+      },
+    });
+
+    assert.equal(receivedContexts.length, 2);
+    const flatCtx = receivedContexts[1].ctx;
+    assert.equal(flatCtx.ticket, "tk_flat_002");
+    assert.equal(flatCtx.theme, "light");
+    assert.equal(flatCtx.paletteId, "indigo");
+    assert.equal(flatCtx.locale, "zh-CN");
+    assert.equal(flatCtx.hostChrome, true);
+    assert.equal(bridge.hasHostCapability("hostChrome"), true);
+    for (const cap of expectedCaps) {
+      assert.equal(
+        bridge.hasHostCapability(cap),
+        true,
+        `Expected flat payload hostCapabilities to preserve ${cap}`
+      );
+      assert.ok(
+        flatCtx.hostCapabilities?.includes(cap),
+        `Expected flat ctx.hostCapabilities to contain ${cap}`
+      );
+    }
+    assert.deepEqual(receivedLocales[1], { locale: "zh-CN", origin: "https://fyrax.bimcc.com" });
+    assert.equal(receivedThemes.length, 2);
+    assert.equal(receivedThemes[1].payload.theme, "light");
+    assert.equal(receivedThemes[1].payload.paletteId, "indigo");
 
     bridge.destroy();
   } finally {
