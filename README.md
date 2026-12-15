@@ -11,7 +11,9 @@
 
 ---
 
-> **架构总纲（必读第一篇）**：接入 Fyra 生态前请先阅读 **[《Fyra 全生态统一身份、宿主容器协议、分级壳体与 AI 智能体收敛总纲（ADR-011）》](docs/architecture-convergence-charter.md)**——明确全生态唯一登录底座（OIDC + 30s `embed-ticket`，禁止自绘第二套密码登录页）、唯一 `fyra.mfe.v1` 容器超集协议、四档 UI 套件（含 L1.5 `@fyraopen/theme-tokens`）与 8 条工程铁律；桌面客户端接入与全端认证错误文案标准请同步阅读 **[《桌面端登录强收敛与人性化认证错误治理规范（ADR-017）》](docs/architecture-desktop-login-convergence.md)**。
+> **架构总纲与全景指南（必读）**：
+> - **产品总体架构与全栈集成权威指南**（面向业务/架构师/全端开发者，图文并茂）：**[《Fyra 生态产品总体架构与全栈集成权威指南》](docs/product-architecture-and-integration-guide.md)**——一文讲清 `FyraBase`、`FyraX`、`FyraHarness` 与 `FyraX SDK` 的总体关系、应用接入模式与深度阶梯（D0–D4）、Web/认证/轻重 PC 桌面/移动/多语言后端 SDK 生态及 `FyraHarness` 双形态与独立赋能方案。
+> - **架构收敛总纲（ADR-011 / ADR-017）**：**[《Fyra 全生态统一身份、宿主容器协议、分级壳体与 AI 智能体收敛总纲（ADR-011）》](docs/architecture-convergence-charter.md)**（唯一登录底座、唯一 `fyra.mfe.v1` 容器协议、四档 UI 套件与 8 条工程铁律）与 **[《桌面端登录强收敛与人性化认证错误治理规范（ADR-017）》](docs/architecture-desktop-login-convergence.md)**。
 
 ## 1. 先选接入路线：有 FyraBase 还是无需 FyraBase？
 
@@ -178,7 +180,8 @@ fyrax-sdk/
 │   ├── harness-plugin-minimal/  # FyraHarness / FyraX-Desktop：最小自包含 Cordis Plugin Bundle
 │   ├── standalone-ai-chat-bff/  # 脱离 FyraBase 的独立系统 BFF（HMAC 签名）+ <fyra-ai-chat> 最小示例
 │   └── fyraslam-client/         # FyraSLAM 最小可运行接入示例（Python + Node.js ESM + Webhook 验签）
-├── docs/                        # 架构总纲（ADR-011~017）、品牌术语表、后端/认证 UI/FyraSLAM/独立 AI 接入指南与发布同步规范
+├── docs/                        # 产品总体架构与全栈集成权威指南、架构总纲（ADR-011~017）、品牌术语表、后端/认证 UI/FyraSLAM/独立 AI 接入指南与发布同步规范
+│   ├── product-architecture-and-integration-guide.md
 │   ├── architecture-convergence-charter.md
 │   ├── architecture-app-scope-and-surfaces.md
 │   ├── architecture-document-tool-paradigm.md
