@@ -19,17 +19,30 @@ export type { PersonalPurchaseTarget } from "./personal-purchase.js";
 export { FyraxbaseApiError } from "./types.js";
 export type * from "./types.js";
 export {
+  createFyraEmbedAuthController,
   createFyraEmbedBridge,
   createFyraHostBridge,
+  IGNORABLE_EMBED_ERROR_CODES,
   isEmbeddedInFyraBox,
+  isIgnorableEmbedAbortError,
   normalizeOrigin,
   FYRA_DESKTOP_APP_ORIGIN,
   FYRA_MFE_PROTOCOL,
 } from "./embed.js";
 export type {
+  FyraEmbedAuthControllerHandle,
+  FyraEmbedAuthControllerOptions,
+  FyraEmbedAuthErrorInfo,
+  FyraEmbedAuthPhase,
+  FyraEmbedAuthState,
+  FyraEmbedBootstrapInput,
   FyraEmbedBridgeHandle,
   FyraEmbedBridgeOptions,
+  FyraEmbedExchangeContext,
   FyraEmbedInitContext,
+  FyraEmbedRefreshOptions,
+  FyraEmbedRefreshReason,
+  FyraEmbedTaggedError,
   FyraHostActionMeta,
   FyraHostBridgeHandle,
   FyraHostBridgeOptions,
@@ -46,6 +59,8 @@ export type {
   FyraMfeNotifyType,
   FyraMfeTheme,
   FyraMfeThemeTokensChangePayload,
+  FyraRefreshTicketOptions,
+  IgnorableEmbedErrorCode,
 } from "./embed.js";
 export {
   generatePkceS256Pair,

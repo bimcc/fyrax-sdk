@@ -5,11 +5,15 @@ import test from "node:test";
 import {
   FYRA_DESKTOP_APP_ORIGIN,
   FYRA_MFE_PROTOCOL,
+  IGNORABLE_EMBED_ERROR_CODES,
+  createFyraEmbedAuthController,
   createFyraEmbedBridge,
   createFyraHostBridge,
   isEmbeddedInFyraBox,
+  isIgnorableEmbedAbortError,
   normalizeOrigin,
 } from "../dist/embed.js";
+import * as rootSdk from "../dist/index.js";
 
 function installMockWindow({
   origin = "https://app.bimcc.com",
@@ -1162,6 +1166,806 @@ test("fyra:mfe:context accepts both flat and nested-payload envelopes and preser
     assert.equal(receivedThemes[1].payload.theme, "light");
     assert.equal(receivedThemes[1].payload.paletteId, "indigo");
 
+    bridge.destroy();
+  } finally {
+    env.restore();
+  }
+});
+
+test("IGNORABLE_EMBED_ERROR_CODES, isIgnorableEmbedAbortError, and root SDK re-exports", () => {
+  for (const code of [
+    "aborted",
+    "abort",
+    "cancelled",
+    "canceled",
+    "bridge_destroyed",
+    "superseded",
+    "aborterror",
+  ]) {
+    assert.equal(IGNORABLE_EMBED_ERROR_CODES.has(code), true, `Expected ${code} in IGNORABLE_EMBED_ERROR_CODES`);
+    assert.equal(isIgnorableEmbedAbortError(code), true);
+    assert.equal(isIgnorableEmbedAbortError(code.toUpperCase()), true);
+  }
+
+  const domAbort = new Error("The operation was aborted.");
+  domAbort.name = "AbortError";
+  assert.equal(isIgnorableEmbedAbortError(domAbort), true);
+
+  const taggedSuperseded = Object.assign(new Error("newer op"), { code: "superseded" });
+  assert.equal(isIgnorableEmbedAbortError(taggedSuperseded), true);
+
+  const nestedCause = new Error("wrapper", { cause: { code: "bridge_destroyed" } });
+  assert.equal(isIgnorableEmbedAbortError(nestedCause), true);
+
+  const circular = {};
+  circular.cause = circular;
+  assert.equal(isIgnorableEmbedAbortError(circular), false);
+
+  assert.equal(isIgnorableEmbedAbortError("ticket_exchange_failed"), false);
+  assert.equal(isIgnorableEmbedAbortError("session_expired"), false);
+  assert.equal(isIgnorableEmbedAbortError(new Error("HTTP 401 Unauthorized")), false);
+  assert.equal(isIgnorableEmbedAbortError(null), false);
+  assert.equal(isIgnorableEmbedAbortError(undefined), false);
+
+  assert.equal(rootSdk.IGNORABLE_EMBED_ERROR_CODES, IGNORABLE_EMBED_ERROR_CODES);
+  assert.equal(rootSdk.isIgnorableEmbedAbortError, isIgnorableEmbedAbortError);
+  assert.equal(rootSdk.createFyraEmbedAuthController, createFyraEmbedAuthController);
+});
+
+test("createFyraEmbedBridge exposes trustedParentOrigin, addAllowedOrigins sanitization, and emitEmbedError origin/abort guards", () => {
+  const env = installMockWindow({ embeddedIframe: true });
+  try {
+    const bridge = createFyraEmbedBridge({
+      allowedHostOrigins: ["https://fyrax.bimcc.com"],
+      onInitContext() {},
+    });
+
+    // Before first authenticated host message, trustedParentOrigin is null and emitEmbedError refuses to post
+    assert.equal(bridge.trustedParentOrigin, null);
+    const beforeCount = env.postedToParent.length;
+    assert.equal(bridge.emitEmbedError("ticket_exchange_failed", "not locked yet"), false);
+    assert.equal(env.postedToParent.length, beforeCount);
+
+    // addAllowedOrigins sanitizes inputs and rejects wildcards / unsafe schemes
+    bridge.addAllowedOrigins([
+      "*",
+      "javascript:alert(1)",
+      "dsh-app://evil",
+      "https://studio.bimcc.com/workspace?tab=1",
+    ]);
+
+    // Newly added valid origin is accepted and locks trustedParentOrigin
+    env.mockWindow.dispatchMessage("https://studio.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      theme: "light",
+      workspaceId: "ws-studio",
+    });
+    assert.equal(bridge.trustedParentOrigin, "https://studio.bimcc.com");
+
+    // Ignorable abort/cancel/teardown codes MUST be suppressed and post zero messages
+    const postCountBeforeSuppress = env.postedToParent.length;
+    for (const ignorable of [
+      "aborted",
+      "ABORTED",
+      "abort",
+      "cancelled",
+      "canceled",
+      "bridge_destroyed",
+      "superseded",
+      "AbortError",
+    ]) {
+      assert.equal(
+        bridge.emitEmbedError(ignorable, "should never reach host"),
+        false,
+        `Expected emitEmbedError(${JSON.stringify(ignorable)}) to return false`
+      );
+    }
+    assert.equal(env.postedToParent.length, postCountBeforeSuppress);
+
+    // Genuine fatal error posts strictly to locked trustedParentOrigin (never '*')
+    assert.equal(bridge.emitEmbedError("ticket_exchange_failed", "Backend returned 401"), true);
+    const emitted = env.postedToParent.at(-1);
+    assert.equal(emitted.targetOrigin, "https://studio.bimcc.com");
+    assert.equal(emitted.msg.protocol, FYRA_MFE_PROTOCOL);
+    assert.equal(emitted.msg.type, "fyrax:embed-error");
+    assert.equal(emitted.msg.code, "ticket_exchange_failed");
+    assert.equal(emitted.msg.reason, "Backend returned 401");
+
+    bridge.destroy();
+    assert.equal(bridge.emitEmbedError("ticket_exchange_failed", "after destroy"), false);
+  } finally {
+    env.restore();
+  }
+});
+
+test("requestRefreshTicket handles canonical ack, legacy fallback on unsupported_action and delay, real error no-fallback, and AbortSignal", async () => {
+  const env = installMockWindow({ embeddedIframe: true });
+  try {
+    const bridge = createFyraEmbedBridge({
+      allowedHostOrigins: ["https://fyrax.bimcc.com"],
+      onInitContext() {},
+    });
+
+    // Lock origin with ticketless context
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      theme: "light",
+      workspaceId: "ws-1",
+    });
+
+    // 1. Canonical fyra:mfe:action with workspaceId & appId -> single-delivery ack
+    const p1 = bridge.requestRefreshTicket({ workspaceId: "ws-2", appId: "fyraoffice" });
+    const req1 = env.postedToParent.at(-1);
+    assert.equal(req1.targetOrigin, "https://fyrax.bimcc.com");
+    assert.equal(req1.msg.type, "fyra:mfe:action");
+    assert.equal(req1.msg.action, "refresh-ticket");
+    assert.deepEqual(req1.msg.payload, { workspaceId: "ws-2", appId: "fyraoffice" });
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:ack",
+      requestId: req1.msg.requestId,
+      ok: true,
+      result: { ticket: "tk_canonical_1" },
+    });
+    const res1 = await p1;
+    assert.equal(res1.ok, true);
+    assert.equal(res1.ticket, "tk_canonical_1");
+
+    // 2. Host replies unsupported_action:* -> immediate legacy fyrax:request-embed-ticket fallback
+    const p2 = bridge.requestRefreshTicket({
+      workspaceId: "ws-3",
+      appId: "fyraoffice",
+      timeoutMs: 2000,
+      legacyFallbackDelayMs: 1000,
+    });
+    const req2 = env.postedToParent.at(-1);
+    assert.equal(req2.msg.type, "fyra:mfe:action");
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:ack",
+      requestId: req2.msg.requestId,
+      ok: false,
+      code: "unsupported_action:refresh-ticket",
+      error: "Action refresh-ticket is not supported",
+    });
+    const legacyReq2 = env.postedToParent.at(-1);
+    assert.equal(legacyReq2.targetOrigin, "https://fyrax.bimcc.com");
+    assert.equal(legacyReq2.msg.type, "fyrax:request-embed-ticket");
+    assert.equal(legacyReq2.msg.requestId, req2.msg.requestId);
+    assert.equal(legacyReq2.msg.appId, "fyraoffice");
+    assert.equal(legacyReq2.msg.workspaceId, "ws-3");
+
+    // Legacy host replies without protocol field
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      type: "fyrax:embed-ticket",
+      requestId: req2.msg.requestId,
+      ticket: "tk_legacy_unsupported_2",
+    });
+    const res2 = await p2;
+    assert.equal(res2.ok, true);
+    assert.equal(res2.ticket, "tk_legacy_unsupported_2");
+
+    // 3. Silent legacy host -> bounded fallback delay dispatches fyrax:request-embed-ticket
+    const p3 = bridge.requestRefreshTicket({
+      workspaceId: "ws-4",
+      appId: "fyrafilebox",
+      timeoutMs: 500,
+      legacyFallbackDelayMs: 40,
+    });
+    await new Promise((r) => setTimeout(r, 70));
+    const legacyReq3 = env.postedToParent.at(-1);
+    assert.equal(legacyReq3.msg.type, "fyrax:request-embed-ticket");
+    assert.equal(legacyReq3.msg.workspaceId, "ws-4");
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      type: "fyrax:embed-ticket",
+      ticket: "tk_legacy_delayed_3",
+    });
+    const res3 = await p3;
+    assert.equal(res3.ticket, "tk_legacy_delayed_3");
+
+    // 4. Genuine host rejection (NOT unsupported_action) rejects immediately with NO legacy fallback
+    const countBefore4 = env.postedToParent.length;
+    const p4 = bridge.requestRefreshTicket({ timeoutMs: 500, legacyFallbackDelayMs: 40 });
+    const req4 = env.postedToParent.at(-1);
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:ack",
+      requestId: req4.msg.requestId,
+      ok: false,
+      code: "session_expired",
+      error: "Parent session expired",
+    });
+    await assert.rejects(p4, (err) => {
+      assert.equal(err.code, "session_expired");
+      assert.match(err.message, /Parent session expired/);
+      return true;
+    });
+    await new Promise((r) => setTimeout(r, 70));
+    // Only the single canonical action was sent (no legacy fallback!)
+    assert.equal(env.postedToParent.length, countBefore4 + 1);
+
+    // 5. AbortSignal cancels cleanly with code: "aborted" and suppresses fallback timer
+    const ac = new AbortController();
+    const countBefore5 = env.postedToParent.length;
+    const p5 = bridge.requestRefreshTicket({
+      timeoutMs: 500,
+      legacyFallbackDelayMs: 40,
+      signal: ac.signal,
+    });
+    ac.abort();
+    await assert.rejects(p5, (err) => {
+      assert.equal(err.code, "aborted");
+      assert.equal(isIgnorableEmbedAbortError(err), true);
+      return true;
+    });
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(env.postedToParent.length, countBefore5 + 1);
+
+    // Pre-aborted signal rejects synchronously without posting any message
+    const countBefore6 = env.postedToParent.length;
+    await assert.rejects(bridge.requestRefreshTicket({ signal: ac.signal }), (err) => {
+      assert.equal(err.code, "aborted");
+      return true;
+    });
+    assert.equal(env.postedToParent.length, countBefore6);
+
+    bridge.destroy();
+  } finally {
+    env.restore();
+  }
+});
+
+test("createFyraEmbedAuthController eliminates bootstrap race: urlTicket T1 + immediate sendReady + ticketless context during async loadConfig", async () => {
+  const env = installMockWindow({ embeddedIframe: true });
+  try {
+    const exchangedTickets = [];
+    const fatalErrors = [];
+    let releaseConfig;
+    const configGate = new Promise((resolve) => {
+      releaseConfig = resolve;
+    });
+
+    let auth = null;
+    const bridge = createFyraEmbedBridge({
+      allowedHostOrigins: ["https://fyrax.bimcc.com"],
+      autoReady: false,
+      onContext(ctx, origin) {
+        return auth.handleHostContext(ctx, origin);
+      },
+    });
+
+    auth = createFyraEmbedAuthController({
+      bridge,
+      appId: "fyraoffice",
+      async loadConfig() {
+        await configGate;
+        bridge.addAllowedOrigins(["https://fyrax.bimcc.com"]);
+      },
+      async exchangeTicket(ticket, ctx) {
+        exchangedTickets.push({ ticket, reason: ctx.reason, workspaceId: ctx.workspaceId });
+        return { userId: "u-alice", workspaceId: ctx.workspaceId || "ws-1" };
+      },
+      onFatalAuthError(info) {
+        fatalErrors.push(info);
+      },
+    });
+
+    // 1. Start bootstrap with urlTicket = "T1" (synchronously reserves "T1" before awaiting loadConfig)
+    const bootstrapPromise = auth.bootstrap({ urlTicket: "T1" });
+    assert.equal(auth.getState().phase, "bootstrapping");
+
+    // 2. Immediately sendReady() and have host immediately reply with a ticketless fyra:mfe:context
+    //    WHILE loadConfig() is still pending!
+    bridge.sendReady();
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      ticket: "",
+      workspaceId: "ws-1",
+      tenantId: "tenant-1",
+      theme: "light",
+    });
+
+    // Give microtasks a chance to flush; ZERO refresh-ticket requests must have been sent!
+    await new Promise((r) => setTimeout(r, 15));
+    const refreshMsgsBefore = env.postedToParent.filter(
+      (p) => p.msg.type === "fyra:mfe:action" && p.msg.action === "refresh-ticket"
+    );
+    assert.equal(refreshMsgsBefore.length, 0);
+
+    // 3. Finish async loadConfig() -> exchanges T1 strictly once
+    releaseConfig();
+    const session = await bootstrapPromise;
+
+    assert.deepEqual(session, { userId: "u-alice", workspaceId: "ws-1" });
+    assert.equal(auth.getState().phase, "authenticated");
+    assert.equal(auth.getState().activeWorkspaceId, "ws-1");
+    assert.equal(auth.getState().hostOrigin, "https://fyrax.bimcc.com");
+    assert.equal(auth.hasConsumedTicket("T1"), true);
+
+    assert.equal(exchangedTickets.length, 1);
+    assert.equal(exchangedTickets[0].ticket, "T1");
+    assert.equal(exchangedTickets[0].reason, "url_ticket");
+
+    const allRefreshMsgs = env.postedToParent.filter(
+      (p) =>
+        (p.msg.type === "fyra:mfe:action" && p.msg.action === "refresh-ticket") ||
+        p.msg.type === "fyrax:request-embed-ticket"
+    );
+    const allErrorMsgs = env.postedToParent.filter((p) => p.msg.type === "fyrax:embed-error");
+    assert.equal(allRefreshMsgs.length, 0);
+    assert.equal(allErrorMsgs.length, 0);
+    assert.equal(fatalErrors.length, 0);
+
+    auth.destroy();
+    bridge.destroy();
+  } finally {
+    env.restore();
+  }
+});
+
+test("createFyraEmbedAuthController superseded operation abort never triggers onFatalAuthError or emitEmbedError", async () => {
+  const env = installMockWindow({ embeddedIframe: true });
+  try {
+    const fatalErrors = [];
+    const bridge = createFyraEmbedBridge({
+      allowedHostOrigins: ["https://fyrax.bimcc.com"],
+      onInitContext() {},
+    });
+
+    // Lock trustedParentOrigin
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      theme: "light",
+      workspaceId: "ws-1",
+    });
+
+    let op1SignalRef = null;
+    let op1ExchangeStarted;
+    const op1StartedGate = new Promise((resolve) => {
+      op1ExchangeStarted = resolve;
+    });
+
+    const auth = createFyraEmbedAuthController({
+      bridge,
+      async requestTicket({ workspaceId }) {
+        return { ticket: workspaceId === "ws-2" ? "tk_ws2" : "tk_ws1" };
+      },
+      async exchangeTicket(ticket, ctx) {
+        if (ticket === "tk_ws1") {
+          op1SignalRef = ctx.signal;
+          op1ExchangeStarted();
+          return await new Promise((_, reject) => {
+            ctx.signal.addEventListener("abort", () => {
+              // Simulate a backend/proxy HTTP 499 error that does NOT contain "aborted"
+              reject(new Error("HTTP 499 Client Closed Request"));
+            });
+          });
+        }
+        return { userId: "u-alice", workspaceId: "ws-2" };
+      },
+      onFatalAuthError(info) {
+        fatalErrors.push(info);
+      },
+    });
+
+    // Start op1 (unauthorized refresh on ws-1)
+    const op1Promise = auth.refreshSession({ reason: "unauthorized", workspaceId: "ws-1" });
+    await op1StartedGate;
+
+    // Supersede op1 with op2 (workspace_switch to ws-2) — replaces the active controller!
+    const op2Session = await auth.refreshSession({
+      reason: "workspace_switch",
+      workspaceId: "ws-2",
+    });
+    const op1Session = await op1Promise;
+
+    assert.equal(op1SignalRef?.aborted, true);
+    assert.equal(op1Session, null);
+    assert.deepEqual(op2Session, { userId: "u-alice", workspaceId: "ws-2" });
+    assert.equal(auth.getState().phase, "authenticated");
+    assert.equal(auth.getState().activeWorkspaceId, "ws-2");
+
+    // ZERO fatal errors and ZERO fyrax:embed-error messages even though op1 threw HTTP 499!
+    assert.equal(fatalErrors.length, 0);
+    assert.equal(
+      env.postedToParent.filter((p) => p.msg.type === "fyrax:embed-error").length,
+      0
+    );
+
+    // destroy() while an operation is in flight also suppresses errors cleanly
+    const inFlightBeforeDestroy = auth.refreshSession({
+      reason: "workspace_switch",
+      workspaceId: "ws-1",
+      ticket: "tk_destroy_test",
+    });
+    auth.destroy();
+    assert.equal(await inFlightBeforeDestroy, null);
+    assert.equal(fatalErrors.length, 0);
+    assert.equal(
+      env.postedToParent.filter((p) => p.msg.type === "fyrax:embed-error").length,
+      0
+    );
+
+    bridge.destroy();
+  } finally {
+    env.restore();
+  }
+});
+
+test("createFyraEmbedAuthController dedupes same single-use ticket delivered in BOTH fyra:mfe:context and fyra:mfe:ack, and bounds FIFO deduper to 64", async () => {
+  const env = installMockWindow({ embeddedIframe: true });
+  try {
+    const exchanged = [];
+    let auth = null;
+    const bridge = createFyraEmbedBridge({
+      allowedHostOrigins: ["https://fyrax.bimcc.com"],
+      onContext(ctx, origin) {
+        return auth.handleHostContext(ctx, origin);
+      },
+    });
+
+    auth = createFyraEmbedAuthController({
+      bridge,
+      async exchangeTicket(ticket) {
+        exchanged.push(ticket);
+        await new Promise((r) => setTimeout(r, 10));
+        return { userId: "u-dedupe", ticket, workspaceId: "ws-1" };
+      },
+    });
+
+    // Lock host origin
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      theme: "light",
+      workspaceId: "ws-1",
+    });
+
+    // Order A: fyra:mfe:context arrives FIRST with T_DUP_A, then fyra:mfe:ack arrives with SAME T_DUP_A
+    const refreshA = auth.refreshSession({ reason: "unauthorized" });
+    const reqA = env.postedToParent.at(-1).msg;
+    assert.equal(reqA.action, "refresh-ticket");
+
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      ticket: "T_DUP_A",
+      workspaceId: "ws-1",
+      theme: "light",
+    });
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:ack",
+      requestId: reqA.requestId,
+      ok: true,
+      result: { ticket: "T_DUP_A" },
+    });
+    const sessionA = await refreshA;
+    assert.equal(sessionA?.ticket, "T_DUP_A");
+    assert.deepEqual(exchanged, ["T_DUP_A"]);
+
+    // Order B: fyra:mfe:ack arrives FIRST with T_DUP_B, then fyra:mfe:context arrives with SAME T_DUP_B
+    const refreshB = auth.refreshSession({ reason: "manual" });
+    const reqB = env.postedToParent.at(-1).msg;
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:ack",
+      requestId: reqB.requestId,
+      ok: true,
+      result: { ticket: "T_DUP_B" },
+    });
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      ticket: "T_DUP_B",
+      workspaceId: "ws-1",
+      theme: "light",
+    });
+    const sessionB = await refreshB;
+    assert.equal(sessionB?.ticket, "T_DUP_B");
+    assert.deepEqual(exchanged, ["T_DUP_A", "T_DUP_B"]);
+
+    // Bounded FIFO deduper (max 64): push 64 distinct tickets, verify eviction on 65th
+    const fifoAuth = createFyraEmbedAuthController({
+      isEmbedded: false,
+      async exchangeTicket(ticket) {
+        return { ticket };
+      },
+    });
+    for (let i = 1; i <= 64; i += 1) {
+      await fifoAuth.handleHostContext(
+        {
+          ticket: `tk_${i}`,
+          clientId: "c",
+          moduleKey: "m",
+          tenantId: "t",
+          tenantCode: "tc",
+          workspaceId: "ws-1",
+          theme: "light",
+          locale: "zh-CN",
+          verifyEndpoint: "",
+        },
+        "https://fyrax.bimcc.com"
+      );
+    }
+    assert.equal(fifoAuth.hasConsumedTicket("tk_1"), true);
+    assert.equal(fifoAuth.hasConsumedTicket("tk_64"), true);
+
+    await fifoAuth.handleHostContext(
+      {
+        ticket: "tk_65",
+        clientId: "c",
+        moduleKey: "m",
+        tenantId: "t",
+        tenantCode: "tc",
+        workspaceId: "ws-1",
+        theme: "light",
+        locale: "zh-CN",
+        verifyEndpoint: "",
+      },
+      "https://fyrax.bimcc.com"
+    );
+    assert.equal(fifoAuth.hasConsumedTicket("tk_1"), false, "Expected oldest ticket tk_1 to be FIFO-evicted");
+    assert.equal(fifoAuth.hasConsumedTicket("tk_2"), true);
+    assert.equal(fifoAuth.hasConsumedTicket("tk_65"), true);
+
+    fifoAuth.destroy();
+    auth.destroy();
+    bridge.destroy();
+  } finally {
+    env.restore();
+  }
+});
+
+test("createFyraEmbedAuthController workspace switch re-binds when clean and defers when isDirty() is true", async () => {
+  const env = installMockWindow({ embeddedIframe: true });
+  try {
+    let dirty = true;
+    const deferred = [];
+    const exchanges = [];
+    let auth = null;
+
+    const bridge = createFyraEmbedBridge({
+      allowedHostOrigins: ["https://fyrax.bimcc.com"],
+      onContext(ctx, origin) {
+        return auth.handleHostContext(ctx, origin);
+      },
+    });
+
+    auth = createFyraEmbedAuthController({
+      bridge,
+      isDirty: () => dirty,
+      onDeferredWorkspaceSwitch(ctx, origin) {
+        deferred.push({ workspaceId: ctx.workspaceId, ticket: ctx.ticket, origin });
+      },
+      async exchangeTicket(ticket, ctx) {
+        exchanges.push({ ticket, reason: ctx.reason, workspaceId: ctx.workspaceId });
+        return { userId: "u-alice", workspaceId: ctx.workspaceId || "ws-1" };
+      },
+    });
+
+    // Establish initial authenticated session in ws-1
+    await auth.bootstrap({ urlTicket: "tk_init_ws1", workspaceId: "ws-1" });
+    assert.equal(auth.getState().activeWorkspaceId, "ws-1");
+
+    // 1. Dirty workspace switch -> deferred, ticket NOT exchanged and NOT marked consumed
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      workspaceId: "ws-2",
+      ticket: "tk_ws2_deferred",
+      theme: "light",
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(deferred.length, 1);
+    assert.deepEqual(deferred[0], {
+      workspaceId: "ws-2",
+      ticket: "tk_ws2_deferred",
+      origin: "https://fyrax.bimcc.com",
+    });
+    assert.equal(auth.getState().activeWorkspaceId, "ws-1");
+    assert.equal(auth.hasConsumedTicket("tk_ws2_deferred"), false);
+    assert.equal(exchanges.length, 1);
+
+    // 2. Clean workspace switch WITH ticket -> exchanges directly without extra RPC
+    dirty = false;
+    const countBeforeDirect = env.postedToParent.length;
+    await auth.handleHostContext(
+      {
+        ticket: "tk_ws2_deferred",
+        clientId: "c",
+        moduleKey: "m",
+        tenantId: "t",
+        tenantCode: "tc",
+        workspaceId: "ws-2",
+        theme: "light",
+        locale: "zh-CN",
+        verifyEndpoint: "",
+      },
+      "https://fyrax.bimcc.com"
+    );
+    assert.equal(auth.getState().activeWorkspaceId, "ws-2");
+    assert.equal(exchanges.length, 2);
+    assert.equal(exchanges[1].reason, "workspace_switch");
+    assert.equal(exchanges[1].ticket, "tk_ws2_deferred");
+    assert.equal(env.postedToParent.length, countBeforeDirect);
+
+    // 3. Clean workspace switch WITHOUT ticket -> calls requestRefreshTicket({ workspaceId: "ws-3" })
+    const switchPromise = auth.handleHostContext(
+      {
+        ticket: "",
+        clientId: "c",
+        moduleKey: "m",
+        tenantId: "t",
+        tenantCode: "tc",
+        workspaceId: "ws-3",
+        theme: "light",
+        locale: "zh-CN",
+        verifyEndpoint: "",
+      },
+      "https://fyrax.bimcc.com"
+    );
+    const refreshReq = env.postedToParent.at(-1).msg;
+    assert.equal(refreshReq.action, "refresh-ticket");
+    assert.equal(refreshReq.payload.workspaceId, "ws-3");
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:ack",
+      requestId: refreshReq.requestId,
+      ok: true,
+      result: { ticket: "tk_ws3_rpc" },
+    });
+    const ws3Session = await switchPromise;
+    assert.equal(ws3Session?.workspaceId, "ws-3");
+    assert.equal(auth.getState().activeWorkspaceId, "ws-3");
+    assert.equal(exchanges.length, 3);
+    assert.equal(exchanges[2].ticket, "tk_ws3_rpc");
+
+    auth.destroy();
+    bridge.destroy();
+  } finally {
+    env.restore();
+  }
+});
+
+test("createFyraEmbedAuthController single-flight coalescing, failure cooldown + force bypass, and bootstrap priority order", async () => {
+  const env = installMockWindow({ embeddedIframe: true });
+  try {
+    let clock = 10_000;
+    let ticketRequests = 0;
+    let shouldFailTicket = false;
+    const fatalErrors = [];
+
+    const bridge = createFyraEmbedBridge({
+      allowedHostOrigins: ["https://fyrax.bimcc.com"],
+      onInitContext() {},
+    });
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      theme: "light",
+      workspaceId: "ws-1",
+    });
+
+    const auth = createFyraEmbedAuthController({
+      bridge,
+      refreshCooldownMs: 5_000,
+      now: () => clock,
+      async requestTicket({ workspaceId }) {
+        ticketRequests += 1;
+        await new Promise((r) => setTimeout(r, 15));
+        if (shouldFailTicket) {
+          throw Object.assign(new Error("Host unavailable"), { code: "host_unavailable" });
+        }
+        return { ticket: `tk_sf_${ticketRequests}_${workspaceId || "default"}` };
+      },
+      async exchangeTicket(ticket, ctx) {
+        return { userId: "u-sf", ticket, workspaceId: ctx.workspaceId || "ws-1" };
+      },
+      onFatalAuthError(info) {
+        fatalErrors.push(info);
+      },
+    });
+
+    // 1. 3 concurrent 401 refreshes coalesce into a single ticket RPC + exchange
+    const [s1, s2, s3] = await Promise.all([
+      auth.refreshSession({ reason: "unauthorized" }),
+      auth.refreshSession({ reason: "unauthorized" }),
+      auth.refreshSession({ reason: "manual" }),
+    ]);
+    assert.equal(ticketRequests, 1);
+    assert.deepEqual(s1, s2);
+    assert.deepEqual(s2, s3);
+
+    // 2. Failure starts cooldown; non-forced 401 retry is suppressed, manual/workspace_switch/force bypasses
+    shouldFailTicket = true;
+    const failedRes = await auth.refreshSession({ reason: "unauthorized" });
+    assert.equal(failedRes, null);
+    assert.equal(ticketRequests, 2);
+    assert.equal(auth.getState().phase, "error");
+    assert.equal(fatalErrors.length, 1);
+    assert.equal(fatalErrors[0].code, "host_unavailable");
+    assert.equal(env.postedToParent.at(-1).msg.type, "fyrax:embed-error");
+    assert.equal(env.postedToParent.at(-1).msg.code, "host_unavailable");
+
+    // Within cooldown window (clock = 11_000): non-forced unauthorized refresh is suppressed!
+    clock = 11_000;
+    shouldFailTicket = false;
+    const suppressed = await auth.refreshSession({ reason: "unauthorized" });
+    assert.equal(suppressed, null);
+    assert.equal(ticketRequests, 2);
+
+    // Manual refresh bypasses cooldown!
+    const manualRes = await auth.refreshSession({ reason: "manual" });
+    assert.equal(manualRes?.userId, "u-sf");
+    assert.equal(ticketRequests, 3);
+    assert.equal(auth.getState().phase, "authenticated");
+
+    // Trigger another failure and verify advancing clock past cooldown re-enables non-forced refresh
+    shouldFailTicket = true;
+    await auth.refreshSession({ reason: "unauthorized" });
+    assert.equal(ticketRequests, 4);
+    clock += 5_001;
+    shouldFailTicket = false;
+    const afterCooldown = await auth.refreshSession({ reason: "unauthorized" });
+    assert.equal(afterCooldown?.userId, "u-sf");
+    assert.equal(ticketRequests, 5);
+
+    // 3. Bootstrap priority: oidcCallback > urlTicket > restore > embedded bootstrap refresh
+    const calls = [];
+    const prioAuth = createFyraEmbedAuthController({
+      bridge,
+      async exchangeTicket(ticket) {
+        calls.push(`exchange:${ticket}`);
+        return { via: "ticket" };
+      },
+      async requestTicket() {
+        calls.push("requestTicket");
+        return { ticket: "tk_fallback" };
+      },
+    });
+    const oidcRes = await prioAuth.bootstrap({
+      urlTicket: "tk_ignored",
+      oidcCallback: async () => {
+        calls.push("oidc");
+        return { via: "oidc" };
+      },
+      restore: async () => {
+        calls.push("restore");
+        return { via: "restore" };
+      },
+    });
+    assert.deepEqual(oidcRes, { via: "oidc" });
+    assert.deepEqual(calls, ["oidc"]);
+
+    const restoreCalls = [];
+    const restoreAuth = createFyraEmbedAuthController({
+      bridge,
+      async exchangeTicket(ticket) {
+        restoreCalls.push(`exchange:${ticket}`);
+        return { via: "ticket" };
+      },
+      async requestTicket() {
+        restoreCalls.push("requestTicket");
+        return { ticket: "tk_bootstrap" };
+      },
+    });
+    const restoreRes = await restoreAuth.bootstrap({
+      restore: async () => {
+        restoreCalls.push("restore");
+        return null;
+      },
+    });
+    assert.deepEqual(restoreRes, { via: "ticket" });
+    assert.deepEqual(restoreCalls, ["restore", "requestTicket", "exchange:tk_bootstrap"]);
+
+    prioAuth.destroy();
+    restoreAuth.destroy();
+    auth.destroy();
     bridge.destroy();
   } finally {
     env.restore();

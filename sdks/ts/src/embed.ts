@@ -25,6 +25,103 @@ export const FYRA_MFE_PROTOCOL = "fyra.mfe.v1" as const;
 /** Exact Electron Desktop renderer origin for FyraX-Desktop (`fyraharness`). */
 export const FYRA_DESKTOP_APP_ORIGIN = "dsh-app://app" as const;
 
+export type IgnorableEmbedErrorCode =
+  | "aborted"
+  | "abort"
+  | "cancelled"
+  | "canceled"
+  | "bridge_destroyed"
+  | "superseded"
+  | "aborterror";
+
+/**
+ * Canonical lowercase error codes representing benign aborts, cancellations,
+ * superseded operations, or bridge teardown. These MUST NEVER be reported to
+ * the host shell via `fyrax:embed-error` or treated as fatal auth failures.
+ */
+export const IGNORABLE_EMBED_ERROR_CODES: ReadonlySet<string> = new Set<string>([
+  "aborted",
+  "abort",
+  "cancelled",
+  "canceled",
+  "bridge_destroyed",
+  "superseded",
+  "aborterror",
+]);
+
+const EXTRA_IGNORABLE_ABORT_TOKENS: ReadonlySet<string> = new Set<string>([
+  "abort_err",
+  "err_aborted",
+  "err_canceled",
+  "err_cancelled",
+  "cancelederror",
+  "cancellederror",
+]);
+
+const BRIDGE_DESTROYED_MESSAGE_RE = /fyra embed bridge.*destroyed/i;
+
+export interface FyraEmbedTaggedError extends Error {
+  code: string;
+}
+
+function createTaggedEmbedError(message: string, code: string): FyraEmbedTaggedError {
+  const err = new Error(message) as FyraEmbedTaggedError;
+  err.code = code;
+  if (code === "aborted") {
+    err.name = "AbortError";
+  }
+  return err;
+}
+
+function isIgnorableCodeToken(raw: string): boolean {
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized) return false;
+  return (
+    IGNORABLE_EMBED_ERROR_CODES.has(normalized) ||
+    EXTRA_IGNORABLE_ABORT_TOKENS.has(normalized)
+  );
+}
+
+/**
+ * Returns true if `errorOrCode` represents a benign abort, cancellation,
+ * superseded operation, or bridge-destroyed error that must never trigger
+ * `onFatalAuthError` or `fyrax:embed-error`.
+ */
+export function isIgnorableEmbedAbortError(errorOrCode: unknown): boolean {
+  const visited = new Set<unknown>();
+  const inspect = (val: unknown, depth: number): boolean => {
+    if (val === null || val === undefined || depth > 4) return false;
+    if (typeof val === "string") {
+      return isIgnorableCodeToken(val) || BRIDGE_DESTROYED_MESSAGE_RE.test(val);
+    }
+    if (typeof val !== "object") return false;
+    if (visited.has(val)) return false;
+    visited.add(val);
+
+    const record = val as Record<string, unknown>;
+    if (typeof record.code === "string" && isIgnorableCodeToken(record.code)) {
+      return true;
+    }
+    if (typeof record.name === "string" && isIgnorableCodeToken(record.name)) {
+      return true;
+    }
+    if (
+      typeof record.message === "string" &&
+      (isIgnorableCodeToken(record.message) || BRIDGE_DESTROYED_MESSAGE_RE.test(record.message))
+    ) {
+      return true;
+    }
+    if ("reason" in record && inspect(record.reason, depth + 1)) {
+      return true;
+    }
+    if ("cause" in record && inspect(record.cause, depth + 1)) {
+      return true;
+    }
+    return false;
+  };
+  return inspect(errorOrCode, 0);
+}
+
 export type FyraMfeTheme = "light" | "dark";
 
 export type FyraMfeNotifyType = "info" | "success" | "warning" | "error";
@@ -103,6 +200,23 @@ export interface FyraMfeAckPayload {
   readonly error?: string;
 }
 
+export interface FyraRefreshTicketOptions {
+  /** Target workspace ID to bind the refreshed embed ticket to. */
+  readonly workspaceId?: string;
+  /** Optional guest application identifier forwarded to the host. */
+  readonly appId?: string;
+  /** Maximum time in milliseconds to wait for a refreshed ticket before timing out. */
+  readonly timeoutMs?: number;
+  /**
+   * Optional bounded delay (ms) before falling back to legacy
+   * `fyrax:request-embed-ticket` if the host neither acks nor rejects the
+   * canonical `fyra:mfe:action` (`refresh-ticket`) RPC.
+   */
+  readonly legacyFallbackDelayMs?: number;
+  /** Optional AbortSignal to cancel the in-flight ticket request cleanly. */
+  readonly signal?: AbortSignal;
+}
+
 export interface FyraEmbedBridgeOptions {
   /**
    * Explicit list of trusted FyraX-Web / FyraXCode / FyraX-Desktop / FyraX-Mobile host origins
@@ -110,8 +224,14 @@ export interface FyraEmbedBridgeOptions {
    * Wildcard "*" is explicitly rejected to prevent cross-origin ticket leakage.
    */
   allowedHostOrigins: string[];
-  /** Called once the host responds to `MFE_READY` / `fyra:mfe:ready` with context. */
-  onInitContext: (ctx: FyraEmbedInitContext, hostOrigin: string) => void | Promise<void>;
+  /** Called once the host responds to `MFE_READY` / `fyra:mfe:ready` with a new ticket in context. */
+  onInitContext?: (ctx: FyraEmbedInitContext, hostOrigin: string) => void | Promise<void>;
+  /**
+   * Called on every `fyra:mfe:context` / `MFE_INIT_CONTEXT` message from a trusted host,
+   * including ticketless metadata or workspace-switch updates. `ctx.ticket` reflects only
+   * the ticket delivered on that specific message (`""` if ticketless).
+   */
+  onContext?: (ctx: FyraEmbedInitContext, hostOrigin: string) => void | Promise<void>;
   /** Called whenever the host toggles light/dark theme (`MFE_THEME_CHANGE` or context update). */
   onThemeChange?: (theme: FyraMfeTheme, hostOrigin: string, accentColor?: string) => void;
   /** Called whenever initial or subsequent host context/theme messages carry an updated `locale`. */
@@ -134,11 +254,15 @@ export interface FyraEmbedBridgeOptions {
   onTimeout?: () => void;
   /** Optional guest capability advertisement sent during `fyra:mfe:ready`. */
   capabilities?: string[];
+  /** Whether to automatically emit `fyra:mfe:ready` on creation when embedded (default `true`). */
+  autoReady?: boolean;
 }
 
 export interface FyraEmbedBridgeHandle {
   /** Sends `fyra:mfe:ready` + legacy `MFE_READY` to each allowed host origin. */
   sendReady: (meta?: { title?: string; height?: number; capabilities?: string[] }) => void;
+  /** Dynamically appends sanitized trusted host origins (rejects `"*"` and invalid origins). */
+  addAllowedOrigins: (extraOrigins: readonly string[]) => void;
   /** Registers a Host->Guest `fyra:mfe:navigate` handler and advertises `spa-navigate` capability. */
   onNavigate: (handler: FyraMfeNavigateHandler) => () => void;
   /** Reports content height (clamped 1..4000px) to auto-sizing iframe hosts. */
@@ -151,7 +275,7 @@ export interface FyraEmbedBridgeHandle {
   invokeAction: (
     action: string,
     payload?: Record<string, unknown>,
-    options?: { timeoutMs?: number }
+    options?: { timeoutMs?: number; signal?: AbortSignal }
   ) => Promise<Record<string, unknown>>;
   /** Displays a native host toast/banner notification. */
   notify: (input: { type?: FyraMfeNotifyType; message: string }) => Promise<Record<string, unknown>>;
@@ -168,8 +292,18 @@ export interface FyraEmbedBridgeHandle {
   setBreadcrumb: (items: Array<string | FyraMfeBreadcrumbItem>) => Promise<Record<string, unknown>>;
   /** Signals unsaved dirty state for host navigation guard. */
   setDirty: (dirty: boolean, reason?: string) => Promise<Record<string, unknown>>;
-  /** Requests a fresh 30-second one-shot embed ticket from the host. */
-  requestRefreshTicket: () => Promise<Record<string, unknown>>;
+  /**
+   * Requests a fresh 30-second one-shot embed ticket from the host.
+   * Uses canonical `fyra:mfe:action` (`refresh-ticket`) with bounded legacy fallback to
+   * `fyrax:request-embed-ticket` -> `fyrax:embed-ticket` only on `unsupported_action:*`
+   * or bounded fallback timeout.
+   */
+  requestRefreshTicket: (options?: FyraRefreshTicketOptions) => Promise<Record<string, unknown>>;
+  /**
+   * Reports a fatal embed error to the locked `trustedParentOrigin` (`fyrax:embed-error`).
+   * Strictly enforces origin locking (never `"*"`) and suppresses ignorable abort/cancel codes.
+   */
+  emitEmbedError: (code: string, reason?: string) => boolean;
   /** Publishes an event on the cross-app host event bus (`fyra:mfe:event`). */
   emitEvent: (topic: string, payload?: unknown) => boolean;
   /** Subscribes to host/cross-app events on `topic` (or `"*"` wildcard). Returns unsubscribe fn. */
@@ -178,6 +312,8 @@ export interface FyraEmbedBridgeHandle {
   destroy: () => void;
   /** True when the current window is embedded inside a parent frame or mobile WebView host. */
   readonly isEmbedded: boolean;
+  /** Verified host origin locked after the first authenticated host message (or `null` if unlocked). */
+  readonly trustedParentOrigin: string | null;
 }
 
 const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
@@ -404,6 +540,33 @@ export function isEmbeddedInFyraBox(): boolean {
   }
 }
 
+function isUnsupportedActionAck(code: unknown, error: unknown): boolean {
+  const c = typeof code === "string" ? code.trim().toLowerCase() : "";
+  const e = typeof error === "string" ? error.trim().toLowerCase() : "";
+  return (
+    c === "unsupported_action" ||
+    c.startsWith("unsupported_action:") ||
+    c === "not_implemented" ||
+    e === "unsupported_action" ||
+    e.startsWith("unsupported_action:")
+  );
+}
+
+function extractLegacyTicket(data: Record<string, unknown>): string {
+  if (typeof data.ticket === "string" && data.ticket.trim()) {
+    return data.ticket.trim();
+  }
+  if (data.result && typeof data.result === "object" && !Array.isArray(data.result)) {
+    const resTicket = (data.result as Record<string, unknown>).ticket;
+    if (typeof resTicket === "string" && resTicket.trim()) return resTicket.trim();
+  }
+  if (data.payload && typeof data.payload === "object" && !Array.isArray(data.payload)) {
+    const payloadTicket = (data.payload as Record<string, unknown>).ticket;
+    if (typeof payloadTicket === "string" && payloadTicket.trim()) return payloadTicket.trim();
+  }
+  return "";
+}
+
 /**
  * Connects an embedded web application to any Fyra host shell (`FyraX-Web`,
  * `FyraXCode Studio`, `FyraX-Desktop`, `FyraX-Mobile`) over unified `fyra.mfe.v1`.
@@ -448,6 +611,17 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
       reject: (reason: Error) => void;
       timer: ReturnType<typeof setTimeout>;
       action: string;
+      cleanup?: () => void;
+      onUnsupportedAction?: () => boolean;
+    }
+  >();
+  const pendingLegacyTickets = new Map<
+    string,
+    {
+      requestId: string;
+      resolve: (value: Record<string, unknown>) => void;
+      reject: (reason: Error) => void;
+      cleanup: () => void;
     }
   >();
   const topicListeners = new Map<string, Set<(payload: unknown, topic: string) => void>>();
@@ -456,6 +630,17 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
+    }
+  };
+
+  const addAllowedOrigins = (extraOrigins: readonly string[]): void => {
+    if (!Array.isArray(extraOrigins)) return;
+    for (const raw of extraOrigins) {
+      if (typeof raw !== "string") continue;
+      const normalized = normalizeOrigin(raw);
+      if (!normalized || allowedSet.has(normalized)) continue;
+      allowedSet.add(normalized);
+      normalizedOrigins.push(normalized);
     }
   };
 
@@ -478,17 +663,16 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
     return null;
   };
 
-  const postToHost = (message: Record<string, unknown>): boolean => {
+  const postRawToHost = (message: Record<string, unknown>): boolean => {
     if (destroyed) return false;
     const resolved = resolvePostTarget();
     if (!resolved) return false;
     let delivered = false;
     for (const origin of resolved.origins) {
+      const safeOrigin = normalizeOrigin(origin);
+      if (!safeOrigin) continue;
       try {
-        resolved.targetWindow.postMessage(
-          { protocol: FYRA_MFE_PROTOCOL, instanceId, ...message },
-          origin
-        );
+        resolved.targetWindow.postMessage(message, safeOrigin);
         delivered = true;
       } catch {
         // Ignore cross-origin mismatch when multiple allowed host origins are configured
@@ -496,6 +680,9 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
     }
     return delivered;
   };
+
+  const postToHost = (message: Record<string, unknown>): boolean =>
+    postRawToHost({ protocol: FYRA_MFE_PROTOCOL, instanceId, ...message });
 
   const emitLocaleIfChanged = (explicitLocale: string | undefined, origin: string) => {
     if (!explicitLocale || explicitLocale === lastNotifiedLocale) return;
@@ -608,11 +795,26 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
         };
     activeHostOrigin = origin;
     latestContext = merged;
+    if (
+      merged.ticket ||
+      parsed.workspaceId ||
+      parsed.tenantId ||
+      parsed.clientId ||
+      parsed.platform ||
+      parsed.verifyEndpoint ||
+      parsed.hostCapabilities
+    ) {
+      connected = true;
+      clearTimer();
+    }
     if (merged.ticket && merged.ticket !== lastHandledTicket) {
       lastHandledTicket = merged.ticket;
       connected = true;
       clearTimer();
-      void options.onInitContext(merged, origin);
+      void options.onInitContext?.(merged, origin);
+    }
+    if (options.onContext) {
+      void options.onContext({ ...merged, ticket: parsed.ticket }, origin);
     }
     if (options.onThemeChange && prevTheme && prevTheme !== merged.theme) {
       options.onThemeChange(merged.theme, origin, merged.accentColor);
@@ -654,7 +856,64 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
     const canonicalOrigin = normalizedEventOrigin ?? event.origin;
 
     const data = event.data as Record<string, unknown> | null;
-    if (!data || typeof data !== "object" || data.protocol !== FYRA_MFE_PROTOCOL) return;
+    if (!data || typeof data !== "object") return;
+
+    // 0. Legacy fallback reply: fyrax:embed-ticket (origin + source already strictly verified)
+    if (data.type === "fyrax:embed-ticket") {
+      if (pendingLegacyTickets.size === 0) return;
+      const reqId = typeof data.requestId === "string" ? data.requestId.trim() : "";
+      const legacyEntry = reqId
+        ? pendingLegacyTickets.get(reqId)
+        : pendingLegacyTickets.values().next().value;
+      if (!legacyEntry) return;
+      activeHostOrigin = canonicalOrigin;
+      const ticket = extractLegacyTicket(data);
+      const errMsg =
+        typeof data.error === "string" && data.error.trim()
+          ? data.error.trim()
+          : typeof data.reason === "string" && data.reason.trim()
+            ? data.reason.trim()
+            : "";
+      if (data.ok === false || (errMsg && !ticket)) {
+        const code =
+          typeof data.code === "string" && data.code.trim()
+            ? data.code.trim()
+            : "legacy_ticket_error";
+        legacyEntry.reject(
+          createTaggedEmbedError(errMsg || "Host rejected legacy embed ticket request.", code)
+        );
+        return;
+      }
+      if (!ticket) {
+        legacyEntry.reject(
+          createTaggedEmbedError(
+            "Host legacy embed ticket reply did not include a ticket.",
+            "missing_embed_ticket"
+          )
+        );
+        return;
+      }
+      if (latestContext) {
+        latestContext = { ...latestContext, ticket };
+      }
+      const nested =
+        data.result && typeof data.result === "object" && !Array.isArray(data.result)
+          ? (data.result as Record<string, unknown>)
+          : data.payload && typeof data.payload === "object" && !Array.isArray(data.payload)
+            ? (data.payload as Record<string, unknown>)
+            : null;
+      const { type: _type, protocol: _protocol, ...rest } = data;
+      const resultObj: Record<string, unknown> = {
+        ...(nested ? nested : {}),
+        ...rest,
+        ticket,
+        ok: true,
+      };
+      legacyEntry.resolve(resultObj);
+      return;
+    }
+
+    if (data.protocol !== FYRA_MFE_PROTOCOL) return;
 
     // 1. Legacy MFE_INIT_CONTEXT
     if (data.type === "MFE_INIT_CONTEXT" && data.payload && typeof data.payload === "object") {
@@ -746,18 +1005,31 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
 
     // 4. Canonical RPC ack (fyra:mfe:ack)
     if (data.type === "fyra:mfe:ack" && typeof data.requestId === "string") {
+      activeHostOrigin = canonicalOrigin;
       const entry = pendingActions.get(data.requestId);
       if (!entry) return;
-      pendingActions.delete(data.requestId);
-      clearTimeout(entry.timer);
       if (data.ok === false) {
+        if (entry.onUnsupportedAction && isUnsupportedActionAck(data.code, data.error)) {
+          pendingActions.delete(data.requestId);
+          if (entry.onUnsupportedAction()) {
+            return;
+          }
+        }
+        pendingActions.delete(data.requestId);
+        clearTimeout(entry.timer);
         const errMsg =
           typeof data.error === "string" && data.error.trim()
             ? data.error.trim()
             : "Host rejected MFE action";
-        entry.reject(new Error(errMsg));
+        const err = new Error(errMsg) as Error & { code?: string };
+        if (typeof data.code === "string" && data.code.trim()) {
+          err.code = data.code.trim();
+        }
+        entry.reject(err);
         return;
       }
+      pendingActions.delete(data.requestId);
+      clearTimeout(entry.timer);
       const resultObj =
         data.result && typeof data.result === "object" && !Array.isArray(data.result)
           ? ({ ...(data.result as Record<string, unknown>), ok: true } as Record<string, unknown>)
@@ -855,6 +1127,7 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
 
     // 6. Cross-app event bus (fyra:mfe:event)
     if (data.type === "fyra:mfe:event" && typeof data.topic === "string") {
+      activeHostOrigin = canonicalOrigin;
       const topic = data.topic.trim();
       if (!SAFE_TOPIC_RE.test(topic)) return;
       for (const bucketKey of [topic, "*"]) {
@@ -892,7 +1165,8 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
       capabilities: caps,
     });
     if (typeof window !== "undefined" && window.parent && window.parent !== window) {
-      for (const origin of normalizedOrigins) {
+      const targets = activeHostOrigin ? [activeHostOrigin] : normalizedOrigins;
+      for (const origin of targets) {
         try {
           window.parent.postMessage({ protocol: FYRA_MFE_PROTOCOL, type: "MFE_READY" }, origin);
         } catch {
@@ -928,26 +1202,69 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
   const invokeAction = (
     action: string,
     payload: Record<string, unknown> = {},
-    actionOptions?: { timeoutMs?: number }
+    actionOptions?: { timeoutMs?: number; signal?: AbortSignal }
   ): Promise<Record<string, unknown>> => {
     if (destroyed) {
-      return Promise.reject(new Error("Fyra embed bridge has been destroyed."));
+      return Promise.reject(
+        createTaggedEmbedError("Fyra embed bridge has been destroyed.", "bridge_destroyed")
+      );
+    }
+    const signal = actionOptions?.signal;
+    if (signal?.aborted) {
+      return Promise.reject(
+        createTaggedEmbedError(`Host action "${action}" aborted.`, "aborted")
+      );
     }
     requestSeq += 1;
     const requestId = `req-${instanceId}-${requestSeq}`;
     const timeoutMs =
-      typeof actionOptions?.timeoutMs === "number" && actionOptions.timeoutMs >= 100
+      typeof actionOptions?.timeoutMs === "number" && actionOptions.timeoutMs >= 50
         ? Math.min(30_000, Math.round(actionOptions.timeoutMs))
         : defaultActionTimeoutMs;
 
     return new Promise((resolve, reject) => {
-      const actionTimer = setTimeout(() => {
-        if (pendingActions.has(requestId)) {
-          pendingActions.delete(requestId);
-          reject(new Error(`Host action "${action}" timed out after ${timeoutMs}ms.`));
+      let settled = false;
+      const cleanup = () => {
+        clearTimeout(actionTimer);
+        pendingActions.delete(requestId);
+        if (signal) {
+          signal.removeEventListener("abort", onAbort);
         }
+      };
+      const finishResolve = (value: Record<string, unknown>) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      };
+      const finishReject = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+      const onAbort = () => {
+        finishReject(createTaggedEmbedError(`Host action "${action}" aborted.`, "aborted"));
+      };
+      const actionTimer = setTimeout(() => {
+        finishReject(
+          createTaggedEmbedError(
+            `Host action "${action}" timed out after ${timeoutMs}ms.`,
+            "timeout"
+          )
+        );
       }, timeoutMs);
-      pendingActions.set(requestId, { resolve, reject, timer: actionTimer, action });
+
+      if (signal) {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      pendingActions.set(requestId, {
+        resolve: finishResolve,
+        reject: finishReject,
+        timer: actionTimer,
+        action,
+        cleanup,
+      });
       const sent = postToHost({
         type: "fyra:mfe:action",
         requestId,
@@ -955,11 +1272,216 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
         payload,
       });
       if (!sent) {
-        clearTimeout(actionTimer);
-        pendingActions.delete(requestId);
-        reject(new Error(`Failed to dispatch host action "${action}".`));
+        finishReject(
+          createTaggedEmbedError(`Failed to dispatch host action "${action}".`, "dispatch_failed")
+        );
       }
     });
+  };
+
+  const requestRefreshTicket = (
+    reqOptions?: FyraRefreshTicketOptions
+  ): Promise<Record<string, unknown>> => {
+    if (destroyed) {
+      return Promise.reject(
+        createTaggedEmbedError("Fyra embed bridge has been destroyed.", "bridge_destroyed")
+      );
+    }
+    const signal = reqOptions?.signal;
+    if (signal?.aborted) {
+      return Promise.reject(createTaggedEmbedError("Refresh ticket request aborted.", "aborted"));
+    }
+
+    requestSeq += 1;
+    const requestId = `req-${instanceId}-${requestSeq}`;
+    const timeoutMs =
+      typeof reqOptions?.timeoutMs === "number" && reqOptions.timeoutMs >= 50
+        ? Math.min(30_000, Math.round(reqOptions.timeoutMs))
+        : defaultActionTimeoutMs;
+    const defaultFallbackDelayMs = Math.min(1_500, Math.max(50, Math.floor(timeoutMs / 2)));
+    const legacyFallbackDelayMs =
+      typeof reqOptions?.legacyFallbackDelayMs === "number" &&
+      Number.isFinite(reqOptions.legacyFallbackDelayMs) &&
+      reqOptions.legacyFallbackDelayMs >= 0
+        ? Math.min(timeoutMs, Math.round(reqOptions.legacyFallbackDelayMs))
+        : defaultFallbackDelayMs;
+
+    const workspaceId =
+      typeof reqOptions?.workspaceId === "string" && reqOptions.workspaceId.trim()
+        ? reqOptions.workspaceId.trim()
+        : undefined;
+    const appId =
+      typeof reqOptions?.appId === "string" && reqOptions.appId.trim()
+        ? reqOptions.appId.trim()
+        : undefined;
+
+    const payload: Record<string, unknown> = {
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(appId ? { appId } : {}),
+    };
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let legacyDispatched = false;
+      let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const clearFallbackTimer = () => {
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+      };
+
+      const cleanup = () => {
+        clearTimeout(actionTimer);
+        clearFallbackTimer();
+        pendingActions.delete(requestId);
+        pendingLegacyTickets.delete(requestId);
+        if (signal) {
+          signal.removeEventListener("abort", onAbort);
+        }
+      };
+
+      const finishResolve = (value: Record<string, unknown>) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      };
+
+      const finishReject = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+
+      const onAbort = () => {
+        finishReject(createTaggedEmbedError("Refresh ticket request aborted.", "aborted"));
+      };
+
+      const dispatchLegacyFallback = (): boolean => {
+        if (settled || destroyed || legacyDispatched) return false;
+        legacyDispatched = true;
+        clearFallbackTimer();
+        pendingLegacyTickets.set(requestId, {
+          requestId,
+          resolve: finishResolve,
+          reject: finishReject,
+          cleanup,
+        });
+        const legacySent = postRawToHost({
+          type: "fyrax:request-embed-ticket",
+          requestId,
+          ...(appId ? { appId } : {}),
+          ...(workspaceId ? { workspaceId } : {}),
+        });
+        if (!legacySent) {
+          finishReject(
+            createTaggedEmbedError(
+              'Failed to dispatch legacy "fyrax:request-embed-ticket" request.',
+              "dispatch_failed"
+            )
+          );
+          return false;
+        }
+        return true;
+      };
+
+      const actionTimer = setTimeout(() => {
+        finishReject(
+          createTaggedEmbedError(
+            `Host action "refresh-ticket" timed out after ${timeoutMs}ms.`,
+            "timeout"
+          )
+        );
+      }, timeoutMs);
+
+      if (signal) {
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+
+      pendingActions.set(requestId, {
+        resolve: finishResolve,
+        reject: finishReject,
+        timer: actionTimer,
+        action: "refresh-ticket",
+        cleanup,
+        onUnsupportedAction: () => {
+          if (legacyDispatched) return false;
+          return dispatchLegacyFallback();
+        },
+      });
+
+      const sent = postToHost({
+        type: "fyra:mfe:action",
+        requestId,
+        action: "refresh-ticket",
+        payload,
+      });
+      if (!sent) {
+        finishReject(
+          createTaggedEmbedError(
+            'Failed to dispatch host action "refresh-ticket".',
+            "dispatch_failed"
+          )
+        );
+        return;
+      }
+
+      if (legacyFallbackDelayMs < timeoutMs) {
+        fallbackTimer = setTimeout(() => {
+          fallbackTimer = null;
+          dispatchLegacyFallback();
+        }, legacyFallbackDelayMs);
+      }
+    });
+  };
+
+  const emitEmbedError = (code: string, reason?: string): boolean => {
+    if (destroyed || typeof window === "undefined") return false;
+    const cleanCode = typeof code === "string" ? code.trim() : "";
+    if (!cleanCode) return false;
+    // Fail-safe suppression: never emit ignorable abort/cancel/teardown codes to parent.
+    if (isIgnorableEmbedAbortError(cleanCode)) return false;
+    // Strict origin locking: requires verified trustedParentOrigin, never "*".
+    if (!activeHostOrigin) return false;
+    const targetOrigin = normalizeOrigin(activeHostOrigin);
+    if (!targetOrigin) return false;
+
+    const isEmbeddedIframe = Boolean(window.parent && window.parent !== window);
+    const hasMobileBridge = Boolean(
+      (window as unknown as Record<string, unknown>).FyraMobileBridge
+    );
+    let targetWindow: Window | null = null;
+    if (isEmbeddedIframe && allowedSet.has(targetOrigin)) {
+      targetWindow = window.parent;
+    } else if (
+      !isEmbeddedIframe &&
+      hasMobileBridge &&
+      (allowedSet.has(targetOrigin) || normalizeOrigin(window.location?.origin || "") === targetOrigin)
+    ) {
+      targetWindow = window;
+    }
+    if (!targetWindow) return false;
+
+    const cleanReason =
+      typeof reason === "string" && reason.trim() ? reason.trim().slice(0, 500) : undefined;
+    try {
+      targetWindow.postMessage(
+        {
+          protocol: FYRA_MFE_PROTOCOL,
+          type: "fyrax:embed-error",
+          instanceId,
+          code: cleanCode.slice(0, 128),
+          ...(cleanReason ? { reason: cleanReason } : {}),
+        },
+        targetOrigin
+      );
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   const emitEvent = (topic: string, payload?: unknown): boolean => {
@@ -1005,13 +1527,14 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
         }
       }, timeoutMs);
     }
-    if (embedded) {
+    if (embedded && options.autoReady !== false) {
       sendReady();
     }
   }
 
   return {
     sendReady,
+    addAllowedOrigins,
     onNavigate,
     reportResize,
     getContext: () => (latestContext ? { ...latestContext } : null),
@@ -1040,17 +1563,28 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
       }),
     setDirty: (dirty: boolean, reason = "") =>
       invokeAction("set-dirty", { dirty: Boolean(dirty), reason: reason.trim().slice(0, 160) }),
-    requestRefreshTicket: () => invokeAction("refresh-ticket", {}),
+    requestRefreshTicket,
+    emitEmbedError,
     emitEvent,
     onEvent,
     destroy() {
       destroyed = true;
       clearTimer();
-      for (const [, entry] of pendingActions) {
+      for (const entry of [...pendingActions.values()]) {
+        entry.cleanup?.();
         clearTimeout(entry.timer);
-        entry.reject(new Error("Fyra embed bridge destroyed before host ack."));
+        entry.reject(
+          createTaggedEmbedError("Fyra embed bridge destroyed before host ack.", "bridge_destroyed")
+        );
       }
       pendingActions.clear();
+      for (const legacyEntry of [...pendingLegacyTickets.values()]) {
+        legacyEntry.cleanup();
+        legacyEntry.reject(
+          createTaggedEmbedError("Fyra embed bridge destroyed before host ack.", "bridge_destroyed")
+        );
+      }
+      pendingLegacyTickets.clear();
       topicListeners.clear();
       navigateHandler = null;
       if (typeof window !== "undefined") {
@@ -1059,6 +1593,9 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
     },
     get isEmbedded() {
       return embedded;
+    },
+    get trustedParentOrigin() {
+      return activeHostOrigin;
     },
   };
 }
@@ -1531,5 +2068,994 @@ export function createFyraHostBridge(options: FyraHostBridgeOptions): FyraHostBr
         window.removeEventListener("message", handleMessage);
       }
     },
+  };
+}
+
+export type FyraEmbedAuthPhase =
+  | "idle"
+  | "bootstrapping"
+  | "authenticated"
+  | "unauthenticated"
+  | "error";
+
+export type FyraEmbedRefreshReason =
+  | "bootstrap"
+  | "unauthorized"
+  | "workspace_switch"
+  | "host_context"
+  | "manual";
+
+export interface FyraEmbedAuthState<TSession = unknown> {
+  readonly phase: FyraEmbedAuthPhase;
+  readonly session: TSession | null;
+  readonly activeWorkspaceId: string | null;
+  readonly hostOrigin: string | null;
+  readonly hostContext: FyraEmbedInitContext | null;
+  readonly error: Error | null;
+  readonly errorCode: string | null;
+  readonly isEmbedded: boolean;
+}
+
+export interface FyraEmbedBootstrapInput<TSession = unknown> {
+  /**
+   * One-shot embed ticket extracted from URL query params (e.g. `?ticket=...`).
+   * Reserved synchronously before any async `loadConfig()` or host context message can race.
+   */
+  readonly urlTicket?: string | null;
+  /** Optional OIDC authorization-code callback handler (highest bootstrap priority). */
+  readonly oidcCallback?: (signal: AbortSignal) => Promise<TSession | null>;
+  /** Optional existing cookie/token session restore handler (runs after oidcCallback & urlTicket). */
+  readonly restore?: (signal: AbortSignal) => Promise<TSession | null>;
+  /** Optional initial workspaceId hint for ticket exchange. */
+  readonly workspaceId?: string;
+}
+
+export interface FyraEmbedRefreshOptions {
+  readonly reason: FyraEmbedRefreshReason;
+  readonly workspaceId?: string;
+  readonly appId?: string;
+  /** Optional one-shot ticket already delivered by the host (e.g., via `fyra:mfe:context`). */
+  readonly ticket?: string;
+  /**
+   * Bypasses failure cooldown. Defaults to `true` for `"workspace_switch"`, `"manual"`,
+   * and direct ticket deliveries unless explicitly set to `false`.
+   */
+  readonly force?: boolean;
+  /** Optional timeout override in milliseconds for host `requestRefreshTicket` RPC. */
+  readonly timeoutMs?: number;
+}
+
+export interface FyraEmbedExchangeContext {
+  readonly reason: "url_ticket" | FyraEmbedRefreshReason;
+  readonly workspaceId?: string;
+  readonly hostOrigin: string | null;
+  readonly hostContext: FyraEmbedInitContext | null;
+  readonly signal: AbortSignal;
+}
+
+export interface FyraEmbedAuthErrorInfo {
+  readonly code: string;
+  readonly reason: string;
+  readonly error: unknown;
+  readonly source: "bootstrap" | "ticket_exchange" | "refresh" | "host_context";
+}
+
+export interface FyraEmbedAuthControllerOptions<TSession = unknown> {
+  /**
+   * Optional embed bridge handle (or lazy getter returning the bridge) used for
+   * `trustedParentOrigin`, `requestRefreshTicket`, and `emitEmbedError`.
+   */
+  readonly bridge?: FyraEmbedBridgeHandle | (() => FyraEmbedBridgeHandle | null) | null;
+  /**
+   * Whether the app is running embedded in a Fyra host shell.
+   * Defaults to `bridge?.isEmbedded ?? isEmbeddedInFyraBox()`.
+   */
+  readonly isEmbedded?: boolean | (() => boolean);
+  /** Optional guest app identifier forwarded in `requestRefreshTicket` calls. */
+  readonly appId?: string;
+  /**
+   * Optional async config loader executed during `bootstrap()` AFTER `urlTicket`
+   * has been synchronously reserved (e.g., loading `/api/auth/config` and calling
+   * `bridge.addAllowedOrigins(...)`).
+   */
+  readonly loadConfig?: (signal: AbortSignal) => Promise<void> | void;
+  /**
+   * Exchanges a single-use 30-second embed ticket with the guest app's backend
+   * and returns the authenticated session (or `null` if rejected without throwing).
+   */
+  readonly exchangeTicket: (
+    ticket: string,
+    ctx: FyraEmbedExchangeContext
+  ) => Promise<TSession | null>;
+  /** Optional custom ticket requester overriding `bridge.requestRefreshTicket`. */
+  readonly requestTicket?: (options: {
+    workspaceId?: string;
+    appId?: string;
+    timeoutMs?: number;
+    signal: AbortSignal;
+  }) => Promise<string | Record<string, unknown> | null>;
+  /** Optional extractor returning the active workspaceId for a session object. */
+  readonly getSessionWorkspaceId?: (session: TSession) => string | null | undefined;
+  /** Optional dirty-state guard blocking automatic workspace switches while unsaved edits exist. */
+  readonly isDirty?: () => boolean;
+  /** Invoked when a workspace switch context arrives while `isDirty()` returns `true`. */
+  readonly onDeferredWorkspaceSwitch?: (ctx: FyraEmbedInitContext, hostOrigin: string) => void;
+  /** Invoked on every state transition with an immutable state snapshot. */
+  readonly onStateChange?: (state: FyraEmbedAuthState<TSession>) => void;
+  /** Invoked when a session is established or refreshed. */
+  readonly onAuthenticated?: (
+    session: TSession,
+    meta: {
+      reason: "oidc" | "url_ticket" | "restore" | FyraEmbedRefreshReason;
+      workspaceId: string | null;
+    }
+  ) => void;
+  /**
+   * Invoked ONLY on genuine non-abort, non-superseded fatal auth failures.
+   * Never called when the operation's captured AbortSignal is aborted or
+   * `isIgnorableEmbedAbortError(err)` is true.
+   */
+  readonly onFatalAuthError?: (info: FyraEmbedAuthErrorInfo) => void;
+  /**
+   * Whether to automatically emit `fyrax:embed-error` via `bridge.emitEmbedError`
+   * on genuine fatal auth errors (default `true`).
+   */
+  readonly emitHostErrorOnFatal?: boolean;
+  /** Failure cooldown window in milliseconds for non-forced refreshes (default `5000`). */
+  readonly refreshCooldownMs?: number;
+  /** Default timeout in milliseconds for `requestRefreshTicket` calls. */
+  readonly refreshTimeoutMs?: number;
+  /** Maximum number of single-use tickets remembered by the FIFO deduper (default `64`). */
+  readonly maxConsumedTickets?: number;
+  /** Optional clock provider (defaults to `Date.now`). */
+  readonly now?: () => number;
+}
+
+export interface FyraEmbedAuthControllerHandle<TSession = unknown> {
+  /** Returns an immutable snapshot of the current authentication state machine. */
+  getState: () => FyraEmbedAuthState<TSession>;
+  /** Subscribes to state transitions; returns an unsubscribe function. */
+  subscribe: (listener: (state: FyraEmbedAuthState<TSession>) => void) => () => void;
+  /**
+   * Runs the serialized startup sequence:
+   * reserves `urlTicket` synchronously -> optional `loadConfig()` ->
+   * `oidcCallback` > `urlTicket` > `restore()` > (if embedded & trusted host) `refreshSession({ reason: "bootstrap" })`.
+   */
+  bootstrap: (input?: FyraEmbedBootstrapInput<TSession>) => Promise<TSession | null>;
+  /**
+   * Processes incoming `fyra:mfe:context` / `MFE_INIT_CONTEXT` messages from the host bridge.
+   * Never triggers competing `refresh-ticket` RPCs while `urlTicket` is reserved or bootstrap is running.
+   */
+  handleHostContext: (
+    ctx: FyraEmbedInitContext,
+    hostOrigin: string
+  ) => Promise<TSession | null>;
+  /**
+   * Single-flight session refresh with failure cooldown. Coalesces concurrent
+   * `unauthorized` / `bootstrap` / `manual` calls; `force: true` (and `workspace_switch` /
+   * `manual` by default) bypasses failure cooldown.
+   */
+  refreshSession: (options?: Partial<FyraEmbedRefreshOptions>) => Promise<TSession | null>;
+  /** Returns true if `ticket` has already been claimed by the single-use FIFO deduper. */
+  hasConsumedTicket: (ticket: string) => boolean;
+  /** Sets or clears session state externally (e.g., standalone login form). */
+  setSession: (session: TSession | null, options?: { workspaceId?: string | null }) => void;
+  /** Clears session state and aborts in-flight refresh operations without emitting host errors. */
+  clearSession: () => void;
+  /** Aborts all in-flight operations cleanly without calling `onFatalAuthError` or `emitEmbedError`. */
+  destroy: () => void;
+}
+
+function normalizeNonEmptyString(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function extractTicketFromResult(result: unknown): string | undefined {
+  if (typeof result === "string") {
+    return normalizeNonEmptyString(result);
+  }
+  if (result && typeof result === "object" && !Array.isArray(result)) {
+    return normalizeNonEmptyString((result as Record<string, unknown>).ticket);
+  }
+  return undefined;
+}
+
+function normalizeAuthError(
+  err: unknown,
+  fallbackCode: string
+): { error: Error; code: string } {
+  if (err instanceof Error) {
+    const rawCode = (err as { code?: unknown }).code;
+    const code = normalizeNonEmptyString(rawCode) ?? fallbackCode;
+    return { error: err, code };
+  }
+  if (err && typeof err === "object") {
+    const record = err as Record<string, unknown>;
+    const msg =
+      normalizeNonEmptyString(record.message) ??
+      normalizeNonEmptyString(record.reason) ??
+      normalizeNonEmptyString(record.error) ??
+      "Embedded authentication failed.";
+    const code = normalizeNonEmptyString(record.code) ?? fallbackCode;
+    return { error: createTaggedEmbedError(msg, code), code };
+  }
+  const msg =
+    typeof err === "string" && err.trim()
+      ? err.trim()
+      : "Embedded authentication failed.";
+  return { error: createTaggedEmbedError(msg, fallbackCode), code: fallbackCode };
+}
+
+/**
+ * Canonical zero-dependency embedded authentication & bootstrap state machine
+ * for Fyra micro-frontend applications (`FyraOffice`, `FyraFileBox`, `FyraChat`,
+ * and third-party `fyra.mfe.v1` guests).
+ *
+ * Prevents bootstrap races, duplicate one-shot ticket exchanges, leaked abort
+ * errors from superseded operations, and 401 refresh storms.
+ */
+export function createFyraEmbedAuthController<TSession = unknown>(
+  options: FyraEmbedAuthControllerOptions<TSession>
+): FyraEmbedAuthControllerHandle<TSession> {
+  const maxConsumedTickets =
+    typeof options.maxConsumedTickets === "number" && options.maxConsumedTickets >= 1
+      ? Math.floor(options.maxConsumedTickets)
+      : 64;
+  const refreshCooldownMs =
+    typeof options.refreshCooldownMs === "number" && options.refreshCooldownMs >= 0
+      ? options.refreshCooldownMs
+      : 5_000;
+  const now = typeof options.now === "function" ? options.now : () => Date.now();
+
+  const getBridge = (): FyraEmbedBridgeHandle | null => {
+    if (typeof options.bridge === "function") {
+      return options.bridge() ?? null;
+    }
+    return options.bridge ?? null;
+  };
+
+  const resolveIsEmbedded = (): boolean => {
+    if (typeof options.isEmbedded === "function") {
+      return Boolean(options.isEmbedded());
+    }
+    if (typeof options.isEmbedded === "boolean") {
+      return options.isEmbedded;
+    }
+    const bridge = getBridge();
+    if (bridge) return bridge.isEmbedded;
+    return isEmbeddedInFyraBox();
+  };
+
+  const getTrustedHostOrigin = (): string | null => {
+    return state.hostOrigin ?? getBridge()?.trustedParentOrigin ?? null;
+  };
+
+  const extractSessionWorkspaceId = (session: TSession): string | null => {
+    if (typeof options.getSessionWorkspaceId === "function") {
+      const explicit = normalizeNonEmptyString(options.getSessionWorkspaceId(session));
+      if (explicit) return explicit;
+    }
+    if (session && typeof session === "object" && !Array.isArray(session)) {
+      const record = session as Record<string, unknown>;
+      const fromField = normalizeNonEmptyString(record.workspaceId);
+      if (fromField) return fromField;
+    }
+    return null;
+  };
+
+  let destroyed = false;
+  let bootstrapInFlight = false;
+  let reservedUrlTicket: string | null = null;
+  let pendingContextTicket: string | null = null;
+  let lastRefreshFailureAt: number | null = null;
+  let authEpoch = 0;
+
+  let state: FyraEmbedAuthState<TSession> = Object.freeze({
+    phase: "idle",
+    session: null,
+    activeWorkspaceId: null,
+    hostOrigin: getBridge()?.trustedParentOrigin ?? null,
+    hostContext: getBridge()?.getContext() ?? null,
+    error: null,
+    errorCode: null,
+    isEmbedded: resolveIsEmbedded(),
+  });
+
+  const subscribers = new Set<(next: FyraEmbedAuthState<TSession>) => void>();
+  const consumedTickets = new Set<string>();
+  const inFlightTicketExchanges = new Map<string, Promise<TSession | null>>();
+  const activeControllers = new Set<AbortController>();
+  let activeAuthController: AbortController | null = null;
+  let inFlightBootstrap: Promise<TSession | null> | null = null;
+  let inFlightRefresh: {
+    promise: Promise<TSession | null>;
+    workspaceId?: string;
+    reason: FyraEmbedRefreshReason;
+    controller: AbortController;
+  } | null = null;
+
+  const setState = (patch: Partial<FyraEmbedAuthState<TSession>>) => {
+    if (destroyed) return;
+    state = Object.freeze({
+      ...state,
+      ...patch,
+      isEmbedded: resolveIsEmbedded(),
+    });
+    try {
+      options.onStateChange?.(state);
+    } catch {
+      // Isolate observer errors
+    }
+    for (const listener of [...subscribers]) {
+      try {
+        listener(state);
+      } catch {
+        // Isolate subscriber errors
+      }
+    }
+  };
+
+  const claimTicket = (rawTicket: string): boolean => {
+    const ticket = rawTicket.trim();
+    if (!ticket) return false;
+    if (consumedTickets.has(ticket)) return false;
+    if (consumedTickets.size >= maxConsumedTickets) {
+      const oldest = consumedTickets.values().next().value;
+      if (oldest !== undefined) {
+        consumedTickets.delete(oldest);
+      }
+    }
+    consumedTickets.add(ticket);
+    return true;
+  };
+
+  const hasConsumedTicket = (rawTicket: string): boolean => {
+    const ticket = rawTicket.trim();
+    return ticket.length > 0 && consumedTickets.has(ticket);
+  };
+
+  const beginOperation = (opOptions?: {
+    supersedeCurrent?: boolean;
+    parentSignal?: AbortSignal;
+  }) => {
+    if (opOptions?.supersedeCurrent && activeAuthController) {
+      activeAuthController.abort(
+        createTaggedEmbedError("Embedded auth operation superseded.", "superseded")
+      );
+    }
+    const opController = new AbortController();
+    const opSignal = opController.signal;
+    activeControllers.add(opController);
+    if (opOptions?.supersedeCurrent) {
+      activeAuthController = opController;
+    }
+
+    const parentSignal = opOptions?.parentSignal;
+    let onParentAbort: (() => void) | null = null;
+    if (parentSignal) {
+      if (parentSignal.aborted) {
+        opController.abort(
+          parentSignal.reason ??
+            createTaggedEmbedError("Embedded auth parent operation aborted.", "aborted")
+        );
+      } else {
+        onParentAbort = () => {
+          opController.abort(
+            parentSignal.reason ??
+              createTaggedEmbedError("Embedded auth parent operation aborted.", "aborted")
+          );
+        };
+        parentSignal.addEventListener("abort", onParentAbort, { once: true });
+      }
+    }
+
+    const finish = () => {
+      if (parentSignal && onParentAbort) {
+        parentSignal.removeEventListener("abort", onParentAbort);
+        onParentAbort = null;
+      }
+      activeControllers.delete(opController);
+      if (activeAuthController === opController) {
+        activeAuthController = null;
+      }
+    };
+
+    return { controller: opController, signal: opSignal, finish };
+  };
+
+  const commitAuthenticated = (
+    session: TSession,
+    reason: "oidc" | "url_ticket" | "restore" | FyraEmbedRefreshReason,
+    fallbackWorkspaceId?: string
+  ): TSession => {
+    authEpoch += 1;
+    lastRefreshFailureAt = null;
+    const nextWorkspaceId =
+      extractSessionWorkspaceId(session) ??
+      normalizeNonEmptyString(fallbackWorkspaceId) ??
+      normalizeNonEmptyString(state.hostContext?.workspaceId) ??
+      state.activeWorkspaceId ??
+      null;
+    setState({
+      phase: "authenticated",
+      session,
+      activeWorkspaceId: nextWorkspaceId,
+      error: null,
+      errorCode: null,
+    });
+    try {
+      options.onAuthenticated?.(session, { reason, workspaceId: nextWorkspaceId });
+    } catch {
+      // Isolate observer errors
+    }
+    return session;
+  };
+
+  const reportFatalError = (
+    err: unknown,
+    source: FyraEmbedAuthErrorInfo["source"],
+    opSignal: AbortSignal
+  ): void => {
+    if (destroyed || opSignal.aborted || isIgnorableEmbedAbortError(err)) {
+      return;
+    }
+    const fallbackCode =
+      source === "ticket_exchange"
+        ? "ticket_exchange_failed"
+        : source === "refresh"
+          ? "ticket_refresh_failed"
+          : "embed_auth_failed";
+    const { error, code } = normalizeAuthError(err, fallbackCode);
+    if (isIgnorableEmbedAbortError(code)) {
+      return;
+    }
+    setState({
+      phase: "error",
+      session: null,
+      error,
+      errorCode: code,
+    });
+    try {
+      options.onFatalAuthError?.({
+        code,
+        reason: error.message,
+        error: err,
+        source,
+      });
+    } catch {
+      // Isolate observer errors
+    }
+    if (options.emitHostErrorOnFatal !== false) {
+      getBridge()?.emitEmbedError(code, error.message);
+    }
+  };
+
+  const exchangeTicketWithDedupe = async (
+    rawTicket: string,
+    reason: "url_ticket" | FyraEmbedRefreshReason,
+    workspaceId: string | undefined,
+    opSignal: AbortSignal
+  ): Promise<{ session: TSession | null; deduplicated: boolean }> => {
+    const ticket = rawTicket.trim();
+    if (!ticket) return { session: null, deduplicated: false };
+
+    const existing = inFlightTicketExchanges.get(ticket);
+    if (existing) {
+      const existingSession = await existing;
+      if (destroyed || opSignal.aborted) {
+        return { session: null, deduplicated: true };
+      }
+      return { session: existingSession, deduplicated: true };
+    }
+
+    if (!claimTicket(ticket)) {
+      return {
+        session: state.phase === "authenticated" ? state.session : null,
+        deduplicated: true,
+      };
+    }
+
+    const exchangePromise = (async (): Promise<TSession | null> => {
+      const exchanged = await options.exchangeTicket(ticket, {
+        reason,
+        ...(workspaceId ? { workspaceId } : {}),
+        hostOrigin: getTrustedHostOrigin(),
+        hostContext: state.hostContext,
+        signal: opSignal,
+      });
+      if (destroyed || opSignal.aborted) {
+        return null;
+      }
+      if (exchanged !== null && exchanged !== undefined) {
+        return commitAuthenticated(exchanged, reason, workspaceId);
+      }
+      return null;
+    })();
+
+    inFlightTicketExchanges.set(ticket, exchangePromise);
+    try {
+      const session = await exchangePromise;
+      return { session, deduplicated: false };
+    } finally {
+      if (inFlightTicketExchanges.get(ticket) === exchangePromise) {
+        inFlightTicketExchanges.delete(ticket);
+      }
+    }
+  };
+
+  const refreshSessionInternal = async (
+    refreshOpts?: Partial<FyraEmbedRefreshOptions>,
+    parentSignal?: AbortSignal
+  ): Promise<TSession | null> => {
+    if (destroyed) return null;
+
+    const reason: FyraEmbedRefreshReason = refreshOpts?.reason ?? "manual";
+    const directTicket = normalizeNonEmptyString(refreshOpts?.ticket);
+    const targetWorkspaceId =
+      normalizeNonEmptyString(refreshOpts?.workspaceId) ??
+      normalizeNonEmptyString(state.hostContext?.workspaceId);
+    const targetAppId =
+      normalizeNonEmptyString(refreshOpts?.appId) ??
+      normalizeNonEmptyString(options.appId);
+    const force =
+      typeof refreshOpts?.force === "boolean"
+        ? refreshOpts.force
+        : reason === "workspace_switch" || reason === "manual" || Boolean(directTicket);
+
+    // Coalesce concurrent refreshes unless a forced workspace switch targets a different workspace.
+    if (inFlightRefresh) {
+      const workspaceConflict = Boolean(
+        targetWorkspaceId &&
+          targetWorkspaceId !== inFlightRefresh.workspaceId &&
+          (reason === "workspace_switch" || refreshOpts?.force === true)
+      );
+      if (!workspaceConflict) {
+        return inFlightRefresh.promise;
+      }
+      inFlightRefresh.controller.abort(
+        createTaggedEmbedError("Refresh superseded by workspace switch.", "superseded")
+      );
+      inFlightRefresh = null;
+    }
+
+    // Failure cooldown guard (bypassed when force === true).
+    if (
+      !force &&
+      lastRefreshFailureAt !== null &&
+      refreshCooldownMs > 0 &&
+      now() - lastRefreshFailureAt < refreshCooldownMs
+    ) {
+      return null;
+    }
+
+    const op = beginOperation({
+      supersedeCurrent: !parentSignal,
+      parentSignal,
+    });
+    const opSignal = op.signal;
+
+    const entry: {
+      promise: Promise<TSession | null>;
+      workspaceId?: string;
+      reason: FyraEmbedRefreshReason;
+      controller: AbortController;
+    } = {
+      promise: null as unknown as Promise<TSession | null>,
+      workspaceId: targetWorkspaceId,
+      reason,
+      controller: op.controller,
+    };
+
+    const run = async (): Promise<TSession | null> => {
+      const startEpoch = authEpoch;
+      try {
+        let ticket = directTicket;
+        if (!ticket) {
+          const bridge = getBridge();
+          const timeoutMs = refreshOpts?.timeoutMs ?? options.refreshTimeoutMs;
+          if (!options.requestTicket && !bridge) {
+            return null;
+          }
+          const rawTicketRes = options.requestTicket
+            ? await options.requestTicket({
+                ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
+                ...(targetAppId ? { appId: targetAppId } : {}),
+                ...(typeof timeoutMs === "number" ? { timeoutMs } : {}),
+                signal: opSignal,
+              })
+            : await bridge!.requestRefreshTicket({
+                ...(targetWorkspaceId ? { workspaceId: targetWorkspaceId } : {}),
+                ...(targetAppId ? { appId: targetAppId } : {}),
+                ...(typeof timeoutMs === "number" ? { timeoutMs } : {}),
+                signal: opSignal,
+              });
+          if (destroyed || opSignal.aborted) return null;
+          ticket = extractTicketFromResult(rawTicketRes);
+          if (!ticket) {
+            // Host may have delivered the ticket concurrently via fyra:mfe:context while ack returned empty.
+            if (authEpoch > startEpoch && state.phase === "authenticated" && state.session !== null) {
+              return state.session;
+            }
+            throw createTaggedEmbedError(
+              "Host did not return an embed ticket.",
+              "missing_embed_ticket"
+            );
+          }
+        }
+
+        const { session } = await exchangeTicketWithDedupe(
+          ticket,
+          reason,
+          targetWorkspaceId,
+          opSignal
+        );
+        if (destroyed || opSignal.aborted) return null;
+        if (session !== null && session !== undefined) {
+          return session;
+        }
+        if (reason === "workspace_switch" || state.phase !== "authenticated") {
+          setState({
+            phase: "unauthenticated",
+            session: null,
+            error: null,
+            errorCode: null,
+          });
+        }
+        return null;
+      } catch (err) {
+        if (destroyed || opSignal.aborted || isIgnorableEmbedAbortError(err)) {
+          return null;
+        }
+        lastRefreshFailureAt = now();
+        reportFatalError(err, directTicket ? "ticket_exchange" : "refresh", opSignal);
+        return null;
+      } finally {
+        op.finish();
+        if (inFlightRefresh === entry) {
+          inFlightRefresh = null;
+        }
+      }
+    };
+
+    entry.promise = run();
+    inFlightRefresh = entry;
+    return entry.promise;
+  };
+
+  const bootstrap = async (
+    input?: FyraEmbedBootstrapInput<TSession>
+  ): Promise<TSession | null> => {
+    if (destroyed) return null;
+
+    const incomingUrlTicket = normalizeNonEmptyString(input?.urlTicket) ?? null;
+    if (
+      inFlightBootstrap &&
+      (!incomingUrlTicket || incomingUrlTicket === reservedUrlTicket)
+    ) {
+      return inFlightBootstrap;
+    }
+
+    // Reserve urlTicket and mark bootstrapInFlight SYNCHRONOUSLY before any async work!
+    reservedUrlTicket = incomingUrlTicket;
+    bootstrapInFlight = true;
+
+    const op = beginOperation({ supersedeCurrent: true });
+    const opSignal = op.signal;
+
+    setState({
+      phase: "bootstrapping",
+      error: null,
+      errorCode: null,
+    });
+
+    const run = async (): Promise<TSession | null> => {
+      let lastError: unknown = null;
+      let lastErrorSource: FyraEmbedAuthErrorInfo["source"] = "bootstrap";
+
+      try {
+        if (options.loadConfig) {
+          await options.loadConfig(opSignal);
+          if (destroyed || opSignal.aborted) return null;
+        }
+
+        // Priority 1: OIDC callback
+        if (input?.oidcCallback) {
+          try {
+            const oidcSession = await input.oidcCallback(opSignal);
+            if (destroyed || opSignal.aborted) return null;
+            if (oidcSession !== null && oidcSession !== undefined) {
+              reservedUrlTicket = null;
+              return commitAuthenticated(oidcSession, "oidc", input.workspaceId);
+            }
+          } catch (err) {
+            if (destroyed || opSignal.aborted || isIgnorableEmbedAbortError(err)) {
+              return null;
+            }
+            lastError = err;
+            lastErrorSource = "bootstrap";
+          }
+        }
+
+        // Priority 2: Reserved URL ticket
+        const urlTicket = reservedUrlTicket;
+        if (urlTicket) {
+          const targetWs =
+            normalizeNonEmptyString(input?.workspaceId) ??
+            normalizeNonEmptyString(state.hostContext?.workspaceId);
+          // Exchange immediately; claimTicket runs synchronously before first await inside exchangeTicketWithDedupe,
+          // then we clear reservedUrlTicket right after starting the promise.
+          try {
+            const exchangeP = exchangeTicketWithDedupe(
+              urlTicket,
+              "url_ticket",
+              targetWs,
+              opSignal
+            );
+            reservedUrlTicket = null;
+            const { session: ticketSession } = await exchangeP;
+            if (destroyed || opSignal.aborted) return null;
+            if (ticketSession !== null && ticketSession !== undefined) {
+              return ticketSession;
+            }
+          } catch (err) {
+            reservedUrlTicket = null;
+            if (destroyed || opSignal.aborted || isIgnorableEmbedAbortError(err)) {
+              return null;
+            }
+            lastError = err;
+            lastErrorSource = "ticket_exchange";
+          }
+        }
+
+        // Priority 3: Restore existing session
+        if (input?.restore) {
+          try {
+            const restored = await input.restore(opSignal);
+            if (destroyed || opSignal.aborted) return null;
+            if (restored !== null && restored !== undefined) {
+              return commitAuthenticated(restored, "restore", input.workspaceId);
+            }
+          } catch (err) {
+            if (destroyed || opSignal.aborted || isIgnorableEmbedAbortError(err)) {
+              return null;
+            }
+            lastError = err;
+            lastErrorSource = "bootstrap";
+          }
+        }
+
+        // Priority 4: Embedded + trusted host -> single-flight refreshSession({ reason: "bootstrap" })
+        const deferredHostTicket =
+          pendingContextTicket && !hasConsumedTicket(pendingContextTicket)
+            ? pendingContextTicket
+            : null;
+        pendingContextTicket = null;
+
+        const embeddedNow = resolveIsEmbedded();
+        const hasTrustedHost = Boolean(getTrustedHostOrigin() || options.requestTicket);
+        if (embeddedNow && (deferredHostTicket || hasTrustedHost)) {
+          const refreshed = await refreshSessionInternal(
+            {
+              reason: "bootstrap",
+              workspaceId:
+                normalizeNonEmptyString(input?.workspaceId) ??
+                normalizeNonEmptyString(state.hostContext?.workspaceId),
+              ...(deferredHostTicket ? { ticket: deferredHostTicket } : {}),
+            },
+            opSignal
+          );
+          if (destroyed || opSignal.aborted) return null;
+          if (refreshed !== null && refreshed !== undefined) {
+            return refreshed;
+          }
+          if (state.phase === "error") {
+            return null;
+          }
+        }
+
+        if (lastError !== null) {
+          reportFatalError(lastError, lastErrorSource, opSignal);
+          return null;
+        }
+
+        setState({
+          phase: "unauthenticated",
+          session: null,
+          error: null,
+          errorCode: null,
+        });
+        return null;
+      } catch (err) {
+        if (destroyed || opSignal.aborted || isIgnorableEmbedAbortError(err)) {
+          return null;
+        }
+        reportFatalError(err, "bootstrap", opSignal);
+        return null;
+      } finally {
+        reservedUrlTicket = null;
+        bootstrapInFlight = false;
+        op.finish();
+        if (inFlightBootstrap === bootstrapPromise) {
+          inFlightBootstrap = null;
+        }
+      }
+    };
+
+    const bootstrapPromise = run();
+    inFlightBootstrap = bootstrapPromise;
+    return bootstrapPromise;
+  };
+
+  const handleHostContext = async (
+    ctx: FyraEmbedInitContext,
+    hostOrigin: string
+  ): Promise<TSession | null> => {
+    if (destroyed) return null;
+
+    const canonicalOrigin = normalizeOrigin(hostOrigin) ?? hostOrigin;
+    const incomingTicket = normalizeNonEmptyString(ctx.ticket) ?? "";
+    const incomingWorkspaceId = normalizeNonEmptyString(ctx.workspaceId) ?? "";
+
+    setState({
+      hostOrigin: canonicalOrigin || state.hostOrigin,
+      hostContext: { ...ctx },
+    });
+
+    // 1. Authenticated workspace switch check (respects isDirty guard)
+    if (
+      state.phase === "authenticated" &&
+      state.activeWorkspaceId &&
+      incomingWorkspaceId &&
+      state.activeWorkspaceId !== incomingWorkspaceId
+    ) {
+      if (options.isDirty?.()) {
+        try {
+          options.onDeferredWorkspaceSwitch?.({ ...ctx }, canonicalOrigin);
+        } catch {
+          // Isolate observer errors
+        }
+        return state.session;
+      }
+      return refreshSessionInternal({
+        reason: "workspace_switch",
+        workspaceId: incomingWorkspaceId,
+        ...(incomingTicket ? { ticket: incomingTicket } : {}),
+        force: true,
+      });
+    }
+
+    // 2. While URL ticket is reserved or bootstrap is active: NEVER trigger a competing refresh-ticket RPC!
+    if (reservedUrlTicket !== null || bootstrapInFlight) {
+      if (
+        incomingTicket &&
+        incomingTicket !== reservedUrlTicket &&
+        !hasConsumedTicket(incomingTicket)
+      ) {
+        pendingContextTicket = incomingTicket;
+      }
+      return state.session;
+    }
+
+    // 3. Present & unconsumed ticket from host context -> exchange safely via single-use deduper
+    if (incomingTicket) {
+      if (inFlightTicketExchanges.has(incomingTicket)) {
+        return inFlightTicketExchanges.get(incomingTicket)!;
+      }
+      if (hasConsumedTicket(incomingTicket)) {
+        return state.session;
+      }
+      const op = beginOperation({ supersedeCurrent: false });
+      const opSignal = op.signal;
+      try {
+        const { session } = await exchangeTicketWithDedupe(
+          incomingTicket,
+          "host_context",
+          incomingWorkspaceId || undefined,
+          opSignal
+        );
+        if (destroyed || opSignal.aborted) return null;
+        return session;
+      } catch (err) {
+        if (destroyed || opSignal.aborted || isIgnorableEmbedAbortError(err)) {
+          return null;
+        }
+        reportFatalError(err, "host_context", opSignal);
+        return null;
+      } finally {
+        op.finish();
+      }
+    }
+
+    // 4. Ticketless context: only trigger refresh if bootstrap already finished unauthenticated
+    if (state.phase === "unauthenticated" && resolveIsEmbedded()) {
+      return refreshSessionInternal({
+        reason: "host_context",
+        ...(incomingWorkspaceId ? { workspaceId: incomingWorkspaceId } : {}),
+      });
+    }
+
+    return state.session;
+  };
+
+  const setSession = (
+    session: TSession | null,
+    setOpts?: { workspaceId?: string | null }
+  ): void => {
+    if (destroyed) return;
+    if (session === null) {
+      clearSession();
+      return;
+    }
+    const nextWorkspaceId =
+      normalizeNonEmptyString(setOpts?.workspaceId) ??
+      extractSessionWorkspaceId(session) ??
+      state.activeWorkspaceId ??
+      null;
+    authEpoch += 1;
+    lastRefreshFailureAt = null;
+    setState({
+      phase: "authenticated",
+      session,
+      activeWorkspaceId: nextWorkspaceId,
+      error: null,
+      errorCode: null,
+    });
+  };
+
+  const clearSession = (): void => {
+    if (destroyed) return;
+    for (const ctrl of [...activeControllers]) {
+      ctrl.abort(createTaggedEmbedError("Session cleared.", "superseded"));
+    }
+    activeControllers.clear();
+    activeAuthController = null;
+    inFlightRefresh = null;
+    reservedUrlTicket = null;
+    pendingContextTicket = null;
+    lastRefreshFailureAt = null;
+    setState({
+      phase: "unauthenticated",
+      session: null,
+      activeWorkspaceId: null,
+      error: null,
+      errorCode: null,
+    });
+  };
+
+  const destroy = (): void => {
+    if (destroyed) return;
+    destroyed = true;
+    reservedUrlTicket = null;
+    pendingContextTicket = null;
+    bootstrapInFlight = false;
+    inFlightBootstrap = null;
+    inFlightRefresh = null;
+    for (const ctrl of [...activeControllers]) {
+      ctrl.abort(createTaggedEmbedError("Auth controller destroyed.", "bridge_destroyed"));
+    }
+    activeControllers.clear();
+    activeAuthController = null;
+    inFlightTicketExchanges.clear();
+    subscribers.clear();
+  };
+
+  return {
+    getState: () => state,
+    subscribe(listener) {
+      if (destroyed) return () => {};
+      subscribers.add(listener);
+      return () => {
+        subscribers.delete(listener);
+      };
+    },
+    bootstrap,
+    handleHostContext,
+    refreshSession: (refreshOpts) => refreshSessionInternal(refreshOpts),
+    hasConsumedTicket,
+    setSession,
+    clearSession,
+    destroy,
   };
 }
