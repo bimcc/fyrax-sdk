@@ -147,9 +147,30 @@ const customTransport: HarnessCustomTransport = async (req) => {
 
 保留企业自有账号体系与任意大模型（DeepSeek / 阿里云百炼 / Azure OpenAI / 本地 Ollama / 私有 vLLM），同时获得完整多轮 SQLite 持久化、思考流、多模态、只读提案与业务 MCP 工具编排。
 
-#### Step 1：启动独立 FyraHarness Server Mode（二选一）
+#### Step 1：获取并启动独立 FyraHarness Server Mode（二选一）
 
-**方式 A（推荐）：Docker Compose 一键部署模板**（完整配置见 [`examples/fyraharness-standalone-deploy/`](../examples/fyraharness-standalone-deploy/README.md)）
+**方式 A（最简 · 推荐）：直接从 FyraRelease / 腾讯 COS 下载 250 KiB 零依赖独立制品包（免 Docker / 免私有仓权限）**
+
+只需宿主机具备 Node.js 24+（零 `npm install`，内置 `node:sqlite` + systemd 模板 + SHA-256 校验清单）：
+
+```bash
+# 1) 一键下载最新公开发布包（302 自动跳转腾讯 COS 签名直链，约 250 KiB）
+curl -fL "https://fyrax.bimcc.com/api/v1/latest/fyraharness-server/linux/universal/beta" \
+  -o fyraharness-server.tar.gz
+tar -xzf fyraharness-server.tar.gz
+cd fyraharness-server-*
+
+# 2) 配置高熵 HMAC 密钥与模型供应商（DeepSeek / 百炼 / Azure / vLLM / Ollama）
+cp .env.standalone.example .env.standalone
+openssl rand -hex 32   # 填入 .env.standalone 的 HARNESS_BFF_HMAC_SECRET
+
+# 3) 直接启动（或按包内 fyraharness-server.service.example 托管给 systemd）
+node --env-file=.env.standalone products/fyrax/server-mode/dsh-server-gateway.mjs
+```
+
+> 检查是否有更新版本：`curl -s "https://fyrax.bimcc.com/api/v1/updates/check?package=fyraharness-server&platform=linux&arch=universal&channel=beta&version=0.3.0-rc.2"`。
+
+**方式 B：Docker Compose 一键部署模板**（完整配置与可选 Go Connector Sidecar 见 [`examples/fyraharness-standalone-deploy/`](../examples/fyraharness-standalone-deploy/README.md)）
 
 ```bash
 git clone https://github.com/bimcc/fyrax-sdk.git
@@ -164,25 +185,6 @@ docker compose up -d
 
 # 3) 若后端是 Java / PHP / .NET / 老系统，追加 --profile sidecar 同时拉起免编码 Go Sidecar (:8790)
 docker compose --profile sidecar up -d
-```
-
-**方式 B：Node 24 发布包 / 源码直接运行（无 Docker 环境）**
-
-```bash
-# 需 Node.js >= 24.22.3；解压 fyraharness-server 发布 tarball 或在 fyraharness 仓库根目录执行：
-export HOST=127.0.0.1
-export PORT=8451
-export HARNESS_AUTH_MODE=trusted-bff
-export HARNESS_BFF_HMAC_SECRET="$(openssl rand -hex 32)"
-export HARNESS_LLM_MODE=openai-compatible
-export HARNESS_LLM_BASE_URL="https://api.deepseek.com"
-export HARNESS_LLM_API_KEY="REPLACE_WITH_YOUR_LLM_API_KEY"
-export HARNESS_LLM_MODEL="deepseek-chat"
-export DSH_SESSION_STORAGE=sqlite
-export DSH_DATA_DIR="./data"
-export HARNESS_ALLOWED_CORS_ORIGINS="https://app.example.com"
-
-node products/fyrax/server-mode/dsh-server-gateway.mjs
 ```
 
 #### Step 2：接通宿主 BFF（或 Connector Sidecar）与 Nginx SSE

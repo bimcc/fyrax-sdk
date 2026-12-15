@@ -58,7 +58,8 @@ npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/pack
 
 | 集成需求 | 推荐包 / 模板 | 最新版本 | 一行命令 / 入口 |
 | :--- | :--- | :---: | :--- |
-| **独立部署 FyraHarness 服务端** | `examples/fyraharness-standalone-deploy` | `0.3.0-rc.2` | `cd examples/fyraharness-standalone-deploy && cp .env.example .env && docker compose up -d` |
+| **下载独立 FyraHarness 服务端（推荐 · 免 Docker / 免私仓）** | `fyraharness-server`（FyraRelease + 腾讯 COS 直下，250 KiB 零依赖） | **`0.3.0-rc.2`** | `curl -fL "https://fyrax.bimcc.com/api/v1/latest/fyraharness-server/linux/universal/beta" -o fyraharness-server.tar.gz && tar -xzf fyraharness-server.tar.gz` |
+| **独立部署 FyraHarness（Docker / Sidecar 模板）** | `examples/fyraharness-standalone-deploy` | `0.3.0-rc.2` | `cd examples/fyraharness-standalone-deploy && cp .env.example .env && docker compose up -d` |
 | **Vue 3 企业级 AI 聊天组件** | `@fyraopen/ai-chat-vue` | **`2.5.1`** | `npm i @fyraopen/ai-chat-vue@2.5.1` |
 | **跨框架 `<fyra-ai-chat>` 微件** | `@fyraopen/ai-chat-widget` | **`2.5.1`** | `npm i @fyraopen/ai-chat-widget@2.5.1` |
 | **零依赖 SSE 协议客户端** | `@fyraopen/harness-web-sdk` | **`2.2.1`** | `npm i @fyraopen/harness-web-sdk@2.2.1` |

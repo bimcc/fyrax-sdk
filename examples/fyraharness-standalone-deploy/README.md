@@ -3,6 +3,14 @@
 本目录提供开箱即用的生产级独立部署模板，无需部署 `FyraBase`，10 分钟内即可为任意既有业务系统（ERP / OA / CRM / 工单 / 工业软件）拉起独立的 **FyraHarness Server Mode（`:8451` + SQLite WAL 持久化）** 与可选的语言无关 **Go Connector Sidecar（`:8790`）**。
 
 > 完整架构图、SDK 版本矩阵与三种接入模式对比，请先阅读 **[《FyraHarness 10 分钟快速部署与开放接入指南》](../../docs/fyraharness-10min-quickstart.md)**。
+>
+> **免 Docker 极速安装（推荐）**：可直接从 FyraRelease / 腾讯 COS 拉取 250 KiB 零依赖独立制品包（仅需 Node.js 24+，无需私有仓权限与 `npm install`）：
+> ```bash
+> curl -fL "https://fyrax.bimcc.com/api/v1/latest/fyraharness-server/linux/universal/beta" -o fyraharness-server.tar.gz
+> tar -xzf fyraharness-server.tar.gz && cd fyraharness-server-*
+> cp .env.standalone.example .env.standalone
+> node --env-file=.env.standalone products/fyrax/server-mode/dsh-server-gateway.mjs
+> ```
 
 ## 包含文件
 
