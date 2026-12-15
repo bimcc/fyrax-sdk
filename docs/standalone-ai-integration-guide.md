@@ -1,5 +1,10 @@
 # Fyra AI 能力双轨接入权威指南（无需 FyraBase vs 完整 FyraBase 套件）
 
+> **10 分钟快速上手 & 一键部署模板**：
+> - 首次部署与全套包版本安装速查，请先阅读 **[《FyraHarness 10 分钟快速部署与开放接入指南》](fyraharness-10min-quickstart.md)**；
+> - 开箱即用的 Docker Compose / Connector Sidecar / `.env.example` / Nginx SSE 生产配置见 **[`examples/fyraharness-standalone-deploy/`](../examples/fyraharness-standalone-deploy/README.md)**；
+> - 原 `fyraopen/fyra-ai-sdk` 已退役并永久下线，当前最新版本为 `@fyraopen/harness-web-sdk@2.2.1`、`@fyraopen/ai-chat-vue@2.5.1`、`@fyraopen/ai-chat-widget@2.5.1`（统一由 `fyraopen/fyrax-sdk` 发布）。
+
 `@fyraopen/harness-web-sdk`、`@fyraopen/ai-chat-vue` 与 `@fyraopen/ai-chat-widget` 已彻底解耦：**零 `@fyraxbase/sdk` 运行时依赖**。无论你的业务系统**不使用 FyraBase**（保留自有账号、权限与大模型），还是已经接入 **完整 FyraBase 底座与 FyraX-Web 门户**，都可以通过同一套前端组件与协议快速落地，并且支持后续零重写平滑演进。
 
 ---
@@ -269,7 +274,7 @@ const oidcClient = createHarnessClient({
 
 ## 四、路线 B：有 FyraBase（完整 Fyra 套件接入）
 
-当企业已部署 **FyraBase（`:8444` 控制面）+ FyraX-Web（`:8444` 统一工作台）+ FyraHarness（`:8451`）** 时，在路线 A2 全部能力基础上**自动解锁全套企业治理与生态联动**：
+当企业已部署 **FyraBase + FyraX-Web（统一入口 `https://fyrax.bimcc.com`）+ FyraHarness（`:8451`）** 时，在路线 A2 全部能力基础上**自动解锁全套企业治理与生态联动**：
 
 | 额外获得的平台级能力 | 实现机制 | 接入方式 |
 | :--- | :--- | :--- |

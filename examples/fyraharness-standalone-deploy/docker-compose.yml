@@ -1,0 +1,95 @@
+# Turnkey Standalone Deployment for FyraHarness Server Mode (Zero FyraBase Required)
+#
+# Quick start:
+#   1. cp .env.example .env   # Fill in your HMAC secret and LLM provider settings
+#   2. docker compose up -d   # Start FyraHarness Server Mode on 127.0.0.1:8451
+#   3. Optional (for PHP / Java / .NET / legacy backends that want zero-code HMAC + SSE proxy):
+#      docker compose --profile sidecar up -d
+#
+# Building the FyraHarness Server Mode image locally from source (`fyraharness` repo):
+#   docker build -f products/fyrax/server-mode/Dockerfile.server-mode \
+#     -t fyraharness-server:local /path/to/fyraharness
+#   # Then set FYRAHARNESS_SERVER_IMAGE=fyraharness-server:local in .env
+
+services:
+  fyraharness-server:
+    image: ${FYRAHARNESS_SERVER_IMAGE:-registry.git.bimcc.com/fyraopen/fyrax-sdk/fyraharness-server:0.3.0-rc.2}
+    container_name: fyraharness-server
+    restart: unless-stopped
+    ports:
+      # Bind strictly to host loopback; expose externally only through your Host BFF / Nginx TLS proxy.
+      - "127.0.0.1:${FYRAHARNESS_PORT:-8451}:8451"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8451"
+
+      # Adapter 1: Standalone Authentication (`trusted-bff` or `oidc`)
+      HARNESS_AUTH_MODE: "${HARNESS_AUTH_MODE:-trusted-bff}"
+      HARNESS_BFF_HMAC_SECRET: "${HARNESS_BFF_HMAC_SECRET:-}"
+      HARNESS_BFF_HMAC_SECRETS: "${HARNESS_BFF_HMAC_SECRETS:-}"
+      HARNESS_BFF_REQUIRE_SIGNED_ROLES: "${HARNESS_BFF_REQUIRE_SIGNED_ROLES:-false}"
+      HARNESS_OIDC_JWKS_URL: "${HARNESS_OIDC_JWKS_URL:-}"
+      HARNESS_OIDC_ISSUER: "${HARNESS_OIDC_ISSUER:-}"
+      HARNESS_OIDC_AUDIENCE: "${HARNESS_OIDC_AUDIENCE:-}"
+
+      # Adapter 2: Standalone OpenAI-Compatible LLM Provider
+      HARNESS_LLM_MODE: "${HARNESS_LLM_MODE:-openai-compatible}"
+      HARNESS_LLM_BASE_URL: "${HARNESS_LLM_BASE_URL:-https://api.deepseek.com}"
+      HARNESS_LLM_API_KEY: "${HARNESS_LLM_API_KEY:-}"
+      HARNESS_LLM_MODEL: "${HARNESS_LLM_MODEL:-deepseek-chat}"
+
+      # Adapter 3: Durable SQLite WAL Storage, CORS & Business MCP Controls
+      DSH_SESSION_STORAGE: "${DSH_SESSION_STORAGE:-sqlite}"
+      DSH_DATA_DIR: "/data"
+      HARNESS_ALLOWED_CORS_ORIGINS: "${HARNESS_ALLOWED_CORS_ORIGINS:-}"
+      HARNESS_ALLOWED_MCP_ENDPOINTS: "${HARNESS_ALLOWED_MCP_ENDPOINTS:-}"
+      HARNESS_MCP_ASSERTION_SECRET: "${HARNESS_MCP_ASSERTION_SECRET:-}"
+    volumes:
+      - fyraharness_data:/data
+    extra_hosts:
+      # Enables reaching local Ollama / vLLM / host MCP servers via http://host.docker.internal:<port>
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "node -e \"fetch('http://127.0.0.1:8451/api/dsh/v1/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # Optional language-agnostic Go sidecar (zero-buffered SSE + automatic HMAC-SHA256 v1/v2 signing).
+  # Enable with: docker compose --profile sidecar up -d
+  # Or run as a standalone single Go binary on the host (see README.md).
+  connector-sidecar:
+    profiles: ["sidecar"]
+    build:
+      context: ../../sdks
+      dockerfile: connector-sidecar/Dockerfile
+    container_name: fyra-connector-sidecar
+    restart: unless-stopped
+    depends_on:
+      fyraharness-server:
+        condition: service_healthy
+    ports:
+      # Strictly loopback on the host — your PHP/Java/Python/legacy backend calls http://127.0.0.1:8790
+      - "127.0.0.1:${SIDECAR_PORT:-8790}:8790"
+    environment:
+      SIDECAR_ADDR: "0.0.0.0:8790"
+      HARNESS_UPSTREAM_URL: "http://fyraharness-server:8451"
+      HARNESS_BFF_HMAC_SECRET: "${HARNESS_BFF_HMAC_SECRET:-}"
+      HARNESS_BFF_KEY_ID: "${HARNESS_BFF_KEY_ID:-}"
+      HARNESS_BFF_SIGNATURE_VERSION: "${HARNESS_BFF_SIGNATURE_VERSION:-v2}"
+      SIDECAR_DEFAULT_ACTOR: "${SIDECAR_DEFAULT_ACTOR:-}"
+      SIDECAR_DEFAULT_TENANT: "${SIDECAR_DEFAULT_TENANT:-default}"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8790/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  fyraharness_data:

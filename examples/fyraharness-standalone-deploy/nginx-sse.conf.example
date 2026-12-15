@@ -1,0 +1,77 @@
+# =============================================================================
+# Production Nginx Configuration Snippet for FyraHarness SSE Streaming
+# =============================================================================
+# Critical rules for `rafter.dsh.sse.v1` Server-Sent Events:
+#   1. `proxy_http_version 1.1` + empty `Connection` header (enables chunked keepalive)
+#   2. `proxy_buffering off` + `proxy_cache off` + `X-Accel-Buffering: no`
+#      (without these, Nginx buffers tokens and flushes the entire reply at once!)
+#   3. `proxy_read_timeout 300s` (prevents Nginx from killing long reasoning/MCP turns)
+#
+# SECURITY ARCHITECTURE NOTE:
+#   - In `HARNESS_AUTH_MODE=trusted-bff`, browser traffic MUST hit your Host System BFF
+#     (which verifies your user's login session, injects authoritative `scope_context`,
+#     and signs `X-Fyra-*` HMAC headers — or delegates signing to `connector-sidecar`).
+#     NEVER proxy unauthenticated browser requests straight to FyraHarness!
+#   - In `HARNESS_AUTH_MODE=oidc`, Nginx may proxy directly to FyraHarness (:8451)
+#     because FyraHarness verifies each request's OIDC Bearer JWT locally via JWKS.
+
+upstream host_ai_bff {
+    # Replace with your Host BFF address (e.g. examples/standalone-ai-chat-bff on :4310,
+    # or your Spring Boot / Go / PHP-FPM / FastAPI backend that forwards to :8451 or sidecar :8790)
+    server 127.0.0.1:4310;
+    keepalive 32;
+}
+
+# Example 1 (Recommended for `trusted-bff`): Browser -> Nginx -> Host BFF -> FyraHarness (:8451)
+server {
+    listen 443 ssl http2;
+    server_name app.example.com;
+
+    # ssl_certificate     /etc/nginx/certs/app.example.com.crt;
+    # ssl_certificate_key /etc/nginx/certs/app.example.com.key;
+
+    # Allow multimodal image/document attachments up to 25 MiB
+    client_max_body_size 25m;
+
+    location /api/ai/ {
+        proxy_pass http://host_ai_bff/api/dsh/v1/;
+
+        # Mandatory SSE unbuffered streaming directives
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_request_buffering off;
+        chunked_transfer_encoding on;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+
+        # Tell upstream / downstream proxies not to buffer SSE frames
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        add_header X-Accel-Buffering no always;
+    }
+}
+
+# Example 2 (Only when `HARNESS_AUTH_MODE=oidc`): Browser (with OIDC Bearer JWT) -> Nginx -> FyraHarness (:8451)
+# upstream fyraharness_oidc {
+#     server 127.0.0.1:8451;
+#     keepalive 32;
+# }
+#
+# location /api/dsh/v1/ {
+#     proxy_pass http://fyraharness_oidc/api/dsh/v1/;
+#     proxy_http_version 1.1;
+#     proxy_set_header Connection "";
+#     proxy_buffering off;
+#     proxy_cache off;
+#     chunked_transfer_encoding on;
+#     proxy_read_timeout 300s;
+#     proxy_send_timeout 300s;
+#     proxy_set_header Host $host;
+#     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+#     proxy_set_header X-Forwarded-Proto $scheme;
+#     add_header X-Accel-Buffering no always;
+# }
