@@ -149,6 +149,27 @@ const authUrl = extClient.buildAuthorizeUrl({
 });
 ```
 
+### 2.4 单点登出与切换账号（RP-Initiated Logout + `prompt=login`）
+
+业务应用退出登录或切换账号时，请先清理本地会话，再跳转到 FyraBase 标准 `end_session_endpoint`（`/.well-known/openid-configuration` 已声明），或使用 `prompt=login` / `prompt=select_account` 避免被 `.bimcc.com` 会话静默回弹：
+
+```ts
+import { buildOidcEndSessionUrl, resolveEndSessionEndpoint } from "@fyraopen/auth-kit";
+
+// 1. 彻底单点登出（清除 FyraBase 会话 Cookie 后安全回跳本应用；origin 须与已注册 redirect_uri 严格一致）
+const endSessionEndpoint = resolveEndSessionEndpoint(discoveryDoc, "https://fyrax.bimcc.com");
+window.location.assign(buildOidcEndSessionUrl({
+  endSessionEndpoint,
+  clientId: "cubesite-web",
+  postLogoutRedirectUri: `${window.location.origin}/`,
+  idTokenHint: session?.idToken,
+}));
+
+// 2. 切换账号 / 强制重新登录（或调用 authKit.signOut({ federated: true, postLogoutRedirectUri })）
+await authKit.signIn({ prompt: "login" });          // 强制重新输入凭据，不静默签发旧账号 code
+await authKit.signIn({ prompt: "select_account" }); // 展示“继续使用当前账号 / 切换其他账号登录”
+```
+
 ---
 
 ## 三、第一方 IdP 与私有化 L3 白标登录页：`@fyraopen/idp-login-ui`

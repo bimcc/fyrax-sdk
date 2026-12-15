@@ -87,12 +87,59 @@ export interface FyraAuthState {
   error: string | null;
 }
 
+export type OidcPromptValue = 'none' | 'login' | 'select_account' | 'consent';
+export type OidcPromptInput = OidcPromptValue | readonly OidcPromptValue[] | string;
+
+export interface OidcDiscoveryMetadataLike {
+  issuer?: string | null;
+  authorization_endpoint?: string | null;
+  end_session_endpoint?: string | null;
+}
+
+export interface BuildOidcAuthorizeUrlParams {
+  issuer?: string;
+  baseUrl?: string;
+  authorizationEndpoint?: string;
+  clientId: string;
+  redirectUri: string;
+  scope?: string;
+  state?: string;
+  nonce?: string;
+  codeChallenge?: string;
+  codeChallengeMethod?: 'S256';
+  loginHint?: string;
+  provider?: FyraSignInProvider | AuthProviderHint;
+  prompt?: OidcPromptInput;
+  maxAge?: number;
+  uiLocales?: string;
+}
+
+export interface BuildOidcEndSessionUrlParams {
+  issuer?: string;
+  endSessionEndpoint?: string;
+  clientId?: string;
+  postLogoutRedirectUri?: string;
+  idTokenHint?: string;
+  state?: string;
+}
+
+export interface FyraAuthSignOutParams {
+  /** Also redirect the browser to FyraBase OIDC end_session_endpoint after local sign-out. */
+  federated?: boolean;
+  endSessionEndpoint?: string;
+  postLogoutRedirectUri?: string;
+  idTokenHint?: string;
+  state?: string;
+}
+
 export interface FyraAuthSignInParams {
   provider?: FyraSignInProvider | AuthProviderHint;
   loginHint?: string;
   returnTo?: string;
   scope?: string;
   redirectUri?: string;
+  prompt?: OidcPromptInput;
+  maxAge?: number;
 }
 
 export interface FyraAuthSignInResult {
@@ -186,7 +233,13 @@ export interface FyraAuthKit {
   signIn: (params?: FyraAuthSignInParams) => Promise<FyraAuthSignInResult>;
   handleCallback: (callbackUrl?: string) => Promise<FyraAuthCallbackResult>;
   refreshSession: () => Promise<FyraAuthSession | null>;
-  signOut: () => Promise<void>;
+  signOut: (params?: FyraAuthSignOutParams) => Promise<void>;
+  buildEndSessionUrl: (
+    params?: Omit<BuildOidcEndSessionUrlParams, 'issuer' | 'clientId'> & {
+      issuer?: string;
+      clientId?: string;
+    },
+  ) => string;
   setTheme: (theme: FyraAuthTheme) => void;
   setPalette: (paletteId: FyraAuthPaletteId) => void;
   setLocale: (locale: FyraAuthLocale) => void;
@@ -720,6 +773,195 @@ export function pkceStorageKeyForClient(clientId: string): string {
   return `fyra_auth_pkce:${clientId.trim()}`;
 }
 
+const VALID_OIDC_PROMPT_VALUES = new Set<OidcPromptValue>([
+  'none',
+  'login',
+  'select_account',
+  'consent',
+]);
+
+function isLoopbackOidcHost(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase();
+  return lower === 'localhost' || lower === '127.0.0.1' || lower === '::1' || lower === '[::1]';
+}
+
+function assertSafeOidcHttpUrl(raw: string, fieldName: string): URL {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed || trimmed.length > 2048 || /[\u0000-\u001f\u007f\s\\#]/.test(trimmed)) {
+    throw new Error(`${fieldName} must be a valid https: (or loopback http:) URL without fragments.`);
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`${fieldName} must be a valid absolute URL.`);
+  }
+  if (parsed.username || parsed.password || parsed.hash) {
+    throw new Error(`${fieldName} must not contain credentials or fragments.`);
+  }
+  const proto = parsed.protocol.toLowerCase();
+  if (proto === 'https:') {
+    if (!parsed.hostname) {
+      throw new Error(`${fieldName} must include a hostname.`);
+    }
+    return parsed;
+  }
+  if (proto === 'http:' && isLoopbackOidcHost(parsed.hostname)) {
+    return parsed;
+  }
+  throw new Error(`${fieldName} must use https: (or http://127.0.0.1 / http://localhost for local dev).`);
+}
+
+function normalizeOidcPrompt(prompt?: OidcPromptInput): string | undefined {
+  if (prompt === undefined || prompt === null) return undefined;
+  const rawTokens = Array.isArray(prompt)
+    ? prompt.flatMap((item) => String(item ?? '').trim().split(/\s+/))
+    : String(prompt).trim().split(/\s+/);
+  const tokens = rawTokens.filter(Boolean);
+  if (tokens.length === 0) return undefined;
+  const out: OidcPromptValue[] = [];
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    if (!VALID_OIDC_PROMPT_VALUES.has(token as OidcPromptValue)) {
+      throw new Error(`Invalid OIDC prompt value "${token}".`);
+    }
+    if (!seen.has(token)) {
+      seen.add(token);
+      out.push(token as OidcPromptValue);
+    }
+  }
+  if (seen.has('none') && seen.size > 1) {
+    throw new Error('OIDC prompt "none" cannot be combined with other prompt values.');
+  }
+  return out.join(' ');
+}
+
+function normalizeOidcMaxAge(maxAge?: number): string | undefined {
+  if (maxAge === undefined || maxAge === null) return undefined;
+  if (typeof maxAge !== 'number' || !Number.isInteger(maxAge) || maxAge < 0) {
+    throw new Error('OIDC maxAge must be a non-negative integer.');
+  }
+  return String(maxAge);
+}
+
+/**
+ * Resolve the OIDC RP-Initiated Logout `end_session_endpoint` from an
+ * `/.well-known/openid-configuration` discovery document, falling back to
+ * `<issuer>/api/v1/oauth2/logout`.
+ */
+export function resolveEndSessionEndpoint(
+  discovery?: OidcDiscoveryMetadataLike | null,
+  fallbackIssuer?: string,
+): string {
+  const advertised = typeof discovery?.end_session_endpoint === 'string'
+    ? discovery.end_session_endpoint.trim()
+    : '';
+  if (advertised) {
+    return assertSafeOidcHttpUrl(advertised, 'end_session_endpoint').toString();
+  }
+  const issuer =
+    (typeof discovery?.issuer === 'string' && discovery.issuer.trim()) ||
+    String(fallbackIssuer ?? '').trim();
+  if (!issuer) {
+    throw new Error('resolveEndSessionEndpoint requires discovery.end_session_endpoint or a fallbackIssuer.');
+  }
+  const parsedIssuer = assertSafeOidcHttpUrl(issuer, 'issuer');
+  return `${parsedIssuer.toString().replace(/\/+$/, '')}/api/v1/oauth2/logout`;
+}
+
+/**
+ * Build a standards-compliant OIDC RP-Initiated Logout 1.0 URL
+ * (`end_session_endpoint`, defaulting to `<issuer>/api/v1/oauth2/logout`).
+ */
+export function buildOidcEndSessionUrl(params: BuildOidcEndSessionUrlParams): string {
+  const endpointRaw = params.endSessionEndpoint?.trim()
+    ? assertSafeOidcHttpUrl(params.endSessionEndpoint, 'endSessionEndpoint').toString()
+    : resolveEndSessionEndpoint(null, params.issuer);
+  const target = new URL(endpointRaw);
+
+  const clientId = params.clientId?.trim();
+  if (clientId) {
+    target.searchParams.set('client_id', clientId);
+  }
+  if (params.postLogoutRedirectUri !== undefined && params.postLogoutRedirectUri.trim() !== '') {
+    const safePostLogout = assertSafeOidcHttpUrl(
+      params.postLogoutRedirectUri,
+      'postLogoutRedirectUri',
+    ).toString();
+    target.searchParams.set('post_logout_redirect_uri', safePostLogout);
+  }
+  const idTokenHint = params.idTokenHint?.trim();
+  if (idTokenHint) {
+    target.searchParams.set('id_token_hint', idTokenHint);
+  }
+  const state = params.state?.trim();
+  if (state) {
+    target.searchParams.set('state', state);
+  }
+  return target.toString();
+}
+
+/**
+ * Build a standards-compliant OIDC Core 1.0 Authorization Request URL supporting
+ * `prompt` (`none` | `login` | `select_account` | `consent`) and `max_age` (incl. `0`).
+ */
+export function buildOidcAuthorizeUrl(params: BuildOidcAuthorizeUrlParams): string {
+  const clientId = String(params.clientId ?? '').trim();
+  if (!clientId) {
+    throw new Error('buildOidcAuthorizeUrl requires a non-empty clientId.');
+  }
+  const redirectUri = String(params.redirectUri ?? '').trim();
+  if (!redirectUri) {
+    throw new Error('buildOidcAuthorizeUrl requires a non-empty redirectUri.');
+  }
+
+  let endpointRaw: string;
+  if (params.authorizationEndpoint?.trim()) {
+    endpointRaw = assertSafeOidcHttpUrl(
+      params.authorizationEndpoint,
+      'authorizationEndpoint',
+    ).toString();
+  } else {
+    const issuerRaw = (params.issuer ?? params.baseUrl ?? '').trim();
+    if (!issuerRaw) {
+      throw new Error('buildOidcAuthorizeUrl requires issuer, baseUrl, or authorizationEndpoint.');
+    }
+    const parsedIssuer = assertSafeOidcHttpUrl(issuerRaw, 'issuer');
+    endpointRaw = `${parsedIssuer.toString().replace(/\/+$/, '')}/api/v1/oauth2/authorize`;
+  }
+
+  const target = new URL(endpointRaw);
+  target.searchParams.set('client_id', clientId);
+  target.searchParams.set('redirect_uri', redirectUri);
+  target.searchParams.set('response_type', 'code');
+  target.searchParams.set(
+    'scope',
+    params.scope?.trim() || 'openid profile email fyraxbase.tenant fyraxbase.roles',
+  );
+  if (params.state?.trim()) target.searchParams.set('state', params.state.trim());
+  if (params.nonce?.trim()) target.searchParams.set('nonce', params.nonce.trim());
+  if (params.codeChallenge?.trim()) {
+    target.searchParams.set('code_challenge', params.codeChallenge.trim());
+    target.searchParams.set('code_challenge_method', params.codeChallengeMethod || 'S256');
+  }
+  if (params.loginHint?.trim()) target.searchParams.set('login_hint', params.loginHint.trim());
+  if (params.provider && params.provider !== 'default' && String(params.provider).trim()) {
+    target.searchParams.set('provider', String(params.provider).trim());
+  }
+  const normalizedPrompt = normalizeOidcPrompt(params.prompt);
+  if (normalizedPrompt) {
+    target.searchParams.set('prompt', normalizedPrompt);
+  }
+  const normalizedMaxAge = normalizeOidcMaxAge(params.maxAge);
+  if (normalizedMaxAge !== undefined) {
+    target.searchParams.set('max_age', normalizedMaxAge);
+  }
+  if (params.uiLocales?.trim()) {
+    target.searchParams.set('ui_locales', params.uiLocales.trim());
+  }
+  return target.toString();
+}
+
 function resolveDefaultStorage(): FyraAuthStorageLike | null {
   try {
     if (typeof window !== 'undefined' && window.sessionStorage) {
@@ -956,8 +1198,10 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
       params.provider && params.provider !== 'default'
         ? (params.provider as AuthProviderHint)
         : undefined;
+    const normalizedPrompt = normalizeOidcPrompt(params.prompt);
+    const normalizedMaxAge = normalizeOidcMaxAge(params.maxAge);
 
-    const authorizeUrl = externalClient.buildAuthorizeUrl({
+    const baseAuthorizeUrl = externalClient.buildAuthorizeUrl({
       redirectUri,
       scope: params.scope?.trim() || defaultScope,
       state: stateToken,
@@ -967,6 +1211,14 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
       ...(params.loginHint?.trim() ? { loginHint: params.loginHint.trim() } : {}),
       ...(providerHint ? { provider: providerHint } : {}),
     });
+    const authorizeParsed = new URL(baseAuthorizeUrl);
+    if (normalizedPrompt) {
+      authorizeParsed.searchParams.set('prompt', normalizedPrompt);
+    }
+    if (normalizedMaxAge !== undefined) {
+      authorizeParsed.searchParams.set('max_age', normalizedMaxAge);
+    }
+    const authorizeUrl = authorizeParsed.toString();
 
     if (options.navigate) {
       options.navigate(authorizeUrl);
@@ -1110,7 +1362,23 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
     }
   };
 
-  const signOut = async (): Promise<void> => {
+  const buildEndSessionUrl = (
+    params: Omit<BuildOidcEndSessionUrlParams, 'issuer' | 'clientId'> & {
+      issuer?: string;
+      clientId?: string;
+    } = {},
+  ): string =>
+    buildOidcEndSessionUrl({
+      issuer: params.issuer ?? baseUrl,
+      endSessionEndpoint: params.endSessionEndpoint,
+      clientId: params.clientId ?? clientId,
+      postLogoutRedirectUri: params.postLogoutRedirectUri,
+      idTokenHint: params.idTokenHint ?? state.session?.idToken,
+      state: params.state,
+    });
+
+  const signOut = async (params?: FyraAuthSignOutParams): Promise<void> => {
+    const priorIdToken = state.session?.idToken;
     clearStoredPkce();
     lastConsumedTicket = null;
     lastRawError = null;
@@ -1124,6 +1392,21 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
         session: null,
         error: null,
       });
+    }
+    if (params?.federated) {
+      const endSessionUrl = buildOidcEndSessionUrl({
+        issuer: baseUrl,
+        endSessionEndpoint: params.endSessionEndpoint,
+        clientId,
+        postLogoutRedirectUri: params.postLogoutRedirectUri,
+        idTokenHint: params.idTokenHint ?? priorIdToken,
+        state: params.state,
+      });
+      if (options.navigate) {
+        options.navigate(endSessionUrl);
+      } else if (typeof window !== 'undefined' && window.location?.assign) {
+        window.location.assign(endSessionUrl);
+      }
     }
   };
 
@@ -1303,6 +1586,7 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
     handleCallback,
     refreshSession,
     signOut,
+    buildEndSessionUrl,
     setTheme,
     setPalette,
     setLocale,

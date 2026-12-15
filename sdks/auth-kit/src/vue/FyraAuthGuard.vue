@@ -66,6 +66,7 @@ async function handleForbiddenSwitchAccount() {
       provider: props.provider,
       loginHint: props.loginHint,
       returnTo: props.returnTo,
+      prompt: 'login',
     });
   } finally {
     switchingAccount.value = false;

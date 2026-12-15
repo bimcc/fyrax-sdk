@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick } from 'vue';
 import pkg from '../package.json';
 import {
+  buildOidcAuthorizeUrl,
+  buildOidcEndSessionUrl,
   createFyraAuthKit,
   FYRA_AUTH_PALETTES,
   FyraAuthGuard,
@@ -11,6 +13,7 @@ import {
   getAvatarMonogram,
   pkceStorageKeyForClient,
   provideFyraAuth,
+  resolveEndSessionEndpoint,
   sanitizeAccentHex,
   sanitizeSafeImageUrl,
   sanitizeSafeLinkUrl,
@@ -583,5 +586,182 @@ describe('@fyraopen/auth-kit', () => {
     expect(pkg.peerDependencies['@fyraopen/theme-tokens']).toBe('^1.0.0');
     expect(pkg.peerDependenciesMeta['@fyraopen/fyrax-sdk']).toEqual({ optional: true });
     expect(pkg.peerDependenciesMeta['@fyraopen/theme-tokens']).toEqual({ optional: true });
+  });
+
+  it('builds standards-compliant OIDC RP-Initiated Logout URLs & resolves discovery end_session_endpoint fail-closed', () => {
+    expect(
+      resolveEndSessionEndpoint(
+        {
+          issuer: 'https://fyrax.bimcc.com',
+          end_session_endpoint: 'https://fyrax.bimcc.com/api/v1/oauth2/logout',
+        },
+        'https://fallback.example.test',
+      ),
+    ).toBe('https://fyrax.bimcc.com/api/v1/oauth2/logout');
+
+    expect(resolveEndSessionEndpoint({ issuer: 'https://fyrax.bimcc.com/' })).toBe(
+      'https://fyrax.bimcc.com/api/v1/oauth2/logout',
+    );
+    expect(resolveEndSessionEndpoint(null, 'http://127.0.0.1:8088/')).toBe(
+      'http://127.0.0.1:8088/api/v1/oauth2/logout',
+    );
+
+    const endUrl = new URL(
+      buildOidcEndSessionUrl({
+        issuer: 'https://fyrax.bimcc.com/',
+        clientId: 'cubesite-web',
+        postLogoutRedirectUri: 'https://cubesite.bimcc.com/signed-out',
+        idTokenHint: 'eyJ.payload.sig',
+        state: 'logout-st-1',
+      }),
+    );
+    expect(endUrl.origin).toBe('https://fyrax.bimcc.com');
+    expect(endUrl.pathname).toBe('/api/v1/oauth2/logout');
+    expect(endUrl.searchParams.get('client_id')).toBe('cubesite-web');
+    expect(endUrl.searchParams.get('post_logout_redirect_uri')).toBe(
+      'https://cubesite.bimcc.com/signed-out',
+    );
+    expect(endUrl.searchParams.get('id_token_hint')).toBe('eyJ.payload.sig');
+    expect(endUrl.searchParams.get('state')).toBe('logout-st-1');
+
+    // Explicit endSessionEndpoint overrides issuer default
+    const customEnd = new URL(
+      buildOidcEndSessionUrl({
+        endSessionEndpoint: 'https://id.example.test/oauth2/end-session',
+        clientId: 'app-1',
+        postLogoutRedirectUri: 'http://localhost:5173/',
+      }),
+    );
+    expect(customEnd.pathname).toBe('/oauth2/end-session');
+    expect(customEnd.searchParams.get('post_logout_redirect_uri')).toBe('http://localhost:5173/');
+
+    // Fail-closed URL validation
+    expect(() =>
+      buildOidcEndSessionUrl({
+        issuer: 'http://insecure.example.com',
+        clientId: 'cubesite-web',
+      }),
+    ).toThrow(/https:/i);
+    expect(() =>
+      buildOidcEndSessionUrl({
+        issuer: 'https://fyrax.bimcc.com',
+        postLogoutRedirectUri: 'javascript:alert(1)',
+      }),
+    ).toThrow();
+    expect(() =>
+      buildOidcEndSessionUrl({
+        issuer: 'https://fyrax.bimcc.com',
+        postLogoutRedirectUri: 'https://user:pass@cubesite.bimcc.com/',
+      }),
+    ).toThrow(/credentials/i);
+    expect(() =>
+      buildOidcEndSessionUrl({
+        issuer: 'https://fyrax.bimcc.com',
+        postLogoutRedirectUri: 'https://cubesite.bimcc.com/#frag',
+      }),
+    ).toThrow();
+  });
+
+  it('supports OIDC Core 1.0 prompt & maxAge in buildOidcAuthorizeUrl, kit.signIn, federated signOut, and FyraAuthGuard switch account', async () => {
+    const authUrl = new URL(
+      buildOidcAuthorizeUrl({
+        issuer: 'https://fyrax.bimcc.com',
+        clientId: 'cubesite-web',
+        redirectUri: 'https://cubesite.bimcc.com/api/auth/callback',
+        state: 'st-1',
+        nonce: 'nn-1',
+        codeChallenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+        prompt: 'login',
+        maxAge: 0,
+        provider: 'wecom',
+      }),
+    );
+    expect(authUrl.pathname).toBe('/api/v1/oauth2/authorize');
+    expect(authUrl.searchParams.get('prompt')).toBe('login');
+    expect(authUrl.searchParams.get('max_age')).toBe('0');
+    expect(authUrl.searchParams.get('provider')).toBe('wecom');
+
+    // Invalid prompt combinations & negative maxAge fail closed
+    expect(() =>
+      buildOidcAuthorizeUrl({
+        issuer: 'https://fyrax.bimcc.com',
+        clientId: 'cubesite-web',
+        redirectUri: 'https://cubesite.bimcc.com/cb',
+        prompt: ['none', 'login'],
+      }),
+    ).toThrow(/none/i);
+    expect(() =>
+      buildOidcAuthorizeUrl({
+        issuer: 'https://fyrax.bimcc.com',
+        clientId: 'cubesite-web',
+        redirectUri: 'https://cubesite.bimcc.com/cb',
+        maxAge: -1,
+      }),
+    ).toThrow(/non-negative/i);
+
+    // kit.signIn forwards prompt & maxAge=0; kit.signOut({ federated: true }) navigates to end_session_endpoint with id_token_hint
+    const navigated: string[] = [];
+    const kit = createFyraAuthKit({
+      baseUrl: 'https://fyrax.bimcc.com',
+      clientId: 'cubesite-web',
+      redirectUri: 'https://cubesite.bimcc.com/api/auth/callback',
+      forceMode: 'standalone',
+      syncDocumentTheme: false,
+      navigate: (u) => navigated.push(u),
+    });
+
+    await kit.signIn({ prompt: 'select_account', maxAge: 0 });
+    expect(navigated.length).toBe(1);
+    const signInParsed = new URL(navigated[0]);
+    expect(signInParsed.searchParams.get('prompt')).toBe('select_account');
+    expect(signInParsed.searchParams.get('max_age')).toBe('0');
+
+    kit.setSession({
+      user: { displayName: 'Alice' },
+      idToken: 'id-token-alice-123',
+      mode: 'standalone',
+    });
+    expect(kit.buildEndSessionUrl({ postLogoutRedirectUri: 'https://cubesite.bimcc.com/' })).toContain(
+      'id_token_hint=id-token-alice-123',
+    );
+
+    await kit.signOut({
+      federated: true,
+      postLogoutRedirectUri: 'https://cubesite.bimcc.com/',
+      state: 'bye-1',
+    });
+    expect(navigated.length).toBe(2);
+    const logoutParsed = new URL(navigated[1]);
+    expect(logoutParsed.pathname).toBe('/api/v1/oauth2/logout');
+    expect(logoutParsed.searchParams.get('client_id')).toBe('cubesite-web');
+    expect(logoutParsed.searchParams.get('post_logout_redirect_uri')).toBe(
+      'https://cubesite.bimcc.com/',
+    );
+    expect(logoutParsed.searchParams.get('id_token_hint')).toBe('id-token-alice-123');
+    expect(logoutParsed.searchParams.get('state')).toBe('bye-1');
+
+    // FyraAuthGuard forbidden switch account triggers prompt=login
+    kit.setSession({ displayName: 'Guest', roles: ['viewer'] });
+    const Host = defineComponent({
+      setup() {
+        provideFyraAuth(kit);
+        return () =>
+          h(
+            FyraAuthGuard,
+            { autoInit: false, requireRoles: ['admin'] },
+            { default: () => h('div', 'Admin Only') },
+          );
+      },
+    });
+    const mounted = mountComponent(Host);
+    await nextTick();
+    (mounted.container.querySelector('[data-action="forbidden-switch-account"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(navigated.length).toBe(3);
+    });
+    expect(new URL(navigated[2]).searchParams.get('prompt')).toBe('login');
+
+    mounted.unmount();
+    kit.destroy();
   });
 });

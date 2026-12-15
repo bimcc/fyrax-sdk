@@ -3,6 +3,8 @@ import './styles/auth-kit.css';
 export {
   AUTH_KIT_I18N,
   FYRA_AUTH_PALETTES,
+  buildOidcAuthorizeUrl,
+  buildOidcEndSessionUrl,
   createFyraAuthKit,
   formatAuthRoleLabel,
   getAvatarMonogram,
@@ -11,6 +13,7 @@ export {
   localizeAuthKitError,
   normalizeAuthLocale,
   pkceStorageKeyForClient,
+  resolveEndSessionEndpoint,
   sanitizeAccentHex,
   sanitizeAuthKitDisplayError,
   sanitizeSafeImageUrl,
@@ -19,6 +22,8 @@ export {
 } from './core.ts';
 
 export type {
+  BuildOidcAuthorizeUrlParams,
+  BuildOidcEndSessionUrlParams,
   FyraAuthCallbackResult,
   FyraAuthKit,
   FyraAuthKitOptions,
@@ -28,12 +33,16 @@ export type {
   FyraAuthSession,
   FyraAuthSignInParams,
   FyraAuthSignInResult,
+  FyraAuthSignOutParams,
   FyraAuthState,
   FyraAuthStatus,
   FyraAuthStorageLike,
   FyraAuthTheme,
   FyraAuthUser,
   FyraSignInProvider,
+  OidcDiscoveryMetadataLike,
+  OidcPromptInput,
+  OidcPromptValue,
 } from './core.ts';
 
 export {

@@ -1,10 +1,13 @@
 import {
+  buildOidcAuthorizeUrl,
+  buildOidcEndSessionUrl,
   createFyraAuthKit,
   formatAuthRoleLabel,
   FYRA_AUTH_PALETTES,
   getAvatarMonogram,
   isFyraAdminUser,
   localizeAuthKitError,
+  resolveEndSessionEndpoint,
   sanitizeAuthKitDisplayError,
 } from './core.ts';
 import {
@@ -17,6 +20,9 @@ import {
 
 export interface FyraAuthKitGlobal {
   readonly createFyraAuthKit: typeof createFyraAuthKit;
+  readonly buildOidcAuthorizeUrl: typeof buildOidcAuthorizeUrl;
+  readonly buildOidcEndSessionUrl: typeof buildOidcEndSessionUrl;
+  readonly resolveEndSessionEndpoint: typeof resolveEndSessionEndpoint;
   readonly registerFyraAuthElements: typeof registerFyraAuthElements;
   readonly FyraSignInButtonElement: typeof FyraSignInButtonElement;
   readonly FyraUserMenuElement: typeof FyraUserMenuElement;
@@ -45,6 +51,9 @@ if (typeof customElements !== 'undefined') {
 if (typeof window !== 'undefined') {
   window.FyraAuthKit = Object.freeze({
     createFyraAuthKit,
+    buildOidcAuthorizeUrl,
+    buildOidcEndSessionUrl,
+    resolveEndSessionEndpoint,
     registerFyraAuthElements,
     FyraSignInButtonElement,
     FyraUserMenuElement,
@@ -62,6 +71,8 @@ if (typeof window !== 'undefined') {
 }
 
 export {
+  buildOidcAuthorizeUrl,
+  buildOidcEndSessionUrl,
   createFyraAuthKit,
   FYRA_AUTH_PALETTES,
   FyraSignInButtonElement,
@@ -69,6 +80,7 @@ export {
   getAvatarMonogram,
   isFyraAdminUser,
   localizeAuthKitError,
+  resolveEndSessionEndpoint,
   sanitizeAuthKitDisplayError,
   formatAuthRoleLabel,
   registerFyraAuthElements,

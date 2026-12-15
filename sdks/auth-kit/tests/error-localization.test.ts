@@ -40,8 +40,8 @@ function assertNoForbiddenJargon(text: string, context: string) {
 }
 
 describe('ADR-017 Zero-Jargon Error Governance (@fyraopen/auth-kit)', () => {
-  it('bumps package version to 1.0.1 and keeps zero forbidden jargon across AUTH_KIT_I18N', () => {
-    expect(pkg.version).toBe('1.0.1');
+  it('bumps package version to 1.1.0 and keeps zero forbidden jargon across AUTH_KIT_I18N', () => {
+    expect(pkg.version).toBe('1.1.0');
     for (const locale of ['zh-CN', 'en-US'] as const) {
       for (const [key, value] of Object.entries(AUTH_KIT_I18N[locale])) {
         assertNoForbiddenJargon(value, `AUTH_KIT_I18N[${locale}].${key}`);
