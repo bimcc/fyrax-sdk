@@ -5,6 +5,7 @@ export const DELIVERY_TARGETS = Object.freeze({
   "fyraxconvert-desktop": Object.freeze({ appKey: "fyraconvert", websiteId: "fyraxconvert", licenseId: "fyrax3d-convert" }),
   "fyraspan-desktop": Object.freeze({ appKey: "fyraspan", websiteId: "fyraspan", licenseId: "fyraspan" }),
   "fyrax-desktop": Object.freeze({ appKey: "fyrax", websiteId: "fyrax", licenseId: null }),
+  "fyrax-android": Object.freeze({ appKey: "fyrax", websiteId: "fyrax", licenseId: null }),
 });
 
 const version = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*)?$/;
@@ -13,8 +14,8 @@ const validVersion = value => typeof value === "string" && value.length <= 80 &&
 
 /** Read public release metadata. Never carry a user's FyraBase authorization into this request. */
 export async function checkForUpdate({ origin, package: pkg, platform, arch, channel = "stable", version: current, fetch, signal }) {
-  if (!Object.hasOwn(DELIVERY_TARGETS, pkg) || !["windows", "linux", "macos"].includes(platform) ||
-      !["x64", "arm64"].includes(arch) || !["stable", "beta"].includes(channel) || !validVersion(current)) {
+  if (!Object.hasOwn(DELIVERY_TARGETS, pkg) || !["windows", "linux", "macos", "android"].includes(platform) ||
+      !["x64", "arm64", "universal"].includes(arch) || !["stable", "beta"].includes(channel) || !validVersion(current)) {
     throw new TypeError("Invalid public update query");
   }
   const url = endpoint(origin, "/api/v1/updates/check");

@@ -7,6 +7,7 @@ export const DELIVERY_TARGETS: Readonly<{
   "fyraxconvert-desktop": Readonly<{appKey: "fyraconvert"; websiteId: "fyraxconvert"; licenseId: "fyrax3d-convert"}>;
   "fyraspan-desktop": Readonly<{appKey: "fyraspan"; websiteId: "fyraspan"; licenseId: "fyraspan"}>;
   "fyrax-desktop": Readonly<{appKey: "fyrax"; websiteId: "fyrax"; licenseId: null}>;
+  "fyrax-android": Readonly<{appKey: "fyrax"; websiteId: "fyrax"; licenseId: null}>;
 }>;
 
 interface Transport {
@@ -15,8 +16,8 @@ interface Transport {
 }
 interface Track {
   package: keyof typeof DELIVERY_TARGETS;
-  platform: "windows" | "linux" | "macos";
-  arch: "x64" | "arm64";
+  platform: "windows" | "linux" | "macos" | "android";
+  arch: "x64" | "arm64" | "universal";
   version: string;
   channel: "stable" | "beta";
 }

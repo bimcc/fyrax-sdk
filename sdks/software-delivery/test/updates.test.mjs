@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
-import { checkForUpdate, DeliveryError } from "../src/index.mjs";
+import { checkForUpdate, DELIVERY_TARGETS, DeliveryError } from "../src/index.mjs";
 
 const query = { package: "fyraxconvert-desktop", platform: "windows", arch: "x64", version: "1.9.9" };
 const id = randomUUID();
@@ -50,4 +50,42 @@ test("reject invalid origins, mismatched builds and external download targets", 
     await assert.rejects(checkForUpdate({...options,fetch:async()=>Response.json({updateAvailable:true,release:{...release,...override}})}), /mismatched/);
   }
   await assert.rejects(checkForUpdate({...options,fetch:async()=>new Response(null,{status:503})}), DeliveryError);
+});
+
+test("supports fyrax-android on android arm64 and universal tracks", async () => {
+  assert.deepEqual(DELIVERY_TARGETS["fyrax-android"], { appKey: "fyrax", websiteId: "fyrax", licenseId: null });
+  for (const arch of ["arm64", "universal"]) {
+    const apkId = randomUUID();
+    const apkRelease = {
+      id: apkId,
+      appKey: "fyrax",
+      package: "fyrax-android",
+      platform: "android",
+      arch,
+      channel: "stable",
+      version: "0.1.0",
+      filename: `FyraX-Mobile-0.1.0-android-${arch}.apk`,
+      size: 12,
+      sha256: createHash("sha256").update("apk-artifact").digest("hex"),
+      sha512: createHash("sha512").update("apk-artifact").digest("base64"),
+      notes: { zh: "安卓版本", en: "Android release" },
+      publishedAt: "2026-12-15T01:00:00.000Z",
+      downloadUrl: `/api/v1/downloads/${apkId}`,
+    };
+    const result = await checkForUpdate({
+      origin: "https://fyrax.bimcc.com",
+      package: "fyrax-android",
+      platform: "android",
+      arch,
+      version: "0.0.1",
+      fetch: async (url) => {
+        assert.equal(
+          url.href,
+          `https://fyrax.bimcc.com/api/v1/updates/check?package=fyrax-android&platform=android&arch=${arch}&channel=stable&version=0.0.1`,
+        );
+        return Response.json({ updateAvailable: true, release: apkRelease });
+      },
+    });
+    assert.deepEqual(result, { updateAvailable: true, release: apkRelease });
+  }
 });
