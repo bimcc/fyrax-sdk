@@ -1,6 +1,6 @@
 {
   "name": "@fyraopen/ai-chat-widget",
-  "version": "2.5.1",
+  "version": "2.6.0",
   "license": "MIT",
   "type": "module",
   "description": "FyraX Zero-Framework AI Chat Web Component (<fyra-ai-chat>) with Shadow DOM Encapsulation, Standalone Non-FyraBase Props, and Single-Script IIFE Bundle",
@@ -41,14 +41,6 @@
     "prepack": "npm run build"
   },
   "dependencies": {},
-  "peerDependencies": {
-    "vue": "^3.5.0"
-  },
-  "peerDependenciesMeta": {
-    "vue": {
-      "optional": true
-    }
-  },
   "devDependencies": {
     "@fyraopen/ai-chat-vue": "file:../ai-chat-vue",
     "@types/node": "^22.0.0",

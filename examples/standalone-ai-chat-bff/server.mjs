@@ -17,8 +17,8 @@
  *   MOCK_HARNESS=1 node examples/standalone-ai-chat-bff/server.mjs
  *
  *   # Live proxy to FyraHarness Server Mode (HARNESS_AUTH_MODE=trusted-bff):
- *   HARNESS_UPSTREAM_URL=http://127.0.0.1:8787 \
- *   HARNESS_BFF_HMAC_SECRET=replace-with-shared-secret \
+ *   HARNESS_UPSTREAM_URL=http://127.0.0.1:8451 \
+ *   HARNESS_BFF_HMAC_SECRET=$(openssl rand -hex 32) \
  *   node examples/standalone-ai-chat-bff/server.mjs
  */
 
@@ -33,9 +33,12 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
 const PORT = Number(process.env.PORT || 4310);
 const HOST = process.env.HOST || '127.0.0.1';
-const HARNESS_UPSTREAM_URL = (process.env.HARNESS_UPSTREAM_URL || 'http://127.0.0.1:8787').replace(/\/+$/, '');
-const HARNESS_BFF_HMAC_SECRET = process.env.HARNESS_BFF_HMAC_SECRET || 'dev-demo-bff-hmac-secret-replace-in-prod';
+const HARNESS_UPSTREAM_URL = (process.env.HARNESS_UPSTREAM_URL || 'http://127.0.0.1:8451').replace(/\/+$/, '');
 const MOCK_HARNESS = process.env.MOCK_HARNESS === '1' || process.argv.includes('--mock');
+const RAW_HMAC_SECRET = (process.env.HARNESS_BFF_HMAC_SECRET || '').trim();
+const HARNESS_BFF_KEY_ID = (process.env.HARNESS_BFF_KEY_ID || '').trim();
+const HARNESS_BFF_HMAC_SECRET =
+  RAW_HMAC_SECRET || (MOCK_HARNESS ? crypto.randomBytes(32).toString('hex') : '');
 
 const WIDGET_BUNDLE_PATH = path.join(
   REPO_ROOT,
@@ -77,31 +80,61 @@ function parseCookies(cookieHeader) {
   return cookies;
 }
 
-/** Authenticate browser request against the host business system (NOT FyraBase). */
+/** Fail-closed host authentication: returns null when no valid session cookie is present. */
 function resolveHostUser(req) {
   const cookies = parseCookies(req.headers.cookie);
-  const sid = cookies.erp_demo_session || 'erp-sess-alice';
-  return HOST_DEMO_USERS[sid] || HOST_DEMO_USERS['erp-sess-alice'];
+  const sid = cookies.erp_demo_session;
+  if (!sid || !Object.prototype.hasOwnProperty.call(HOST_DEMO_USERS, sid)) {
+    return null;
+  }
+  return HOST_DEMO_USERS[sid];
 }
 
+const SAFE_ROLE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+
 /**
- * Compute `HARNESS_AUTH_MODE=trusted-bff` HMAC-SHA256 signature headers.
- * Canonical string (matches FyraHarness Server Mode `signTrustedBffHeaders`):
- *   `${timestamp}.${tenant}.${actor}.${METHOD}.${pathname}`
+ * Compute `HARNESS_AUTH_MODE=trusted-bff` HMAC-SHA256 v2 signature headers.
+ * Canonical string (matches `contracts/golden-vectors.v1.json` `trusted_bff_hmac_v2`):
+ *   `${timestamp}.${tenant}.${actor}.${normalizedRoles}.${METHOD}.${pathname}`
  */
-export function signTrustedBffHeaders({ secret, method, pathname, actor, tenant = 'default', timestamp }) {
+export function signTrustedBffHeaders({
+  secret,
+  method,
+  pathname,
+  actor,
+  tenant = 'default',
+  roles = [],
+  keyId = '',
+  timestamp,
+}) {
+  if (!secret || String(secret).trim().length < 16) {
+    throw new Error('HARNESS_BFF_HMAC_SECRET must be set (>= 16 chars) before signing Trusted-BFF headers.');
+  }
   const tsStr = String(timestamp ?? Math.floor(Date.now() / 1000));
   const normalizedMethod = String(method || 'GET').trim().toUpperCase();
-  const normalizedPathname = String(pathname || '/').trim().startsWith('/')
-    ? String(pathname || '/').trim()
-    : `/${String(pathname || '').trim()}`;
-  const canonical = `${tsStr}.${tenant}.${actor}.${normalizedMethod}.${normalizedPathname}`;
+  const rawPath = String(pathname || '/').split('?')[0].split('#')[0].trim();
+  const withLeading = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
+  const normalizedPathname = withLeading.replace(/\/+$/, '') || '/';
+  const normalizedRoles = Array.from(
+    new Set(
+      (Array.isArray(roles) ? roles : String(roles || '').split(','))
+        .map((r) => String(r || '').trim())
+        .filter((r) => SAFE_ROLE_RE.test(r)),
+    ),
+  )
+    .slice(0, 16)
+    .sort()
+    .join(',');
+  const canonical = `${tsStr}.${tenant}.${actor}.${normalizedRoles}.${normalizedMethod}.${normalizedPathname}`;
   const digest = crypto.createHmac('sha256', secret).update(canonical, 'utf8').digest('hex');
   return {
     'X-Fyra-Actor': actor,
     'X-Fyra-Tenant': tenant,
     'X-Fyra-Timestamp': tsStr,
     'X-Fyra-Signature': `sha256=${digest}`,
+    'X-Fyra-Signature-Version': 'v2',
+    ...(normalizedRoles ? { 'X-Fyra-Roles': normalizedRoles } : {}),
+    ...(keyId ? { 'X-Fyra-Key-Id': keyId } : {}),
   };
 }
 
@@ -259,6 +292,13 @@ async function handleMockHarness(req, res, pathname, user, signedHeaders, enrich
 
 async function handleHarnessProxy(req, res, urlObj) {
   const user = resolveHostUser(req);
+  if (!user) {
+    return sendJson(res, 401, {
+      ok: false,
+      code: 'UNAUTHENTICATED',
+      message: 'Authentication required. Sign in via POST /api/demo-auth/switch first.',
+    });
+  }
   const method = req.method || 'GET';
   const pathname = urlObj.pathname;
   const rawIncomingBody = ['POST', 'PUT', 'PATCH'].includes(method) ? await readRequestBody(req) : '';
@@ -297,7 +337,8 @@ async function handleHarnessProxy(req, res, urlObj) {
     pathname,
     actor: user.actor,
     tenant: user.tenant,
-    rawBody: outgoingBody,
+    roles: user.roles,
+    keyId: HARNESS_BFF_KEY_ID,
   });
 
   if (MOCK_HARNESS) {
@@ -382,18 +423,23 @@ function createServer() {
 
     if (pathname === '/api/demo-auth/me') {
       const user = resolveHostUser(req);
+      if (!user) {
+        return sendJson(res, 401, { ok: false, code: 'UNAUTHENTICATED', message: 'Not signed in.' });
+      }
       return sendJson(res, 200, { user, mockHarness: MOCK_HARNESS, upstream: HARNESS_UPSTREAM_URL });
     }
 
     if (pathname === '/api/demo-auth/switch' && req.method === 'POST') {
       const raw = await readRequestBody(req);
       const { sessionKey } = JSON.parse(raw || '{}');
-      const validKey = HOST_DEMO_USERS[sessionKey] ? sessionKey : 'erp-sess-alice';
+      if (!sessionKey || !Object.prototype.hasOwnProperty.call(HOST_DEMO_USERS, sessionKey)) {
+        return sendJson(res, 400, { ok: false, code: 'INVALID_SESSION_KEY', message: 'Unknown demo sessionKey.' });
+      }
       return sendJson(
         res,
         200,
-        { ok: true, user: HOST_DEMO_USERS[validKey] },
-        { 'Set-Cookie': `erp_demo_session=${validKey}; Path=/; HttpOnly; SameSite=Lax` },
+        { ok: true, user: HOST_DEMO_USERS[sessionKey] },
+        { 'Set-Cookie': `erp_demo_session=${sessionKey}; Path=/; HttpOnly; SameSite=Lax` },
       );
     }
 
@@ -406,6 +452,10 @@ function createServer() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (!MOCK_HARNESS && HARNESS_BFF_HMAC_SECRET.length < 16) {
+    console.error('[FATAL] HARNESS_BFF_HMAC_SECRET must be set (>= 16 chars) unless MOCK_HARNESS=1.');
+    process.exit(1);
+  }
   const server = createServer();
   server.listen(PORT, HOST, () => {
     console.log(`[standalone-ai-chat-bff] Listening on http://${HOST}:${PORT}`);

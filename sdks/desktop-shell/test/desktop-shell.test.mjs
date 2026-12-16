@@ -278,6 +278,7 @@ test("validateDesktopLiteConfig applies canonical defaults and auto-populates al
   });
 
   assert.equal(cfg.schemaVersion, DESKTOP_LITE_CONFIG_SCHEMA_VERSION);
+  assert.equal(DEFAULT_FYRAXBASE_ORIGIN, "https://fyrax.bimcc.com");
   assert.equal(cfg.fyraxbaseOrigin, DEFAULT_FYRAXBASE_ORIGIN);
   assert.equal(cfg.harnessServerUrl, DEFAULT_HARNESS_SERVER_URL);
   assert.equal(cfg.deepLinkScheme, DEFAULT_DEEP_LINK_SCHEME);
@@ -446,7 +447,7 @@ test("isOriginAllowed enforces exact origins, loopback ports, and scoped HTTPS w
 
   assert.equal(isOriginAllowed("http://127.0.0.1:5174/workspace", cfg), true);
   assert.equal(isOriginAllowed("http://127.0.0.1:5175/workspace", cfg), false);
-  assert.equal(isOriginAllowed("https://fyra.bimcc.com:8444/api/v1/auth/me", cfg), true);
+  assert.equal(isOriginAllowed("https://fyrax.bimcc.com/api/v1/auth/me", cfg), true);
   assert.equal(isOriginAllowed("https://erp.bimcc.com/orders", cfg), true);
   assert.equal(isOriginAllowed("https://sub.erp.bimcc.cn:9443/orders", cfg), true);
   assert.equal(isOriginAllowed("https://partner.example.com:8443/sso", cfg), true);
@@ -1192,7 +1193,7 @@ test("CLI init scaffolds a white-label project that immediately passes validate 
     assert.equal(authHtmlText.includes("signInPassword"), false);
     assert.equal(authHtmlText.includes('type="password"'), false);
     const generatedPkg = JSON.parse(readFileSync(join(projectDir, "package.json"), "utf8"));
-    assert.equal(generatedPkg.dependencies["@fyraopen/desktop-shell"], "^2.2.0");
+    assert.equal(generatedPkg.dependencies["@fyraopen/desktop-shell"], "^2.2.1");
     assert.equal(JSON.stringify(generatedPkg).includes("file:.."), false);
     assert.equal(JSON.stringify(generatedPkg).includes("workspace:*"), false);
 
@@ -1231,7 +1232,7 @@ test("CLI init scaffolds a white-label project that immediately passes validate 
 test("package exports, zero runtime deps, and self-contained .d.ts declarations", async () => {
   const pkg = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
   assert.equal(pkg.name, "@fyraopen/desktop-shell");
-  assert.equal(pkg.version, "2.2.0");
+  assert.equal(pkg.version, "2.2.1");
   assert.deepEqual(pkg.dependencies, {});
   assert.equal(pkg.publishConfig?.access, "public");
   assert.equal(pkg.repository?.directory, "sdks/desktop-shell");

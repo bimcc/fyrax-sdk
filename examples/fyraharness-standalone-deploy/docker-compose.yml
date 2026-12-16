@@ -20,8 +20,8 @@ services:
       # Bind strictly to host loopback; expose externally only through your Host BFF / Nginx TLS proxy.
       - "127.0.0.1:${FYRAHARNESS_PORT:-8451}:8451"
     environment:
-      HOST: "0.0.0.0"
-      PORT: "8451"
+      FYRAHARNESS_HOST: "0.0.0.0"
+      FYRAHARNESS_PORT: "8451"
 
       # Adapter 1: Standalone Authentication (`trusted-bff` or `oidc`)
       HARNESS_AUTH_MODE: "${HARNESS_AUTH_MODE:-trusted-bff}"
@@ -39,8 +39,9 @@ services:
       HARNESS_LLM_MODEL: "${HARNESS_LLM_MODEL:-deepseek-chat}"
 
       # Adapter 3: Durable SQLite WAL Storage, CORS & Business MCP Controls
-      DSH_SESSION_STORAGE: "${DSH_SESSION_STORAGE:-sqlite}"
-      DSH_DATA_DIR: "/data"
+      FYRAHARNESS_SESSION_STORAGE: "${FYRAHARNESS_SESSION_STORAGE:-sqlite}"
+      FYRAHARNESS_SESSION_DIR: "${FYRAHARNESS_SESSION_DIR:-/data/sessions}"
+      FYRAHARNESS_SQLITE_FILE: "${FYRAHARNESS_SQLITE_FILE:-/data/fyraharness.sqlite}"
       HARNESS_ALLOWED_CORS_ORIGINS: "${HARNESS_ALLOWED_CORS_ORIGINS:-}"
       HARNESS_ALLOWED_MCP_ENDPOINTS: "${HARNESS_ALLOWED_MCP_ENDPOINTS:-}"
       HARNESS_MCP_ASSERTION_SECRET: "${HARNESS_MCP_ASSERTION_SECRET:-}"

@@ -1,131 +1,196 @@
-# `@fyraxbase/sdk`
+# `@fyraopen/fyrax-sdk`
 
-Zero-runtime-dependency TypeScript / ESM isomorphic SDK for **Fyraxbase v2 Core** (**Browser & Node.js >= 20**).
+Zero-runtime-dependency TypeScript / ESM SDK (`v2.8.0`) for **FyraBase v2 Core** (IAM / OIDC / RBAC / AI Gateway), **FyraX Unified Container (`fyra.mfe.v1`)**, and **Fail-Closed Node.js Backend Auth & MCP Middleware** (**Browser & Node.js >= 20**).
 
-- **Isomorphic (Browser + Node.js Server/BFF)** (`fetch`, `ReadableStream`, `AsyncGenerator`, Web Crypto `crypto.subtle`)
-- **Zero runtime dependencies** (`dependencies: {}`)
-- **Single-Source-of-Truth (SSOT) contract**: Generated TypeScript path & schema definitions synced directly from `backend/contracts/openapi-v2-core.yaml` (OpenAPI 3.1.0, 129 `/api/v1/*` paths, 164 operations, 85 schemas)
-- **Built-in Rafter Pro AI anti-corruption seam bridges**:
-  - `toRafterConsumerContextV3` → feeds `createFyraxbaseV3AuthPort` (`rafter.ai.auth-context.v1`)
-  - `createRafterGovernedModelBridge` → feeds `createFyraxbaseGovernedModelAdapter` (`rafter.ai.model-route.v1`)
-- **Built-in External App & Server-to-Server Integration Client (`createFyraxbaseExternalAppClient`)**:
-  - OIDC / OAuth2 PKCE S256 login flow (`generatePkce`, `buildAuthorizeUrl`, `exchangeAuthorizationCode`, `refreshToken`, `getUserInfo`)
-  - **Node.js Server-Only** confidential client operations (`verifyEmbedTicket` for 30s single-use `fyra.mfe.v1` iframe tickets, cached `getClientCredentialsToken`, `syncModules`, `pushNotification`)
+## Entrypoints
 
-> **Need Go or Java backend integration?**
-> - **Go backends**: Use the zero-dependency Go Integration SDK `git.bimcc.com/liao/fyraxbase/sdk/go@v1.0.0` (`sdk/go`).
-> - **Java / Spring Boot & other stacks**: Follow `docs/integration/backend-integration-guide.md`.
+| Subpath | Runtime | Purpose |
+| --- | --- | --- |
+| `@fyraopen/fyrax-sdk` | Browser + Node.js | `createFyraxbaseClient`, `createFyraxbaseExternalAppClient`, QR/TOTP helpers, personal purchase links, OpenAPI 3.1.0 generated types |
+| `@fyraopen/fyrax-sdk/embed` | Browser | `createFyraEmbedAuthController` (canonical SSO state machine), `createFyraEmbedBridge`, `createFyraHostBridge`, `FYRA_DESKTOP_APP_ORIGIN` (`dsh-app://app`), `session.logout` handling |
+| `@fyraopen/fyrax-sdk/server` | Node.js >= 20 | `createFyraServerAuth`, `createNodeMiddleware`, `authenticateWebRequest`, `requireAction`, `requirePermission`, `requireWorkspace`, `verifyMcpAssertion`, `signMcpAssertion` |
+| `@fyraopen/fyrax-sdk/document` | Browser + Node.js | ADR-013 v2 4-tier document origin badges, lineage reconcile, scope transition guards, FileBox deep links |
 
 ## Installation
 
-Configure the private GitLab npm registry (group-level `liao` or project `473`) in `.npmrc`:
-
-```ini
-@fyraxbase:registry=https://git.bimcc.com/api/v4/groups/588/-/packages/npm/
-//git.bimcc.com/api/v4/groups/588/-/packages/npm/:_authToken=${GITLAB_NPM_TOKEN}
-```
-
-Then install:
+Configure the public `@fyraopen` npm registry (no auth token required):
 
 ```bash
-npm install @fyraxbase/sdk@2.0.0
+npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/packages/npm/
+npm install @fyraopen/fyrax-sdk@2.8.0
 ```
+
+> **Other backend stacks?**
+> - **Go 1.23+**: `go get github.com/bimcc/fyrax-sdk/sdks/go` ([`sdks/go`](../go/README.md))
+> - **Python 3.11+**: [`sdks/python`](../python/README.md) (`JwtJwksVerifier`, `EmbedTicketClient`, fail-closed `McpServerHandler`)
+> - **PHP 8.1+**: [`sdks/php`](../php/README.md) (`JwtJwksVerifier`, `EmbedTicketClient`, fail-closed `McpServerHandler`)
+> - **Java / .NET / Any language**: [`sdks/connector-sidecar`](../connector-sidecar/README.md) & [`docs/fyraxbase-backend-guide.md`](../../docs/fyraxbase-backend-guide.md)
 
 ## Quick Start
 
-### Personal subscriptions from an application
+### 1. Canonical Embedded Frontend SSO (`@fyraopen/fyrax-sdk/embed`)
 
-Use the configured console URL and the signed-in application's verified tenant and user IDs. FileBox also requires the workspace receiving the quota.
-
-```ts
-import { buildPersonalPurchaseUrl } from "@fyraxbase/sdk";
-
-link.href = buildPersonalPurchaseUrl(consoleUrl, { appKey: "fyrafilebox", tenantId, userId, workspaceId });
-link.target = "_blank";
-link.rel = "noopener noreferrer";
-```
-
-Use `fyrachron` or `fyraxcode` with just the tenant and user IDs for a personal seat. The buyer reviews the terms and confirms in the console. When the user returns, read their current entitlement before the next business action.
-
-### 1. Control Plane & AI Gateway (`createFyraxbaseClient`, Browser & Node.js)
+Always pair `createFyraEmbedBridge` with `createFyraEmbedAuthController` — never hand-roll `embed-exchange` calls inside `onInitContext` (which causes bootstrap races, duplicate 30s ticket consumption, and leaked abort errors).
 
 ```ts
 import {
-  createFyraxbaseClient,
-  toRafterConsumerContextV3,
-  createRafterGovernedModelBridge,
-} from "@fyraxbase/sdk";
+  createFyraEmbedBridge,
+  createFyraEmbedAuthController,
+  FYRA_DESKTOP_APP_ORIGIN,
+} from "@fyraopen/fyrax-sdk/embed";
 
-const client = createFyraxbaseClient({
-  baseUrl: "https://control-plane.example.com",
-  token: process.env.FYRAXBASE_TOKEN,
+const bridge = createFyraEmbedBridge({
+  allowedHostOrigins: [
+    "https://fyrax.bimcc.com",
+    FYRA_DESKTOP_APP_ORIGIN, // "dsh-app://app"
+  ],
+  autoReady: false,
+  onContext(ctx, origin) {
+    return auth.handleHostContext(ctx, origin);
+  },
 });
 
-// 1. IAM Core -> rafter.ai.auth-context.v1 (consumer-context v3 projection)
-const current = await client.iam.getCurrentTenant();
-const v3Projection = toRafterConsumerContextV3(current, {
-  workspaceId: "ws-uuid",
-  sessionEpoch: "epoch-1",
+const auth = createFyraEmbedAuthController({
+  bridge,
+  appId: "my-app",
+  isDirty: () => hasUnsavedEdits(),
+  onDeferredWorkspaceSwitch: (ctx) => showSavePromptBeforeSwitching(ctx.workspaceId),
+  onSessionLogout: () => redirectOrShowSignedOutBanner(),
+  async exchangeTicket(ticket, { workspaceId, signal }) {
+    const res = await fetch("/api/auth/embed-exchange", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ticket, workspaceId }),
+      signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    return data.session;
+  },
 });
 
-// 2. Resource & AI Gateway -> rafter.ai.model-route.v1 bridge
-const bridge = createRafterGovernedModelBridge(client, {
-  declarationKey: "assistant",
+// Reserve ?ticket= synchronously before sendReady() so early host messages never race
+const urlTicket = new URLSearchParams(location.search).get("ticket");
+const boot = auth.bootstrap({
+  urlTicket,
+  restore: async (signal) => {
+    const res = await fetch("/api/auth/me", { credentials: "include", signal });
+    return res.ok ? (await res.json()).session : null;
+  },
 });
-
-// Plug directly into @rafter/ai-control-plane/seams:
-// const adapter = createFyraxbaseGovernedModelAdapter({
-//   fetchCatalog: bridge.fetchCatalog,
-//   streamInference: bridge.streamInference,
-//   declarationKey: "assistant",
-// });
+bridge.sendReady({ capabilities: ["spa-navigate"] });
+await boot;
 ```
 
-### 2. External App Server-to-Server Integration (`createFyraxbaseExternalAppClient`, Node.js Backend)
+### 2. Fail-Closed Node.js Backend Auth Middleware (`@fyraopen/fyrax-sdk/server`)
 
-> Never expose `clientSecret` to browsers. Call `verifyEmbedTicket`, `syncModules`, and `pushNotification` strictly from your backend / BFF.
+Zero external runtime dependencies (`node:crypto` + `fetch`). Enforces fail-closed `401 UNAUTHENTICATED` with zero anonymous fallback and requires a high-entropy `sessionSecret` (>= 32 bytes).
 
 ```ts
-import { createFyraxbaseExternalAppClient } from "@fyraxbase/sdk";
+import express from "express";
+import {
+  createFyraServerAuth,
+  requireAction,
+  requirePermission,
+  requireWorkspace,
+  verifyMcpAssertion,
+} from "@fyraopen/fyrax-sdk/server";
+
+const auth = createFyraServerAuth({
+  baseUrl: process.env.FYRAXBASE_ORIGIN || "https://fyrax.bimcc.com",
+  clientId: process.env.FYRA_CLIENT_ID!,
+  clientSecret: process.env.FYRA_CLIENT_SECRET!,
+  sessionSecret: process.env.FYRA_EMBED_SESSION_SECRET!, // required >= 32 bytes
+  allowedOrigins: ["https://fyrax.bimcc.com", "dsh-app://app"],
+  allowLoopback: process.env.NODE_ENV !== "production",
+});
+
+const app = express();
+app.use(express.json());
+
+// 1. Atomic 30s single-use embed-ticket exchange -> sets HttpOnly; SameSite=None; Secure cookie
+app.post("/api/auth/embed-exchange", (req, res) => auth.handleEmbedExchange(req, res));
+
+// 2. Protect ALL business routes fail-closed (signed embed-session -> Bearer JWKS -> Cookie introspect -> 401)
+app.use("/api", auth.createNodeMiddleware({ skipPaths: ["/api/auth/embed-exchange"] }));
+
+app.get(
+  "/api/documents",
+  requireWorkspace(),
+  requirePermission("docs:read"),
+  (req, res) => {
+    res.json({ ok: true, workspaceId: req.fyraSession!.workspaceId, user: req.fyraSession!.username });
+  }
+);
+
+app.delete(
+  "/api/documents/:id",
+  requireWorkspace(),
+  requireAction("doc.delete"),
+  (req, res) => res.json({ ok: true })
+);
+
+// 3. Verify incoming X-Fyra-MCP-Assertion on Node MCP endpoints (fail-closed)
+app.post("/mcp", (req, res) => {
+  try {
+    const claims = verifyMcpAssertion(req, process.env.FYRA_MCP_ASSERTION_SECRET!);
+    // claims: { tenant_id, user_id, actor_id, workspace_id, tool_name, roles, exp }
+    res.json({ jsonrpc: "2.0", id: req.body?.id ?? null, result: { actor: claims.user_id, canApply: false } });
+  } catch (err: any) {
+    res.status(err.status || 401).json({ ok: false, code: err.code || "invalid_mcp_assertion" });
+  }
+});
+```
+
+For Fetch API frameworks (Fastify, Hono, Next.js Route Handlers), use `auth.authenticateWebRequest(request)` and `auth.handleEmbedExchangeWeb(request)`.
+
+### 3. External App Server-to-Server Integration (`createFyraxbaseExternalAppClient`)
+
+```ts
+import { createFyraxbaseExternalAppClient } from "@fyraopen/fyrax-sdk";
 
 const integration = createFyraxbaseExternalAppClient({
-  baseUrl: "https://fyra.example.com",
+  baseUrl: "https://fyrax.bimcc.com",
   clientId: process.env.FYRA_CLIENT_ID!,
   clientSecret: process.env.FYRA_CLIENT_SECRET!,
   redirectUri: "https://erp.example.com/auth/callback",
 });
 
-// Verify a 30s single-use FyraBox / Studio iframe ticket
-const identity = await integration.verifyEmbedTicket(ticketFromIframe);
-
-// Sync secondary modules displayed in FyraBox portal (filtered by RBAC)
+// Sync secondary modules displayed in FyraX-Web portal (filtered by RBAC)
 await integration.syncModules([
   {
-    moduleKey: "chat",
-    name: "团队聊天",
-    path: "/chat",
+    moduleKey: "orders",
+    name: "工单中心",
+    path: "/orders",
     embedMode: "iframe",
-    requiredPermission: "chat:access",
+    requiredPermission: "orders:read",
   },
 ]);
 
-// Push an idempotent notification to the FyraBox top-bar bell
+// Push an idempotent notification to the FyraX-Web top-bar bell
 await integration.pushNotification({
-  tenantId: identity.tenantId,
-  targetUsername: identity.username,
-  externalId: "msg-mention-1001",
-  title: "收到新消息提醒",
-  summary: "张三在研发群中 @ 了你",
+  tenantId: "tenant-uuid",
+  targetUsername: "alice",
+  externalId: "order-approval-1001",
+  title: "待审批工单",
+  summary: "工单 #1001 等待您复核",
   severity: "info",
-  category: "chat",
-  actionUrl: "/chat/rooms/dev",
-  moduleKey: "chat",
+  category: "approval",
+  actionUrl: "/orders/1001",
+  moduleKey: "orders",
 });
 ```
 
-## Capabilities
+### 4. Personal Subscriptions (`buildPersonalPurchaseUrl`)
 
-1. **IAM Core (`client.iam`)**: login/logout (username/email/phone + native SMS OTP), email/SMS password reset, personal profile & password self-service (`updatePersonalProfile`, `changePersonalPassword`), current tenant, consumer context, browser session listing & revoke-others, native desktop OAuth2 S256 PKCE, ADR-003 registration policies / domain rules / invitations / Home+Guest tenant switching, platform tenants/accounts/roles/permissions & capability grants, tenant users/roles/permissions lifecycle, workspaces, organization structures & units, and filtered audit events.
-2. **External App & OIDC Integration (`createFyraxbaseExternalAppClient`)**: OIDC PKCE S256 (`generatePkce`, `buildAuthorizeUrl`, `exchangeAuthorizationCode`, `refreshToken`, `getUserInfo`), 30s single-use iframe ticket verification (`verifyEmbedTicket`), cached `client_credentials` token acquisition (`getClientCredentialsToken`), portal secondary module sync (`syncModules`), and idempotent portal bell notifications (`pushNotification`).
-3. **App & Action Registry (`client.apps`)**: current apps, platform runtime manifest listing/detail/idempotent admission (`Idempotency-Key`), workspace app enablement, tenant/workspace CAS module configurations, and action authorization explain diagnostics.
-4. **Resource & AI Gateway (`client.ai`)**: tenant & platform provider types/instances (draft creation, CAS update, write-only `secretRefs`, health diagnostics, connectivity test, CAS activate/disable), provider bindings (create/update/delete with CAS & PG18 409 conflict protection), workspace app resource binding overrides, R7 unified hybrid resource supply governance (`getTenantAppResourcePolicy`, `replaceTenantAppResourcePolicy`, `getTenantAppResourceManagementSummary` supporting `platform_provided` | `platform_or_tenant` | `tenant`, `allowPersonalByok`, and billing attribution `platform_billable` | `byoc_tenant` | `personal_byok`), platform/tenant usage reports, authorized model deployments (`listModelDeployments` / `listModelRoutes`), and F2 SSE streaming inference (`streamInference`) with automatic `Idempotency-Key` generation, keepalive handling, `function_tools` streaming, and workload anti-spoofing header stripping.
+```ts
+import { buildPersonalPurchaseUrl } from "@fyraopen/fyrax-sdk";
+
+link.href = buildPersonalPurchaseUrl("https://fyrax.bimcc.com", {
+  appKey: "fyrafilebox",
+  tenantId,
+  userId,
+  workspaceId,
+});
+```

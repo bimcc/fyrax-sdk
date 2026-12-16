@@ -650,4 +650,15 @@ describe('@fyraopen/ai-chat-widget (<fyra-ai-chat>)', () => {
       el.remove();
     }
   });
+
+  it('10. Zero-framework ESM bundle dist/index.js bundles vue cleanly with zero external "vue" imports', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const bundlePath = path.resolve(process.cwd(), 'dist/index.js');
+    if (fs.existsSync(bundlePath)) {
+      const code = fs.readFileSync(bundlePath, 'utf8');
+      expect(code).not.toMatch(/from\s*["']vue["']/);
+      expect(code).not.toMatch(/import\s*["']vue["']/);
+    }
+  });
 });

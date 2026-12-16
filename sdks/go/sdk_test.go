@@ -1024,4 +1024,143 @@ func TestBuildAuthorizeURL_LoginHintAndProvider(t *testing.T) {
 	}
 }
 
+func TestEmbedExchangeHandler_RequireWorkspaceMatch_And_RequireAction(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/oauth2/embed-tickets:verify" {
+			http.NotFound(w, r)
+			return
+		}
+		var req map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if req["ticket"] != "tk-valid-go" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]any{"active": false})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(fyraxbase.EmbedTicketVerifyResult{
+			Active:        true,
+			ClientID:      "erp-go",
+			Sub:           "u-42",
+			Username:      "alice",
+			DisplayName:   "Alice",
+			TenantID:      "t-acme",
+			TenantCode:    "acme",
+			TenantName:    "Acme Corp",
+			WorkspaceID:   "ws-eng",
+			WorkspaceCode: "eng",
+			WorkspaceName: "Engineering",
+			Roles:         []string{"editor"},
+			Permissions:   []string{"doc:read"},
+			Actions:       []string{"doc.export"},
+		})
+	}))
+	defer srv.Close()
+
+	client, err := fyraxbase.NewClient(fyraxbase.Config{
+		BaseURL:      srv.URL,
+		ClientID:     "erp-go",
+		ClientSecret: "erp-secret-123",
+	})
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+
+	handler := fyraxbase.EmbedExchangeHandler(client, fyraxbase.EmbedExchangeConfig{
+		AllowedOrigins: []string{"https://fyrax.bimcc.com"},
+		SessionSecret:  "0123456789abcdef0123456789abcdef",
+	})
+
+	// 1. Missing ticket -> 401
+	recMissing := httptest.NewRecorder()
+	reqMissing := httptest.NewRequest(http.MethodPost, "/api/auth/embed-exchange", strings.NewReader(`{}`))
+	reqMissing.Header.Set("Origin", "https://fyrax.bimcc.com")
+	handler.ServeHTTP(recMissing, reqMissing)
+	if recMissing.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for missing ticket, got %d", recMissing.Code)
+	}
+
+	// 2. Untrusted origin -> 403
+	recBadOrigin := httptest.NewRecorder()
+	reqBadOrigin := httptest.NewRequest(http.MethodPost, "/api/auth/embed-exchange", strings.NewReader(`{"ticket":"tk-valid-go"}`))
+	reqBadOrigin.Header.Set("Origin", "https://evil.invalid")
+	handler.ServeHTTP(recBadOrigin, reqBadOrigin)
+	if recBadOrigin.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for untrusted origin, got %d", recBadOrigin.Code)
+	}
+
+	// 3. Invalid ticket -> 401
+	recBadTicket := httptest.NewRecorder()
+	reqBadTicket := httptest.NewRequest(http.MethodPost, "/api/auth/embed-exchange", strings.NewReader(`{"ticket":"tk-bogus"}`))
+	reqBadTicket.Header.Set("Origin", "https://fyrax.bimcc.com")
+	handler.ServeHTTP(recBadTicket, reqBadTicket)
+	if recBadTicket.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for bogus ticket, got %d", recBadTicket.Code)
+	}
+
+	// 4. Valid ticket over HTTPS -> 200 + Set-Cookie HttpOnly SameSite=None Secure + enriched fields
+	recOK := httptest.NewRecorder()
+	reqOK := httptest.NewRequest(http.MethodPost, "/api/auth/embed-exchange", strings.NewReader(`{"ticket":"tk-valid-go"}`))
+	reqOK.Header.Set("Origin", "https://fyrax.bimcc.com")
+	reqOK.Header.Set("X-Forwarded-Proto", "https")
+	handler.ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid ticket, got %d: %s", recOK.Code, recOK.Body.String())
+	}
+	var payload struct {
+		OK          bool                              `json:"ok"`
+		EmbedToken  string                            `json:"embedToken"`
+		WorkspaceID string                            `json:"workspaceId"`
+		Session     fyraxbase.EmbedTicketVerifyResult `json:"session"`
+	}
+	if err := json.Unmarshal(recOK.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !payload.OK || payload.EmbedToken == "" || payload.WorkspaceID != "ws-eng" || payload.Session.TenantName != "Acme Corp" || payload.Session.WorkspaceName != "Engineering" || payload.Session.WorkspaceCode != "eng" || len(payload.Session.Actions) != 1 || payload.Session.Actions[0] != "doc.export" {
+		t.Fatalf("unexpected embed exchange payload: %+v", payload)
+	}
+	setCookie := recOK.Header().Get("Set-Cookie")
+	if !strings.Contains(setCookie, "HttpOnly") || !strings.Contains(setCookie, "Secure") || !strings.Contains(setCookie, "SameSite=None") {
+		t.Fatalf("unexpected Set-Cookie header: %q", setCookie)
+	}
+
+	// 5. RequireWorkspaceMatch & RequireAction
+	claims := &fyraxbase.OIDCClaims{
+		Subject:     "u-42",
+		TenantID:    "t-acme",
+		WorkspaceID: "ws-eng",
+		Actions:     []string{"doc.export"},
+	}
+	protected := fyraxbase.RequireWorkspaceMatch(func(r *http.Request) string {
+		return r.Header.Get("X-Workspace-Id")
+	})(fyraxbase.RequireAction("doc.export")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})))
+
+	recMatch := httptest.NewRecorder()
+	reqMatch := httptest.NewRequest(http.MethodGet, "/api/export", nil).WithContext(fyraxbase.ContextWithClaims(context.Background(), claims))
+	reqMatch.Header.Set("X-Workspace-Id", "ws-eng")
+	protected.ServeHTTP(recMatch, reqMatch)
+	if recMatch.Code != http.StatusOK {
+		t.Fatalf("expected 200 on workspace+action match, got %d", recMatch.Code)
+	}
+
+	recWsMismatch := httptest.NewRecorder()
+	reqWsMismatch := httptest.NewRequest(http.MethodGet, "/api/export", nil).WithContext(fyraxbase.ContextWithClaims(context.Background(), claims))
+	reqWsMismatch.Header.Set("X-Workspace-Id", "ws-other")
+	protected.ServeHTTP(recWsMismatch, reqWsMismatch)
+	if recWsMismatch.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on workspace mismatch, got %d", recWsMismatch.Code)
+	}
+
+	recActionDeny := httptest.NewRecorder()
+	denyActionHandler := fyraxbase.RequireAction("doc.delete")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	denyActionHandler.ServeHTTP(recActionDeny, reqMatch)
+	if recActionDeny.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on missing action, got %d", recActionDeny.Code)
+	}
+}
+
+
 

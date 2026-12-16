@@ -64,7 +64,7 @@
 ```mermaid
 flowchart TB
   subgraph Clients["终端交互层 · FyraX 三端统一工作台 & 独立业务前端"]
-    WEB["FyraX-Web\n统一浏览器工作台 (:8444)\n门户广场 / 单品白标 / 壳层AI边栏"]
+    WEB["FyraX-Web\n统一浏览器工作台 (https://fyrax.bimcc.com)\n门户广场 / 单品白标 / 壳层AI边栏"]
     DESK["FyraX-Desktop\n旗舰 PC 桌面端 (Electron)\nWebContentsView 隔离多应用宿主"]
     LITE["FyraX-Desktop-Lite\n轻量 PC 白标桌面壳\n@fyraopen/desktop-shell"]
     MOB["FyraX-Mobile\nFlutter 原生 + 受控 WebView\nAR / 离线资产库 / 语音副驾驶"]
@@ -72,7 +72,7 @@ flowchart TB
   end
 
   subgraph Apps["业务应用生态层 · 原生套件 & 行业专业应用"]
-    SUITE["一等原生协同与创作套件\nFyraChat (:8446) · FyraFileBox (:8447)\nFyraOffice · FyraXCode Studio (:8445)"]
+    SUITE["一等原生协同与创作套件\nFyraChat (chat.bimcc.com) · FyraFileBox (filebox.bimcc.com)\nFyraOffice · FyraXCode Studio (studio.bimcc.com)"]
     DOMAIN["独立行业专业应用\nFyraSpan (BIM) · FyraConvert (3D转换)\nFyraVMS (视频) · CubeSite · FyraChron · FyraSLAM"]
   end
 
@@ -111,12 +111,12 @@ flowchart TB
 
 | 规范产品名 | 角色定位 | 核心组成模块 | 默认入口 / 端口 | 职责红线（严禁越界） |
 | :--- | :--- | :--- | :--- | :--- |
-| **`FyraBase`** | 企业控制面唯一权威（SSOT） | IAM & OIDC IdP、四层组织与工作区引擎、应用商店与分发引擎、四级混合资源与 AI 网关、事实计量账本、极简管理台 | 本地控制面 `:8080`；统一 HTTPS 网关 `:8444` (`/api/v1/*`) | 不承载高频业务页面，不把支付网关/发票塞入高频推理事务 |
-| **`FyraX-Web`** | 统一浏览器工作台与门户宿主 | 左栏图标导航 + 多标签主区（LRU iframe 保活）+ 右侧壳层 AI 边栏、顶部铃铛、`singleAppMode` 白标模式、`fyra.portal-manifest.v1` 门户槽 | 统一 HTTPS 入口 `:8444`（本地开发 `:5173`） | 不另建独立权限裁决逻辑，不硬编码绕过控制面目录 |
-| **`FyraX-Desktop`** | 旗舰级 AI 原生 PC 桌面工作台 | Electron + `FyraHarness Local`（Node 24 + Python + Cordis Host）+ `WebContentsView` 多应用隔离宿主 + 本地优先可选云同步 + 企业插件市场 + 签名安装包 | Windows/macOS/Linux 桌面安装包（约 347 MB） | 不替代 `FyraBase` 授权权威，不向渲染进程暴露裸密钥或密码登录框 |
+| **`FyraBase`** | 企业控制面唯一权威（SSOT） | IAM & OIDC IdP、四层组织与工作区引擎、应用商店与分发引擎、四级混合资源与 AI 网关、事实计量账本、极简管理台 | 统一 HTTPS 443 入口 `https://fyrax.bimcc.com` (`/api/v1/*`) | 不承载高频业务页面，不把支付网关/发票塞入高频推理事务 |
+| **`FyraX-Web`** | 统一浏览器工作台与门户宿主 | 左栏图标导航 + 多标签主区（LRU iframe 保活）+ 右侧壳层 AI 边栏、顶部铃铛、`singleAppMode` 白标模式、`fyra.portal-manifest.v1` 门户槽 | 统一 HTTPS 443 入口 `https://fyrax.bimcc.com` | 不另建独立权限裁决逻辑，不硬编码绕过控制面目录 |
+| **`FyraX-Desktop`** | 旗舰级 AI 原生 PC 桌面工作台 | Electron + `FyraHarness Local`（Node 24 + Python + Cordis Host）+ `WebContentsView` 多应用隔离宿主 + 本地优先可选云同步 + 企业插件市场 + 签名安装包 | Windows/macOS/Linux 桌面安装包（约 347 MB；应用源 `dsh-app://app`） | 不替代 `FyraBase` 授权权威，不向渲染进程暴露裸密钥或密码登录框 |
 | **`FyraX-Desktop-Lite`** | 轻量级 PC 白标桌面壳 | `@fyraopen/desktop-shell`（零本地 Node 24/Python/DSH 重宿主）、OS `safeStorage` 加密会话、严格 Origin 沙箱、`fyra.desktop-lite.config.v1`、直连云端 `FyraHarness` | 轻量桌面包（体积缩减 ~75%）+ `fyrax-desktop-lite` CLI | 不复制登录表单，与 `@fyraopen/desktop-shell` 保持单一事实源 |
 | **`FyraX-Mobile`** | 移动端统一工作台与混合壳 | Flutter 原生底栏（消息/云盘/AR/工作台）+ 受控 `UniversalWebView`（会话同步 + `fyra.mobile.v1` JSBridge）+ 离线 SHA-256 资产库 + AI 语音副驾驶 | iOS / Android 客户端 + 5 个可拆装 Flutter SDK 包 | 严禁已登录用户在内嵌 WebView 跳回 PC 登录页，严禁内置 `client_secret` |
-| **`FyraHarness`** | AI 智能体双形态运行时引擎 | **Local**（内嵌于 `FyraX-Desktop` 的完整 Cordis 运行时）+ **Server Mode**（纯 Node 24 ESM 无头网关、双轨执行引擎、三适配器、SQLite WAL/JSONL 持久化） | 套件生产 `:8451`（独立部署默认 `:8787`，`PORT` 可配，路由 `/api/dsh/v1/*`） | 强制只读提案门禁（`canApply: false`）；Server Mode 严禁暴露宿主机 Shell/FS；不透传浏览器供应商 API Key |
+| **`FyraHarness`** | AI 智能体双形态运行时引擎 | **Local**（内嵌于 `FyraX-Desktop` 的完整 Cordis 运行时）+ **Server Mode**（纯 Node 24 ESM 无头网关、双轨执行引擎、三适配器、SQLite WAL/JSONL 持久化） | 统一端口 `:8451`（`FYRAHARNESS_PORT` 可配，路由 `/api/dsh/v1/*`） | 强制只读提案门禁（`canApply: false`）；Server Mode 严禁暴露宿主机 Shell/FS；不透传浏览器供应商 API Key |
 | **`FyraX SDK`** | 公开开源接入套件与跨仓契约中心 | 14+ 零依赖前端/后端/桌面/移动/空间计算 SDK、Connector Sidecar、Doctor CLI、宿主模拟器、OpenAPI 与 JSON Schema 黄金契约 | 公开仓 `fyrax-sdk`（GitLab / GitHub，免 Token 获取） | 零明文密钥、零 `workspace:*` 残留、严禁破坏线缆协议向后兼容 |
 
 ### 1.4 常见认知误区澄清
@@ -268,7 +268,7 @@ flowchart LR
 | :---: | :--- | :--- | :--- |
 | **D0 · 门户导流级** | 仅作为门户应用卡片登记（外链跳转） | 员工在 `FyraX` 应用广场能按权限看到入口卡片，点击新窗口打开 | 管理台登记或 `oidc_only` + `redirect_window`（**零代码改动**） |
 | **D1 · 单点免登级** | 统一身份与跨端免登 | 独立域名打开静默免登；在 `FyraX` 门户/桌面/手机内点击无需再次输入账号密码 | 独立域名接 OIDC PKCE（前端 `@fyraopen/auth-kit`）+ 后端 RS256 JWKS 验签；内嵌加 30s `embed-ticket` 验票 |
-| **D2 · 体验融合级** | 容器协同、自动脱壳、二级菜单与铃铛 | 业务页无缝融进工作台多标签（切子模块免重载 iframe、未保存防误关、明暗主题/品牌色同步）；待办审批直推顶部铃铛 | `@fyraopen/fyrax-sdk/embed`（`fyra.mfe.v1` 五支柱）+ `@fyraopen/theme-tokens`（L1.5）或 `@fyrax/web-shell-vue`（L2）+ `integrations/modules` & `notifications` |
+| **D2 · 体验融合级** | 容器协同、自动脱壳、二级菜单与铃铛 | 业务页无缝融进工作台多标签（切子模块免重载 iframe、未保存防误关、明暗主题/品牌色同步）；待办审批直推顶部铃铛 | `@fyraopen/fyrax-sdk/embed`（`createFyraEmbedAuthController` 五支柱）+ `@fyraopen/theme-tokens`（L1.5）+ `@fyraopen/auth-kit`（L2）+ `integrations/modules` & `notifications` |
 | **D3 · 组织与资源深治理级** | 权限、工作区、商业授权与混合资源池全托管 | 在 `FyraBase` 统一分配业务角色与项目工作区权限；直接复用平台/租户 BYOC 的 AI 网关、对象存储、邮件短信与分账计量 | `manifest_oidc`（或 `oidc_only` + `permission-manifest.v1` + SCIM 2.0）+ Consumer Context v3 / F2 AI Gateway |
 | **D4 · 智能体与算力原生级** | AI 副驾驶实时感知页面与读写业务数据 | 员工在右侧 AI 助手或桌面端直接对话查业务单据、发起只读提案、一键联调 3D/AR/云盘/群聊 | `FyraHarness` MCP Server（含 `X-Fyra-MCP-Assertion` OBO）/ `client_tools` / 桌面 Page Bridge / Cordis 插件 / `FyraSLAM` |
 
@@ -354,7 +354,7 @@ flowchart TB
   end
 
   subgraph L2["L2 · 开箱即用 UI 组件与业务模块 SDK"]
-    L2W["Web 壳与 AI 组件\n@fyrax/web-shell-vue (自动脱壳)\n@fyraopen/ai-chat-vue (Vue 3)\n@fyraopen/ai-chat-widget (跨框架 WC/IIFE)"]
+    L2W["Web AI 组件\n@fyraopen/ai-chat-vue (Vue 3)\n@fyraopen/ai-chat-widget (跨框架 WC/IIFE · 内置 Vue)"]
     L2AUTH["统一认证 UI 双套件 (ADR-016)\n@fyraopen/auth-kit (零密码框 · 业务必用)\n@fyraopen/idp-login-ui (同源护栏 · 第一方/L3白标)"]
     L2M["Flutter 4 大业务模块\nfyra_copilot_module · fyra_chat_module\nfyra_filebox_module · fyra_ar_module"]
   end
@@ -381,12 +381,11 @@ flowchart TB
 
 | 公开包名 / 制品 | 当前版本 | 所属层级 | 框架要求 | 核心能力与开发用途 |
 | :--- | :---: | :---: | :--- | :--- |
-| **`@fyraopen/fyrax-sdk`** | `2.6.0` | L1 | 零依赖（TS/JS 同构） | `FyraBase` 控制面客户端、OIDC PKCE 工具、AI 网关流客户端；子入口 **`@fyraopen/fyrax-sdk/embed`** 提供 Guest 端 `createFyraEmbedBridge()` 与 Host 端 `createFyraHostBridge()`，完整实现 `fyra.mfe.v1` 五支柱（生命周期/自适应高度、上下文/30s 票据/主题同步、Host→Child 同源免重载 `fyra:mfe:navigate`、带回执 RPC `notify/navigate/set-title/set-breadcrumb/set-dirty/refresh-ticket`、跨应用事件总线与移动端硬件扩展） |
+| **`@fyraopen/fyrax-sdk`** | `2.8.0` | L1 | 零依赖（TS/JS 同构） | `FyraBase` 控制面客户端、OIDC PKCE 工具、AI 网关流客户端；子入口 **`@fyraopen/fyrax-sdk/embed`** 提供唯一推荐嵌入式认证控制器 **`createFyraEmbedAuthController`**（含 `FYRA_DESKTOP_APP_ORIGIN`、`session.logout` 与防竞态单飞刷新）、底层 `createFyraEmbedBridge()` 与 Host 端 `createFyraHostBridge()`；子入口 **`@fyraopen/fyrax-sdk/server`** 提供零依赖 fail-closed Node 后端鉴权中间件（JWKS 验签、`embed-exchange`、`requireAction`/`requireWorkspace`、`verifyMcpAssertion`） |
 | **`@fyraopen/theme-tokens`** | `1.0.0` | L1.5 | 零框架绑定（纯 CSS + JS） | 为不采用标准工作台壳、但希望视觉统一的第三方系统提供 `--fyra-*` 设计令牌，自动跟随宿主亮/暗模式与租户品牌色切换 |
-| **`@fyrax/web-shell-vue`** | `1.0.0` | L2 | Vue 3 + Vue Router | 标准自动脱壳工作台组件 `<FyraXWorkbenchShell>`：独立域名自动带左栏导航 + 顶栏 + 右侧可折叠 AI 边栏；嵌入 `FyraX-Web` / `FyraX-Mobile` 时自动脱壳防套娃；内置 `fetchPortalManifest` 与 fail-closed 门户安全解析 |
-| **`@fyraopen/harness-web-sdk`** | `2.2.0` | L1 | 零依赖（浏览器 / Node） | `rafter.dsh.sse.v1` SSE 流客户端与响应式会话控制器（含 `reasoning.delta`、`reasoningEffort`、FyraAIx `/models` 元数据、`client_tools`、Track 2 HITL 审批/提问、`forkSession`、v2 `signTrustedBffHeaders` 与浏览器凭据头防呆拦截） |
-| **`@fyraopen/ai-chat-vue`** | `2.5.0` | L2 | Vue 3 | `FyraX-Web` 同款企业级 `<FyraHarnessChat>` / `<FyraAiChatBox>` 对话组件，含会话侧栏、归档/置顶/彻底删除二次确认、多模态附件、上下文范围选择器、模型切换胶囊与自定义 `transport` 回调（零 `FyraBase` 耦合） |
-| **`@fyraopen/ai-chat-widget`** | `2.5.0` | L2/L3 | 跨框架（React / Angular / 原生 / 老系统） | 封装为 Shadow DOM 自定义元素 `<fyra-ai-chat>` 与单脚本 IIFE 包，一行 HTML 标签嵌入任意遗留门户，零 CSS 样式污染 |
+| **`@fyraopen/harness-web-sdk`** | `2.2.1` | L1 | 零依赖（浏览器 / Node） | `rafter.dsh.sse.v1` SSE 流客户端与响应式会话控制器（含 `reasoning.delta`、`reasoningEffort`、FyraAIx `/models` 元数据、`client_tools`、Track 2 HITL 审批/提问、`forkSession`、v2 `signTrustedBffHeaders` 与浏览器凭据头防呆拦截） |
+| **`@fyraopen/ai-chat-vue`** | `2.6.0` | L2 | Vue 3 (`^3.3.0`) | `FyraX-Web` 同款企业级 `<FyraHarnessChat>` / `<FyraAiChatBox>` 对话组件，含会话侧栏、归档/置顶/彻底删除二次确认、多模态附件、上下文范围选择器、模型切换胶囊与自定义 `transport` 回调（零 `FyraBase` 耦合） |
+| **`@fyraopen/ai-chat-widget`** | `2.6.0` | L2/L3 | 跨框架零外部依赖（React / Angular / 原生 / 老系统） | 封装为 Shadow DOM 自定义元素 `<fyra-ai-chat>`（ESM 与单脚本 IIFE 均内置 Vue，零 `"vue"` 外部导入），一行 HTML 标签（`api-base`）嵌入任意遗留门户，零 CSS 样式污染 |
 | **`FyraX-Web` 白标配置** | — | L3 | 零前端代码修改 | 通过 `singleAppMode` 配置或 `fyra.portal-manifest.v1`（由 `FyraBase` 托管）实现私有化单品直达或 AI 生成 `PageIR v2` 定制门户 |
 
 ### 3.4 登录与认证 UI 组件（双套件强解耦与 ADR-017 无黑话治理）
@@ -395,7 +394,7 @@ flowchart TB
 
 | 套件 | 当前版本 | 适用对象 | 是否允许密码框 | 核心能力与安全护栏 |
 | :--- | :---: | :--- | :---: | :--- |
-| **`@fyraopen/auth-kit`** | `1.1.0` | **99% 业务应用**（所有接入 `FyraBase` 的自研/外部系统） | **严禁（零密码输入框）** | 自动检测嵌入态（`fyra.mfe.v1` + 30s `embed-ticket` BFF 验票）与独立态（OIDC PKCE `S256` 跳 Hosted Login）；提供 Vue 组件 `<FyraAuthGuard>`、`<FyraSignInButton>`、`<FyraSignInCard>`、全生态统一头像下拉菜单 `<FyraUserMenu>`；同步提供零 Vue `/core`、Shadow DOM `/elements`（`<fyra-sign-in-button>` / `<fyra-user-menu>`）和传统多页应用 `/standalone` IIFE；支持 RP-Initiated 单点登出与 `prompt=login/select_account` 切换账号 |
+| **`@fyraopen/auth-kit`** | `1.2.0` | **99% 业务应用**（所有接入 `FyraBase` 的自研/外部系统） | **严禁（零密码输入框）** | 内置委托 `createFyraEmbedAuthController` 统一处理嵌入态（`fyra.mfe.v1` + 30s `embed-ticket` BFF 验票 + `session.logout` + `isDirty` 工作区切换保护）与独立态（OIDC PKCE `S256` 跳 Hosted Login）；提供 Vue 组件（`vue ^3.3.0`）`<FyraAuthGuard>`、`<FyraSignInButton>`、`<FyraSignInCard>`、`<FyraUserMenu>`；同步提供零 Vue `/core`、内置 Vue 零外部依赖的 Shadow DOM `/elements` 与传统多页应用 `/standalone` IIFE；支持 RP-Initiated 单点登出与 `prompt=login/select_account` 切换账号 |
 | **`@fyraopen/idp-login-ui`** | `1.1.0` | **仅限 `FyraBase` 第一方登录页**及**私有化 L3 同源白标 IdP 门户** | **是（强制同源护栏保护）** | 内置 `evaluateIdpSameOriginGuard`：第三方业务域名误嵌时默认阻断渲染密码框并转为安全引导页；自动拉取 `GET /api/v1/auth/options` 能力自发现渲染密码、短信、纯 SVG 扫码、企微多组织、飞书、社交登录、风险自适应图形验证码 `<FyraCaptchaField>`（强制 `<img :src="imageDataUrl">` 禁 `v-html`）、TOTP 2FA、自助注册与密码重置，并支持 OIDC `clientBranding` 品牌徽章 |
 
 > **全端人性化认证错误治理（`ADR-017`）**：`@fyraopen/idp-login-ui`（`localizeIdpError`）、`@fyraopen/auth-kit`（`localizeAuthKitError`）、`@fyraopen/desktop-shell` 与 `FyraX-Mobile` 统一覆盖 8 大认证域（密码/短信/图形验证码/扫码/两步验证/注册/重置/权限会话），在面向普通用户的界面中**严格禁止出现** `OIDC`、`PKCE`、`HTTP 4xx/5xx`、`snake_case` 原始错误码或“租户上下文”等工程黑话，确保中英文双语下每条提示同时给清**「发生了什么 + 下一步怎么做」**。
@@ -406,7 +405,7 @@ flowchart TB
 
 | 对比维度 | `FyraX-Desktop-Lite`（轻量白标壳） | `FyraX-Desktop`（旗舰重壳 / Harness） |
 | :--- | :--- | :--- |
-| **底层制品 / 仓库** | **`@fyraopen/desktop-shell@2.2.0`**（与 `fyrax-desktop-lite` 收敛为单一事实源，零运行时依赖，`electron` 为可选 `peerDependency`） | **`fyraharness`**（基于 `dsh-v0.3.0-rc.2` + React 19 + Electron + Node 24 + Python） |
+| **底层制品 / 仓库** | **`@fyraopen/desktop-shell@2.2.1`**（与 `fyrax-desktop-lite` 收敛为单一事实源，零运行时依赖，`electron` 为可选 `peerDependency`） | **`fyraharness`**（基于 `dsh-v0.3.0-rc.2` + React 19 + Electron + Node 24 + Python） |
 | **安装包体量与依赖** | **轻量（体积缩减 ~75%）**，零本地 Node 24 / Python / DSH 重型宿主 | **全量（约 347 MB）**，携带签名本地 DSH 运行时与隔离环境 |
 | **核心能力** | 原生 `FyraBase` 认证 + OS `safeStorage` 加密存储、单实例锁、系统托盘、深链协议（`fyrax://`）、多窗口、自动更新、`window.fyraDesktop` 预加载桥（`fyra.desktop-lite.v1`）、strict Origin 沙箱 + **直连云端 `FyraHarness Server Mode` AI** | 包含全部桌面基础能力 + **本地 `FyraHarness Local` 引擎**（操作本机文件、持久化终端、SSH Exec Host、本地 Python/CAD/BIM 转换、本机 MCP、7 大企业连接器、隔离 `WebContentsView` 多应用宿主、Page Bridge、本地优先 + 可选增量云同步） |
 | **业务集成方式** | 15 行 `fyra.desktop-lite.config.v1` JSON + `npx fyrax-desktop-lite init/validate/run` 极速白标出包 | 作为业务应用卡片注册进目录（可选标注 `data-fyra-*` 语义属性支持 Page Bridge），或打包自包含 Cordis Plugin Bundle 上架企业插件市场（**不建议业务线直接 fork `fyraharness`**） |
@@ -446,58 +445,62 @@ flowchart TB
 | 制品 / 路径 | 语言 / 形态 | 核心能力 | 适用场景 |
 | :--- | :--- | :--- | :--- |
 | **`github.com/bimcc/fyrax-sdk/sdks/go`** | Go 1.23+（零第三方依赖） | 本地 RS256/EdDSA JWKS 验签、HTTP/WebSocket 鉴权与租户隔离中间件、30s `embed-ticket` 验票、二级模块同步、幂等铃铛推送、F2 AI 流式网关、`SignTrustedBffHeaders`（v1/v2 角色签名+`kid` 轮换）、`VerifyMcpAssertion` | Go 微服务、即时通讯、网关与高并发后端 |
-| **`@fyraopen/fyrax-sdk`** | Node.js >= 20 / TS（零依赖） | 同构 `FyraBase` 客户端、外部应用 OIDC / `embed-ticket` / 模块与通知封装 | Node.js BFF 与全栈 TS 应用 |
-| **`fyraopen/fyrax-sdk`（`sdks/php`）** | PHP 8.1+（零依赖薄包） | `TrustedBffSigner`（黄金向量对齐）、`JwtJwksVerifier`、`EmbedTicketClient`、`IntegrationsClient`、`McpServerHandler`（含 `X-Fyra-MCP-Assertion` 验签） | Laravel / ThinkPHP / 传统 PHP ERP 与 OA |
-| **`fyraopen-sdk`（`sdks/python`）** | Python 3.11+（零依赖薄包） | `TrustedBffSigner`、`McpAssertionVerifier`、`EmbedTicketClient`、`IntegrationsClient`、Streamable HTTP MCP 处理基类 | FastAPI / Django / AI 数据与算法服务 |
+| **`@fyraopen/fyrax-sdk`** (`./server`) | Node.js >= 20 / TS（零依赖） | 同构 `FyraBase` 客户端 + `./server` fail-closed 后端鉴权中间件（RS256/ES256 JWKS、`embed-exchange`、`requireAction`/`requireWorkspace`、`verifyMcpAssertion`） | Node.js BFF、Express/Fastify/Hono/Next.js 与 MCP 服务端 |
+| **`fyraopen/fyrax-sdk`（`sdks/php`）** | PHP 8.1+（零依赖薄包） | `TrustedBffSigner`（黄金向量对齐）、`JwtJwksVerifier`、`EmbedTicketClient`、`IntegrationsClient`、`McpServerHandler`（默认 fail-closed `X-Fyra-MCP-Assertion` 验签） | Laravel / ThinkPHP / 传统 PHP ERP 与 OA |
+| **`fyraopen-sdk`（`sdks/python`）** | Python 3.11+（零依赖薄包） | `TrustedBffSigner`、`JwtJwksVerifier`（RS256 JWKS）、`McpAssertionVerifier`、`EmbedTicketClient`、`IntegrationsClient`、默认 fail-closed `McpServerHandler` | FastAPI / Django / AI 数据与算法服务 |
 | **Spring Security + `RestClient` 范式** | Java / Spring Boot 3 | 直接复用 Spring Security OAuth2 Resource Server 做 RS256 JWKS 验签，用 `RestClient` 极薄调用 3 个扩展接口 | 政企 Java ERP / OA / 审批流系统 |
 | **`sdks/connector-sidecar`** | **Go 单二进制本地 Sidecar（语言无关）** | 默认监听 `127.0.0.1:8790`：提供零缓冲（`FlushInterval: -1`）SSE 反代并自动签发 `trusted-bff` v1/v2 HMAC；提供本地 JSON 接口代理 `embed-ticket` 验票、模块同步、铃铛推送与 RS256 JWKS 验签 | **任意后端语言（PHP / Java / .NET / Ruby / 老系统）免手写安全加密与流式代理，1 小时零摩擦接通** |
 | **`@fyraopen/fyraslam-sdk` / `fyraslam-sdk`** | TS & Python（零依赖） | 对接 `FyraSLAM`（`https://fyraslam.bimcc.com`）15 项空间计算能力（BIM 对齐、2DGS/3DGS 重建、全景漫游、AR 定位包）、作业幂等提交与 HMAC-SHA256 Webhook 验签 | 数字孪生、实景三维与工程空间计算业务 |
 | **`@fyraopen/harness-plugin-kit`** | Node CLI + 工具库 | `FyraHarness` / `FyraX-Desktop` 自包含 Cordis 插件包合规校验与 MCP 配置助手 | 开发桌面端深度插件 |
-| **`@fyraopen/doctor`（`fyra-doctor`）** | Node 20+ 零依赖 CLI | 一键校验 `fyra.app-manifest.v1`、探测 Harness `/healthz`/CORS/凭据拦截/SSE 零缓冲、验证 MCP `initialize`+`tools/list` 合规性、静态扫描源码明文密钥与通配符 Origin | 开发联调与上线前自动化合规验收 |
+| **`@fyraopen/doctor`（`fyra-doctor` `1.1.0`）** | Node 20+ 零依赖 CLI | 一键 **`check-app`**（未鉴权 API 401、iframe 嵌入头、`embed-exchange`、MCP 未鉴权 401）、校验 `fyra.app-manifest.v1`、探测 Harness `/healthz`/CORS/凭据拦截/SSE 零缓冲、验证 MCP 合规性、静态扫描源码明文密钥/硬编码端口/手写桥违规 | 开发联调与上线前自动化合规验收 |
 | **`examples/mfe-host-sandbox`** | 零依赖浏览器模拟器 | 无需部署 `FyraBase` 或 `FyraX-Web`，直接在本地浏览器套壳联调脱壳态、亮暗主题、30s `embed-ticket`、`fyra:mfe:navigate`、`set-dirty` 与双向日志 | 前端本地独立开发联调 |
 
 ### 3.8 开发人员最小可运行接入范式
 
-#### 范式 A：业务 Web 前端双态认证（`@fyraopen/auth-kit`）+ 免重载容器桥（`@fyraopen/fyrax-sdk/embed`）
+#### 范式 A：业务 Web 前端单一嵌入式控制器（`@fyraopen/auth-kit@1.2.0` 或 `@fyraopen/fyrax-sdk/embed@2.8.0`）
+
+> **严禁双桥反模式**：切勿在同一页面同时创建 `createFyraAuthKit` 与第二个独立的 `createFyraEmbedBridge`（会导致重复发送 `fyra:mfe:ready` 与双次消费 30s 一次性 `embed-ticket` 竞态）。`@fyraopen/auth-kit@1.2.0` 内部已收敛至 `createFyraEmbedAuthController`：需要完整双态 UI 直接使用 `createFyraAuthKit`，自定义无头接入直接使用 `createFyraEmbedAuthController`。
 
 ```ts
 import { createFyraAuthKit } from "@fyraopen/auth-kit";
-import { createFyraEmbedBridge } from "@fyraopen/fyrax-sdk/embed";
+import { FYRA_DESKTOP_APP_ORIGIN } from "@fyraopen/fyrax-sdk/embed";
 
-// 1. 零密码框双态认证：嵌入走 embed-ticket，独立域名走 OIDC PKCE
+// 零密码框双态认证：嵌入走单一 createFyraEmbedAuthController，独立域名走 OIDC PKCE
 export const authKit = createFyraAuthKit({
   baseUrl: "https://fyrax.bimcc.com",
   clientId: "erp-web",
   redirectUri: `${window.location.origin}/auth/callback`,
-  allowedHostOrigins: ["https://fyrax.bimcc.com", "https://fyra.bimcc.com:8444"],
-  async exchangeEmbedTicket(ticket) {
+  allowedHostOrigins: ["https://fyrax.bimcc.com", FYRA_DESKTOP_APP_ORIGIN],
+  async exchangeEmbedTicket(ticket, ctx) {
     // 票据交由业务后端原子验票，严禁前端持有 client_secret
     const res = await fetch("/api/auth/embed-exchange", {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ticket }),
+      body: JSON.stringify({ ticket, workspaceId: ctx?.workspaceId }),
     });
-    if (!res.ok) throw new Error("Embed ticket exchange failed");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
   },
   async fetchSession() {
-    const res = await fetch("/api/auth/me");
+    const res = await fetch("/api/auth/me", { credentials: "include" });
     return res.ok ? await res.json() : null;
   },
-});
-
-// 2. 统一 fyra.mfe.v1 容器桥：主题联动 + 同源免重载模块导航
-export const embedBridge = createFyraEmbedBridge({
-  allowedHostOrigins: ["https://fyrax.bimcc.com", "https://fyra.bimcc.com:8444"],
   onThemeChange(theme) {
     document.documentElement.dataset.theme = theme;
   },
   onNavigate(payload) {
-    // 响应宿主左侧菜单点击，在 SPA 内部零重载切换子路由
+    // 复用同一条 fyra.mfe.v1 容器桥：响应宿主菜单点击，在 SPA 内部零重载切换子路由
     router.push(payload.route);
     return { ok: true };
   },
+  onSessionLogout() {
+    // 宿主广播全局登出：清理局部缓存并刷新
+    window.location.reload();
+  },
 });
+
+await authKit.init();
 ```
 
 #### 范式 B：Go 后端验签、验票、二级模块同步与幂等铃铛通知
@@ -540,8 +543,8 @@ _, err = client.PushNotification(ctx, fyraxbase.PushNotificationInput{
   "appId": "com.example.nebula.erp.lite",
   "brandName": "星云项目管控 PC 轻量版",
   "version": "1.0.0",
-  "startUrl": "https://fyra.bimcc.com:8444/?app=nebula-erp&singleAppMode=1",
-  "fyraxbaseOrigin": "https://fyra.bimcc.com:8444",
+  "startUrl": "https://fyrax.bimcc.com/?app=nebula-erp&singleAppMode=1",
+  "fyraxbaseOrigin": "https://fyrax.bimcc.com",
   "harnessServerUrl": "https://fyra.bimcc.com:8451/api/dsh/v1",
   "allowedOrigins": ["https://*.bimcc.*"],
   "deepLinkScheme": "nebula-erp",
@@ -560,7 +563,7 @@ npx fyrax-desktop-lite validate --config ./my-erp-desktop/fyrax-desktop.config.j
 
 | 业务应用画像 | 推荐控制面接入 | 推荐 UI / 壳层档位 | 推荐 SDK / 工具组合 | 适应性说明与核心优势 |
 | :--- | :--- | :---: | :--- | :--- |
-| **自研核心业务系统（双态运行）** | `manifest_oidc` + `fyra.app-manifest.v1` | **L2**（自动脱壳） | `@fyraopen/auth-kit` + `@fyrax/web-shell-vue` + `@fyraopen/ai-chat-vue` + Go/TS SDK | 独立域名自带完整顶栏/侧栏/AI；嵌入门户自动脱壳防套娃，开发只画核心业务画布 |
+| **自研核心业务系统（双态运行）** | `manifest_oidc` + `fyra.app-manifest.v1` | **L2**（自动脱壳） | `@fyraopen/auth-kit` + `@fyraopen/fyrax-sdk`（`./embed` + `./server`）+ `@fyraopen/theme-tokens` + `@fyraopen/ai-chat-vue` + Go/TS SDK | 独立域名自带完整认证/导航/AI；嵌入门户自动脱壳防套娃，开发只画核心业务画布 |
 | **私有化单品 / 客户白标交付** | `manifest_oidc` + `fyra.portal-manifest.v1` | **L3**（整壳配置） | `FyraX-Web`（`singleAppMode`）+ `@fyraopen/idp-login-ui` + `@fyraopen/desktop-shell` | 零源码改造，换配置即出 Web + PC 轻壳双端白标产品；支持纯内网离线部署 |
 | **已有独立 UI 的外部系统（React/Angular/老系统）** | `oidc_only` + 扩展协议 | **L1 / L1.5** | `@fyraopen/auth-kit/core`（或 `/elements`）+ `@fyraopen/fyrax-sdk/embed` + `@fyraopen/theme-tokens` + `<fyra-ai-chat>` | 不推翻原有前端框架；用 Shadow DOM 与 CSS 变量零冲突融入视觉和工作台导航 |
 | **传统 Java / PHP / .NET 后端系统** | `oidc_only` 或独立 AI 模式 | L1 / L1.5 | `sdks/connector-sidecar`（或 `sdks/php` / Spring Security）+ `<fyra-ai-chat>` | 免手写 HMAC 签名、JWKS 缓存与零缓冲 SSE 反代，接入周期从数周缩短至数小时 |
@@ -661,7 +664,7 @@ flowchart TB
 
 | 对比维度 | FyraHarness Server Mode（云端无头服务端） | FyraHarness Local（`FyraX-Desktop` 客户端模式） |
 | :--- | :--- | :--- |
-| **运行载体与部署** | 纯 Node 24 ESM 无头服务（`products/fyrax/server-mode/dsh-server-gateway.mjs`），容器/服务器集中部署（`:8451` 或 `:8787`） | 内嵌在 Electron 桌面客户端中的本地 `dsh-desktop-host` 子进程，随客户端安装在员工电脑 |
+| **运行载体与部署** | 纯 Node 24 ESM 无头服务（`products/fyrax/server-mode/dsh-server-gateway.mjs`，250 KiB 独立包或容器，统一端口 `:8451`） | 内嵌在 Electron 桌面客户端中的本地 `dsh-desktop-host` 子进程，随客户端安装在员工电脑 |
 | **服务对象** | `FyraX-Web`、`FyraX-Desktop-Lite`、`FyraX-Mobile` 及**任意外部 Web/ERP/OA 业务系统** | 需要本地重算力、本机文件与桌面多应用协同的 **`FyraX-Desktop`** 终端用户 |
 | **宿主机工具权限** | **严格受限（零宿主机风险）**：Track 2 禁用全部 27 项宿主机 Shell、本地文件系统、PTC 代码执行与插件安装 | **本地优先全能力**：可在本机审批护栏下操作本机文件、本地终端/Python、CAD/BIM 转换、SSH 远程主机与本机 MCP |
 | **业务页面与系统联动** | 服务端注入 `workspace_context` / `scope_context` + **Streamable HTTP MCP** + **前端 `client_tools` 双向回路** | 除 MCP 外，独享内嵌 `WebContentsView` 的 **Page Bridge**（优先识别 `data-fyra-field/action/label` 读取和辅助填单，严拒密码/Cookie）与 **本地 Cordis 插件** |
@@ -714,17 +717,19 @@ export HARNESS_LLM_API_KEY=""                      # 无鉴权本地 Ollama/vLLM
 export HARNESS_LLM_MODEL="deepseek-chat"
 
 # 适配器 3：存储、CORS、MCP 白名单与 OBO 断言密钥
-export DSH_SESSION_STORAGE=sqlite
+export FYRAHARNESS_SESSION_STORAGE=sqlite
+export FYRAHARNESS_SESSION_DIR="/var/lib/fyraharness/sessions"
+export FYRAHARNESS_SQLITE_FILE="/var/lib/fyraharness/sessions.sqlite"
 export HARNESS_ALLOWED_CORS_ORIGINS="https://erp.customer.internal"
 export HARNESS_ALLOWED_MCP_ENDPOINTS="http://127.0.0.1:9100/mcp"
 export HARNESS_MCP_ASSERTION_SECRET="<至少16位高熵随机密钥>"
-export HOST=127.0.0.1
-export PORT=8787
+export FYRAHARNESS_HOST=127.0.0.1
+export FYRAHARNESS_PORT=8451
 
 node products/fyrax/server-mode/dsh-server-gateway.mjs
 ```
 
-启动后访问 `GET http://127.0.0.1:8787/api/dsh/v1/healthz`，看到 `"standalone_ready": true` 即表示独立三适配器模式就绪（健康接口严禁回显任何密钥）。
+启动后访问 `GET http://127.0.0.1:8451/api/dsh/v1/healthz`，看到 `"standalone_ready": true` 即表示独立三适配器模式就绪（健康接口严禁回显任何密钥）。
 
 #### 第 2 步：客户后端接入（两种路线：自签 BFF 或零编码 `Connector Sidecar`）
 
@@ -743,7 +748,7 @@ node products/fyrax/server-mode/dsh-server-gateway.mjs
 <script src="/assets/fyra-ai-chat-widget.iife.js"></script>
 <fyra-ai-chat
   id="erp-ai"
-  base-url="/api/ai"
+  api-base="/api/ai"
   mode="drawer"
   show-trigger="true"
   allow-archive="true"
@@ -761,15 +766,19 @@ node products/fyrax/server-mode/dsh-server-gateway.mjs
 
 #### 第 4 步：一键发现业务 MCP 工具并校验行级 OBO 身份
 
-业务后端只需暴露标准 **Streamable HTTP MCP Server**，并向网关发起自动发现：
+业务后端只需暴露标准 **Streamable HTTP MCP Server**（可参考 [`examples/mcp-server-minimal/server.mjs`](../examples/mcp-server-minimal/server.mjs)），并通过本机 Connector Sidecar `:8790`（或带 HMAC v2 签名的 BFF）向网关发起自动发现：
 
 ```bash
-curl -X POST http://127.0.0.1:8787/api/dsh/v1/tools/discover-mcp \
+# 经由 Connector Sidecar (:8790) 自动签发 HMAC v2 调用 discover-mcp（避免直接无签名请求 :8451 返回 401）
+curl -X POST http://127.0.0.1:8790/api/dsh/v1/tools/discover-mcp \
   -H "Content-Type: application/json" \
+  -H "X-Sidecar-Actor: admin" \
+  -H "X-Sidecar-Tenant: default" \
+  -H "X-Sidecar-Roles: tenant_admin" \
   -d '{"appId": "acme-erp", "mcpEndpoint": "http://127.0.0.1:9100/mcp"}'
 ```
 
-当模型决定调用工具时，`FyraHarness` 自动执行 Function Calling 循环，并在请求头携带 60 秒短期签名的 `X-Fyra-MCP-Assertion`。业务 MCP 服务端使用 Go/PHP/Python SDK 的 `VerifyMcpAssertion` 验签，提取权威 `actor_id` / `tenant_id` / `roles`，**100% 复用业务系统原有的行级 RBAC 查询数据**；涉及修改数据时仅返回只读提案，由前端人工二次确认后调用业务受控写接口落库。
+当模型决定调用工具时，`FyraHarness` 自动执行 Function Calling 循环，并在请求头携带 60 秒短期签名的 `X-Fyra-MCP-Assertion`。业务 MCP 服务端使用 Node (`@fyraopen/fyrax-sdk/server` `verifyMcpAssertion`)、Go、PHP 或 Python SDK 强制 fail-closed 验签（无签名头或验签失败一律返回 HTTP `401`），提取权威 `actor_id` / `tenant_id` / `roles`，**100% 复用业务系统原有的行级 RBAC 查询数据**；涉及修改数据时仅返回只读提案，由前端人工二次确认后调用业务受控写接口落库。
 
 ### 4.7 三种业务联动方式对比：MCP Server vs `client_tools` vs 桌面 Page Bridge
 
@@ -818,24 +827,32 @@ curl -X POST http://127.0.0.1:8787/api/dsh/v1/tools/discover-mcp \
 在任何业务系统提交联调或上线前，直接运行公开诊断工具 `@fyraopen/doctor`（`fyra-doctor`）执行自动化门禁检查：
 
 ```bash
-# 1. 校验声明式接入清单 fyra.app-manifest.v1
+# 1. 应用全栈 fail-closed 合规诊断（未鉴权 API 401、iframe 嵌入头、embed-exchange、MCP 未鉴权 401）
+fyra-doctor check-app \
+  --url https://erp.example.com \
+  --api-path /api/orders \
+  --embed-exchange /api/auth/embed-exchange \
+  --mcp-url http://127.0.0.1:9100/mcp \
+  --host-origin https://fyrax.bimcc.com
+
+# 2. 校验声明式接入清单 fyra.app-manifest.v1
 fyra-doctor manifest ./fyra-app.manifest.json
 
-# 2. 探测 FyraHarness Server Mode / Trusted-BFF（健康、CORS、凭据拦截、SSE 零缓冲）
+# 3. 探测 FyraHarness Server Mode / Trusted-BFF（健康、CORS、凭据拦截、SSE 零缓冲）
 fyra-doctor harness \
-  --url http://127.0.0.1:8787 \
+  --url http://127.0.0.1:8451 \
   --origin https://erp.example.com \
   --bff-secret "$HARNESS_BFF_HMAC_SECRET" \
   --actor doctor --tenant default --key-id k1
 
-# 3. 探测业务 Streamable HTTP MCP 服务端（initialize、tools/list 与 canApply=false 合规性）
+# 4. 探测业务 Streamable HTTP MCP 服务端（未鉴权 401、initialize、tools/list 与 canApply=false 合规性）
 fyra-doctor mcp --url http://127.0.0.1:9100/mcp
 
-# 4. 静态扫描前端与仓库零密钥、零 targetOrigin: "*" 违规项
+# 5. 静态扫描前端与仓库零密钥、零 targetOrigin: "*"、零硬编码回环/旧端口与手写桥违规项
 fyra-doctor scan ./src
 
-# 5. 一键输出完整验收报告（支持 --json 接入 CI 门禁）
-fyra-doctor all --manifest ./fyra-app.manifest.json --harness-url http://127.0.0.1:8787 --mcp-url http://127.0.0.1:9100/mcp --scan-dir ./src
+# 6. 一键输出完整验收报告（支持 --json 接入 CI 门禁）
+fyra-doctor all --manifest ./fyra-app.manifest.json --harness-url http://127.0.0.1:8451 --mcp-url http://127.0.0.1:9100/mcp --scan-dir ./src
 ```
 
 此外，前端团队可直接打开公开仓中的零依赖宿主模拟器 `examples/mfe-host-sandbox/index.html`，在不部署 `FyraBase` 与 `FyraX-Web` 的情况下本地完成脱壳态、主题同步、`embed-ticket` 握手、`fyra:mfe:navigate` 与 `set-dirty` 离开拦截的端到端联调。

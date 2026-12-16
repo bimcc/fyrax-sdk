@@ -125,6 +125,24 @@ const SCAN_RULES = [
     message: 'Forbidden postMessage(..., "*") wildcard targetOrigin detected',
     regex: /\.postMessage\s*\([^)\r\n]*,\s*["']\*["']\s*\)/g,
   },
+  {
+    code: "config.hardcoded_loopback_port",
+    severity: "error",
+    message: "Hardcoded loopback port (127.0.0.1:4173 / :18090 / :8080) detected; read from environment config instead",
+    regex: /\b127\.0\.0\.1:(?:4173|18090|8080)\b/g,
+  },
+  {
+    code: "config.legacy_fyra_port",
+    severity: "error",
+    message: "Legacy Fyra port (:8444-:8447) detected; migrate to clean HTTPS 443 subdomain (e.g. https://fyrax.bimcc.com)",
+    regex: /(?:https?:\/\/[A-Za-z0-9.-]+|localhost|127\.0\.0\.1):(?:8444|8445|8446|8447)\b/g,
+  },
+  {
+    code: "security.local_owner_fallback",
+    severity: "error",
+    message: 'Production fail-open "local-owner" fallback identity detected; enforce fail-closed HTTP 401 auth',
+    regex: /\blocal-owner\b/g,
+  },
 ];
 
 function makeCheck(id, status, message, details = undefined) {
@@ -1034,13 +1052,15 @@ export async function probeHarness(options) {
 }
 
 /**
- * Probe a Streamable HTTP MCP JSON-RPC 2.0 server for initialize, tools/list, schema, and read-only compliance.
- * @param {{ url: string, headers?: Record<string, string>, timeoutMs?: number }} options
+ * Probe a Streamable HTTP MCP JSON-RPC 2.0 server for fail-closed unauth rejection,
+ * initialize, tools/list, schema, and read-only governance compliance.
+ * @param {{ url: string, headers?: Record<string, string>, allowUnauthenticated?: boolean, timeoutMs?: number }} options
  */
 export async function probeMcp(options) {
   const endpoint = String(options?.url || "").trim();
   const timeoutMs = Number(options?.timeoutMs) > 0 ? Number(options.timeoutMs) : 8000;
   const extraHeaders = isPlainObject(options?.headers) ? { ...options.headers } : {};
+  const allowUnauthenticated = Boolean(options?.allowUnauthenticated);
   const checks = [];
 
   if (!isValidHttpUrl(endpoint)) {
@@ -1048,17 +1068,31 @@ export async function probeMcp(options) {
     return summarizeChecks("mcp", endpoint, checks);
   }
 
-  async function callRpc(id, method, params) {
+  const hasAuthHeader = Object.keys(extraHeaders).some((k) => {
+    const lower = k.toLowerCase();
+    return lower === "x-fyra-mcp-assertion" || lower === "authorization" || lower === "cookie";
+  });
+
+  async function callRpc(id, method, params, includeExtraHeaders = true) {
+    const reqHeaders = {
+      Connection: "close",
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    };
+    if (includeExtraHeaders) {
+      Object.assign(reqHeaders, extraHeaders);
+    } else {
+      for (const [k, v] of Object.entries(extraHeaders)) {
+        const lower = k.toLowerCase();
+        if (lower === "x-fyra-mcp-assertion" || lower === "authorization" || lower === "cookie") continue;
+        reqHeaders[k] = v;
+      }
+    }
     const { res } = await fetchWithTimeout(
       endpoint,
       {
         method: "POST",
-        headers: {
-          Connection: "close",
-          "Content-Type": "application/json",
-          Accept: "application/json, text/event-stream",
-          ...extraHeaders,
-        },
+        headers: reqHeaders,
         body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
       },
       timeoutMs
@@ -1073,12 +1107,52 @@ export async function probeMcp(options) {
     return { status: res.status, raw, parsed };
   }
 
+  // 0. Fail-closed unauthenticated probe (WITHOUT X-Fyra-MCP-Assertion)
+  let unauthRejected = false;
+  try {
+    const unauthList = await callRpc(9001, "tools/list", {}, false);
+    const rejectedByHttp = unauthList.status === 401 || unauthList.status === 403;
+    const rejectedByRpc = unauthList.status === 200 && unauthList.parsed?.error?.code === -32001;
+    if (rejectedByHttp || rejectedByRpc) {
+      unauthRejected = true;
+      checks.push(
+        makeCheck(
+          "mcp.unauth_rejection",
+          "pass",
+          rejectedByHttp
+            ? `Unauthenticated MCP tools/list rejected fail-closed with HTTP ${unauthList.status}.`
+            : "Unauthenticated MCP tools/list rejected fail-closed with JSON-RPC -32001 (missing_mcp_assertion)."
+        )
+      );
+    } else if (unauthList.status === 200 && !unauthList.parsed?.error) {
+      checks.push(
+        makeCheck(
+          "mcp.unauth_rejection",
+          allowUnauthenticated ? "warn" : "fail",
+          "P0 FAIL: Unauthenticated MCP tools/list returned HTTP 200 without X-Fyra-MCP-Assertion; enforce fail-closed 401/403 or JSON-RPC -32001."
+        )
+      );
+    } else {
+      checks.push(
+        makeCheck(
+          "mcp.unauth_rejection",
+          "warn",
+          `Unauthenticated MCP tools/list returned unexpected HTTP ${unauthList.status} (expected 401/403 or JSON-RPC -32001).`
+        )
+      );
+    }
+  } catch (err) {
+    checks.push(
+      makeCheck("mcp.unauth_rejection", "fail", `Unauthenticated MCP probe failed: ${err instanceof Error ? err.message : String(err)}`)
+    );
+  }
+
   // 1. initialize
   try {
     const initRes = await callRpc(1, "initialize", {
       protocolVersion: "2025-03-26",
       capabilities: {},
-      clientInfo: { name: "fyra-doctor", version: "1.0.0" },
+      clientInfo: { name: "fyra-doctor", version: "1.1.0" },
     });
     const result = initRes.parsed?.result;
     if (
@@ -1093,6 +1167,14 @@ export async function probeMcp(options) {
           "mcp.initialize",
           "pass",
           `MCP initialize succeeded (${result.serverInfo.name || "unknown"}@${result.serverInfo.version || "?"}, protocol ${result.protocolVersion}).`
+        )
+      );
+    } else if (!hasAuthHeader && (initRes.status === 401 || initRes.status === 403)) {
+      checks.push(
+        makeCheck(
+          "mcp.initialize",
+          "pass",
+          `PASS (auth_enforced): MCP initialize enforced HTTP ${initRes.status}. Supply -H "X-Fyra-MCP-Assertion: ..." to inspect serverInfo.`
         )
       );
     } else {
@@ -1110,69 +1192,79 @@ export async function probeMcp(options) {
 
   // 2. tools/list + schema & read-only governance check
   try {
-    const listRes = await callRpc(2, "tools/list", {});
-    const tools = listRes.parsed?.result?.tools;
-    if (listRes.status !== 200 || listRes.parsed?.jsonrpc !== "2.0" || listRes.parsed?.error || !Array.isArray(tools)) {
+    if (!hasAuthHeader && unauthRejected) {
       checks.push(
-        makeCheck("mcp.tools_list", "fail", `MCP tools/list failed (HTTP ${listRes.status}): ${listRes.raw.slice(0, 240)}`)
+        makeCheck(
+          "mcp.tools_list",
+          "pass",
+          'PASS (auth_enforced): tools/list enforced X-Fyra-MCP-Assertion. Supply -H "X-Fyra-MCP-Assertion: ..." to inspect tool schemas & annotations.'
+        )
       );
     } else {
-      checks.push(makeCheck("mcp.tools_list", "pass", `MCP tools/list returned ${tools.length} tool(s).`));
-      let schemaOk = true;
-      let readonlyOk = true;
-      let missingHintCount = 0;
-
-      for (const tool of tools) {
-        const name = typeof tool?.name === "string" ? tool.name.trim() : "";
-        if (!name) {
-          checks.push(makeCheck("mcp.tool_schema", "fail", "Found MCP tool entry with missing/empty name."));
-          schemaOk = false;
-          continue;
-        }
-        const schema = tool.inputSchema;
-        if (!isPlainObject(schema) || schema.type !== "object") {
-          checks.push(
-            makeCheck(`mcp.tool_schema.${name}`, "fail", `Tool "${name}" inputSchema must be a JSON Schema object with type: "object".`)
-          );
-          schemaOk = false;
-        }
-        const annotations = isPlainObject(tool.annotations) ? tool.annotations : {};
-        if (annotations.destructiveHint === true || annotations.canApply === true || tool.canApply === true) {
-          checks.push(
-            makeCheck(
-              `mcp.tool_readonly.${name}`,
-              "fail",
-              `Tool "${name}" violates read-only/sandbox governance (destructiveHint=true or canApply=true).`
-            )
-          );
-          readonlyOk = false;
-        } else if (annotations.readOnlyHint === false && annotations.canApply !== false) {
-          checks.push(
-            makeCheck(
-              `mcp.tool_readonly.${name}`,
-              "fail",
-              `Tool "${name}" sets readOnlyHint=false without enforcing canApply=false.`
-            )
-          );
-          readonlyOk = false;
-        } else if (annotations.readOnlyHint === undefined && annotations.canApply === undefined) {
-          missingHintCount += 1;
-        }
-      }
-
-      if (schemaOk) {
-        checks.push(makeCheck("mcp.tool_schema", "pass", `All ${tools.length} tool inputSchema definitions use type: "object".`));
-      }
-      if (readonlyOk && missingHintCount === 0) {
-        checks.push(makeCheck("mcp.tool_readonly", "pass", "All tools satisfy read-only / canApply: false governance constraints."));
-      } else if (readonlyOk && missingHintCount > 0) {
+      const listRes = await callRpc(2, "tools/list", {});
+      const tools = listRes.parsed?.result?.tools;
+      if (listRes.status !== 200 || listRes.parsed?.jsonrpc !== "2.0" || listRes.parsed?.error || !Array.isArray(tools)) {
         checks.push(
-          makeCheck(
-            "mcp.tool_readonly",
-            "warn",
-            `${missingHintCount} tool(s) omit explicit annotations.readOnlyHint/canApply; add annotations for strict governance.`
-          )
+          makeCheck("mcp.tools_list", "fail", `MCP tools/list failed (HTTP ${listRes.status}): ${listRes.raw.slice(0, 240)}`)
         );
+      } else {
+        checks.push(makeCheck("mcp.tools_list", "pass", `MCP tools/list returned ${tools.length} tool(s).`));
+        let schemaOk = true;
+        let readonlyOk = true;
+        let missingHintCount = 0;
+
+        for (const tool of tools) {
+          const name = typeof tool?.name === "string" ? tool.name.trim() : "";
+          if (!name) {
+            checks.push(makeCheck("mcp.tool_schema", "fail", "Found MCP tool entry with missing/empty name."));
+            schemaOk = false;
+            continue;
+          }
+          const schema = tool.inputSchema;
+          if (!isPlainObject(schema) || schema.type !== "object") {
+            checks.push(
+              makeCheck(`mcp.tool_schema.${name}`, "fail", `Tool "${name}" inputSchema must be a JSON Schema object with type: "object".`)
+            );
+            schemaOk = false;
+          }
+          const annotations = isPlainObject(tool.annotations) ? tool.annotations : {};
+          if (annotations.destructiveHint === true || annotations.canApply === true || tool.canApply === true) {
+            checks.push(
+              makeCheck(
+                `mcp.tool_readonly.${name}`,
+                "fail",
+                `Tool "${name}" violates read-only/sandbox governance (destructiveHint=true or canApply=true).`
+              )
+            );
+            readonlyOk = false;
+          } else if (annotations.readOnlyHint === false && annotations.canApply !== false) {
+            checks.push(
+              makeCheck(
+                `mcp.tool_readonly.${name}`,
+                "fail",
+                `Tool "${name}" sets readOnlyHint=false without enforcing canApply=false.`
+              )
+            );
+            readonlyOk = false;
+          } else if (annotations.readOnlyHint === undefined && annotations.canApply === undefined) {
+            missingHintCount += 1;
+          }
+        }
+
+        if (schemaOk) {
+          checks.push(makeCheck("mcp.tool_schema", "pass", `All ${tools.length} tool inputSchema definitions use type: "object".`));
+        }
+        if (readonlyOk && missingHintCount === 0) {
+          checks.push(makeCheck("mcp.tool_readonly", "pass", "All tools satisfy read-only / canApply: false governance constraints."));
+        } else if (readonlyOk && missingHintCount > 0) {
+          checks.push(
+            makeCheck(
+              "mcp.tool_readonly",
+              "warn",
+              `${missingHintCount} tool(s) omit explicit annotations.readOnlyHint/canApply; add annotations for strict governance.`
+            )
+          );
+        }
       }
     }
   } catch (err) {
@@ -1180,6 +1272,448 @@ export async function probeMcp(options) {
   }
 
   return summarizeChecks("mcp", endpoint, checks);
+}
+
+function parseCspFrameAncestors(cspHeader) {
+  if (!cspHeader || typeof cspHeader !== "string") return null;
+  for (const directive of cspHeader.split(";")) {
+    const trimmed = directive.trim();
+    if (!trimmed) continue;
+    const tokens = trimmed.split(/\s+/);
+    if (tokens[0]?.toLowerCase() === "frame-ancestors") {
+      return tokens.slice(1);
+    }
+  }
+  return null;
+}
+
+function cspSourceMatchesOrigin(source, hostOrigin, appOrigin) {
+  const token = String(source || "").trim();
+  if (!token) return false;
+  const lower = token.toLowerCase();
+  if (lower === "'none'") return false;
+  if (lower === "*") return true;
+  if (lower === "'self'") return hostOrigin === appOrigin;
+  let parsedHost;
+  try {
+    parsedHost = new URL(hostOrigin);
+  } catch {
+    return false;
+  }
+  if (lower === "https:" || lower === "http:") {
+    return parsedHost.protocol === lower;
+  }
+  if (token.startsWith("http://") || token.startsWith("https://")) {
+    const wildcardMatch = token.match(/^(https?):\/\/\*\.([^/:]+)(?::(\d+))?$/i);
+    if (wildcardMatch) {
+      const [, scheme, suffix, port] = wildcardMatch;
+      if (parsedHost.protocol !== `${scheme.toLowerCase()}:`) return false;
+      if (port && parsedHost.port !== port) return false;
+      return parsedHost.hostname.toLowerCase().endsWith(`.${suffix.toLowerCase()}`);
+    }
+    try {
+      return new URL(token).origin === hostOrigin;
+    } catch {
+      return false;
+    }
+  }
+  if (token.startsWith("*.")) {
+    const suffix = token.slice(2).toLowerCase();
+    return parsedHost.hostname.toLowerCase().endsWith(`.${suffix}`);
+  }
+  return parsedHost.host.toLowerCase() === lower || parsedHost.hostname.toLowerCase() === lower;
+}
+
+function getSetCookieHeaders(headers) {
+  if (typeof headers.getSetCookie === "function") {
+    return headers.getSetCookie().filter(Boolean);
+  }
+  const single = headers.get("set-cookie");
+  return single ? [single] : [];
+}
+
+/**
+ * Live compliance probe for a Fyra-integrated business application (`fyra-doctor check-app`).
+ * Verifies:
+ * 1. Fail-closed auth on protected API path(s) (P0 FAIL on HTTP 200 without credentials),
+ * 2. Iframe embeddability (`X-Frame-Options` & `CSP frame-ancestors` vs `--host-origin`),
+ * 3. Embed-exchange fail-closed behavior (`POST /api/auth/embed-exchange` with bogus ticket -> 400/401/403),
+ * 4. Optional MCP endpoint unauthenticated rejection (P0 FAIL if HTTP 200 without `X-Fyra-MCP-Assertion`).
+ * @param {{
+ *   url: string,
+ *   apiPaths?: string | string[],
+ *   embedExchange?: string,
+ *   mcpUrl?: string,
+ *   hostOrigin?: string,
+ *   headers?: Record<string, string>,
+ *   timeoutMs?: number
+ * }} options
+ */
+export async function checkApp(options) {
+  const rawUrl = String(options?.url || "").trim().replace(/\/+$/, "");
+  const timeoutMs = Number(options?.timeoutMs) > 0 ? Number(options.timeoutMs) : 8000;
+  const extraHeaders = isPlainObject(options?.headers) ? { ...options.headers } : {};
+  const checks = [];
+
+  if (!isValidHttpUrl(rawUrl)) {
+    checks.push(makeCheck("app.url", "fail", `Invalid app URL: ${JSON.stringify(rawUrl)}`));
+    return summarizeChecks("check-app", rawUrl, checks);
+  }
+
+  const appOrigin = new URL(rawUrl).origin;
+  const isAppHttps = appOrigin.startsWith("https://");
+  const rawHostOrigin = String(options?.hostOrigin || "").trim();
+  const hostOrigin = rawHostOrigin && isValidOrigin(rawHostOrigin) ? new URL(rawHostOrigin).origin : "";
+  if (rawHostOrigin && !hostOrigin) {
+    checks.push(makeCheck("app.host_origin", "fail", `Invalid --host-origin value: ${JSON.stringify(rawHostOrigin)}`));
+    return summarizeChecks("check-app", rawUrl, checks);
+  }
+
+  const explicitApiPaths = Array.isArray(options?.apiPaths)
+    ? options.apiPaths.flatMap((p) => String(p || "").split(",")).map((p) => p.trim()).filter(Boolean)
+    : typeof options?.apiPaths === "string" && options.apiPaths.trim()
+      ? options.apiPaths.split(",").map((p) => p.trim()).filter(Boolean)
+      : [];
+  const apiPathsToCheck = explicitApiPaths.length > 0 ? explicitApiPaths : ["/api/me"];
+
+  // Check 1: Fail-Closed Auth on protected API paths (zero credentials)
+  for (const rawPath of apiPathsToCheck) {
+    const targetUrl = isValidHttpUrl(rawPath)
+      ? rawPath
+      : `${rawUrl}${rawPath.startsWith("/") ? rawPath : `/${rawPath}`}`;
+    const checkId = apiPathsToCheck.length === 1 ? "app.auth.fail_closed" : `app.auth.fail_closed.${rawPath}`;
+    try {
+      const cleanHeaders = {};
+      for (const [k, v] of Object.entries(extraHeaders)) {
+        const lower = k.toLowerCase();
+        if (lower === "authorization" || lower === "cookie" || lower === "x-fyra-embed-session") continue;
+        cleanHeaders[k] = v;
+      }
+      const { res } = await fetchWithTimeout(targetUrl, { method: "GET", headers: cleanHeaders }, timeoutMs);
+      await res.body?.cancel?.().catch(() => {});
+      if (res.status === 200) {
+        checks.push(
+          makeCheck(
+            checkId,
+            "fail",
+            `P0 FAIL: Unauthenticated GET ${rawPath} returned HTTP 200 (anonymous/fail-open bypass detected); expected HTTP 401/403.`
+          )
+        );
+      } else if (res.status === 401 || res.status === 403) {
+        checks.push(
+          makeCheck(checkId, "pass", `Unauthenticated GET ${rawPath} failed closed with HTTP ${res.status}.`)
+        );
+      } else if (res.status === 404 && explicitApiPaths.length === 0) {
+        checks.push(
+          makeCheck(
+            checkId,
+            "warn",
+            `Default protected API probe GET ${rawPath} returned HTTP 404; pass --api-path /api/... to target a protected route.`
+          )
+        );
+      } else {
+        checks.push(
+          makeCheck(
+            checkId,
+            "fail",
+            `Unauthenticated GET ${rawPath} returned unexpected HTTP ${res.status} (expected 401 or 403).`
+          )
+        );
+      }
+    } catch (err) {
+      checks.push(
+        makeCheck(checkId, "fail", `Protected API probe GET ${rawPath} failed: ${err instanceof Error ? err.message : String(err)}`)
+      );
+    }
+  }
+
+  // Check 2: Iframe Embeddability (X-Frame-Options & CSP frame-ancestors)
+  try {
+    const { res } = await fetchWithTimeout(
+      rawUrl,
+      { method: "GET", headers: { Accept: "text/html,*/*", ...extraHeaders } },
+      timeoutMs
+    );
+    await res.body?.cancel?.().catch(() => {});
+
+    const xfo = (res.headers.get("x-frame-options") || "").trim().toUpperCase();
+    const csp = (res.headers.get("content-security-policy") || "").trim();
+    const frameAncestors = parseCspFrameAncestors(csp);
+    const isCrossOriginHost = Boolean(hostOrigin && hostOrigin !== appOrigin);
+
+    if (xfo === "DENY") {
+      checks.push(
+        makeCheck(
+          "app.embed.x_frame_options",
+          "fail",
+          "X-Frame-Options: DENY blocks iframe embedding inside FyraX-Web / FyraX-Desktop."
+        )
+      );
+    } else if (xfo === "SAMEORIGIN") {
+      if (isCrossOriginHost) {
+        checks.push(
+          makeCheck(
+            "app.embed.x_frame_options",
+            "fail",
+            `X-Frame-Options: SAMEORIGIN blocks cross-origin Fyra host "${hostOrigin}". Remove X-Frame-Options and configure CSP frame-ancestors.`
+          )
+        );
+      } else if (!hostOrigin) {
+        checks.push(
+          makeCheck(
+            "app.embed.x_frame_options",
+            "fail",
+            "X-Frame-Options: SAMEORIGIN blocks cross-origin Fyra hosts. Remove X-Frame-Options and allow trusted hosts via CSP frame-ancestors."
+          )
+        );
+      } else {
+        checks.push(
+          makeCheck(
+            "app.embed.x_frame_options",
+            "pass",
+            `X-Frame-Options: SAMEORIGIN allows same-origin host "${hostOrigin}".`
+          )
+        );
+      }
+    } else {
+      checks.push(
+        makeCheck(
+          "app.embed.x_frame_options",
+          "pass",
+          `X-Frame-Options does not block iframe embedding (${xfo || "<omitted>"}).`
+        )
+      );
+    }
+
+    if (frameAncestors) {
+      const hasNone = frameAncestors.some((t) => t.toLowerCase() === "'none'");
+      if (hasNone) {
+        checks.push(
+          makeCheck(
+            "app.embed.csp_frame_ancestors",
+            "fail",
+            "CSP frame-ancestors 'none' blocks all iframe embedding."
+          )
+        );
+      } else if (hostOrigin) {
+        const matched = frameAncestors.some((src) => cspSourceMatchesOrigin(src, hostOrigin, appOrigin));
+        if (matched) {
+          checks.push(
+            makeCheck(
+              "app.embed.csp_frame_ancestors",
+              "pass",
+              `CSP frame-ancestors allows host origin "${hostOrigin}" (${frameAncestors.join(" ")}).`
+            )
+          );
+        } else {
+          checks.push(
+            makeCheck(
+              "app.embed.csp_frame_ancestors",
+              "fail",
+              `CSP frame-ancestors (${frameAncestors.join(" ")}) blocks --host-origin "${hostOrigin}".`
+            )
+          );
+        }
+      } else if (frameAncestors.length === 1 && frameAncestors[0].toLowerCase() === "'self'") {
+        checks.push(
+          makeCheck(
+            "app.embed.csp_frame_ancestors",
+            "warn",
+            "CSP frame-ancestors 'self' only permits same-origin embedding; add your Fyra host origin(s) for cross-origin embed."
+          )
+        );
+      } else {
+        checks.push(
+          makeCheck(
+            "app.embed.csp_frame_ancestors",
+            "pass",
+            `CSP frame-ancestors configured (${frameAncestors.join(" ")}).`
+          )
+        );
+      }
+    } else {
+      checks.push(
+        makeCheck(
+          "app.embed.csp_frame_ancestors",
+          "warn",
+          "CSP frame-ancestors header is absent; set explicit Content-Security-Policy: frame-ancestors 'self' https://fyrax.bimcc.com."
+        )
+      );
+    }
+  } catch (err) {
+    checks.push(
+      makeCheck("app.embed.headers", "fail", `GET ${rawUrl} failed while inspecting iframe headers: ${err instanceof Error ? err.message : String(err)}`)
+    );
+  }
+
+  // Check 3: Embed-Exchange Fail-Closed
+  const rawExchange = String(options?.embedExchange || "/api/auth/embed-exchange").trim() || "/api/auth/embed-exchange";
+  const exchangeUrl = isValidHttpUrl(rawExchange)
+    ? rawExchange
+    : `${rawUrl}${rawExchange.startsWith("/") ? rawExchange : `/${rawExchange}`}`;
+  try {
+    const { res } = await fetchWithTimeout(
+      exchangeUrl,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(hostOrigin ? { Origin: hostOrigin } : {}),
+          ...extraHeaders,
+        },
+        body: JSON.stringify({ ticket: "invalid-doctor-probe" }),
+      },
+      timeoutMs
+    );
+    await res.body?.cancel?.().catch(() => {});
+    const setCookies = getSetCookieHeaders(res.headers);
+
+    if (res.status === 200) {
+      checks.push(
+        makeCheck(
+          "app.embed_exchange.fail_closed",
+          "fail",
+          `P0 FAIL: POST ${rawExchange} accepted invalid ticket "invalid-doctor-probe" with HTTP 200; must fail closed with 400/401/403.`
+        )
+      );
+    } else if (res.status === 400 || res.status === 401 || res.status === 403) {
+      checks.push(
+        makeCheck(
+          "app.embed_exchange.fail_closed",
+          "pass",
+          `POST ${rawExchange} rejected invalid embed ticket fail-closed with HTTP ${res.status}.`
+        )
+      );
+    } else {
+      checks.push(
+        makeCheck(
+          "app.embed_exchange.fail_closed",
+          "fail",
+          `POST ${rawExchange} returned unexpected HTTP ${res.status} for invalid ticket (expected 400/401/403).`
+        )
+      );
+    }
+
+    if (setCookies.length > 0) {
+      let cookieIssue = false;
+      for (const sc of setCookies) {
+        const lower = sc.toLowerCase();
+        const isClearing = /max-age\s*=\s*0\b/.test(lower) || /expires\s*=\s*thu,\s*01\s+jan\s+1970/.test(lower);
+        if (!isClearing) {
+          checks.push(
+            makeCheck(
+              "app.embed_exchange.set_cookie",
+              "fail",
+              `P0 FAIL: POST ${rawExchange} emitted Set-Cookie on an invalid ticket probe.`
+            )
+          );
+          cookieIssue = true;
+        }
+        if (!lower.includes("httponly")) {
+          checks.push(
+            makeCheck(
+              "app.embed_exchange.cookie_flags",
+              "fail",
+              "Set-Cookie returned by embed-exchange is missing HttpOnly flag."
+            )
+          );
+          cookieIssue = true;
+        }
+        if (isAppHttps && (!lower.includes("secure") || !lower.includes("samesite=none"))) {
+          checks.push(
+            makeCheck(
+              "app.embed_exchange.cookie_flags",
+              "warn",
+              "HTTPS embed-exchange Set-Cookie should include SameSite=None; Secure for cross-origin iframe SSO."
+            )
+          );
+        }
+      }
+      if (!cookieIssue) {
+        checks.push(
+          makeCheck("app.embed_exchange.set_cookie", "pass", "Set-Cookie response on failed probe only clears cookie with HttpOnly.")
+        );
+      }
+    }
+  } catch (err) {
+    checks.push(
+      makeCheck(
+        "app.embed_exchange.fail_closed",
+        "fail",
+        `POST ${rawExchange} probe failed: ${err instanceof Error ? err.message : String(err)}`
+      )
+    );
+  }
+
+  // Check 4: Optional MCP Unauth Rejection
+  const mcpUrl = String(options?.mcpUrl || "").trim();
+  if (mcpUrl) {
+    if (!isValidHttpUrl(mcpUrl)) {
+      checks.push(makeCheck("app.mcp.unauth_rejection", "fail", `Invalid --mcp-url: ${JSON.stringify(mcpUrl)}`));
+    } else {
+      try {
+        const sendMcpProbe = async (method, params) => {
+          const { res } = await fetchWithTimeout(
+            mcpUrl,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Accept: "application/json, text/event-stream",
+              },
+              body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+            },
+            timeoutMs
+          );
+          const raw = await res.text();
+          let parsed = null;
+          try {
+            parsed = JSON.parse(raw);
+          } catch {
+            parsed = null;
+          }
+          return { status: res.status, parsed };
+        };
+
+        const listProbe = await sendMcpProbe("tools/list", {});
+        const callProbe = await sendMcpProbe("tools/call", { name: "doctor_probe", arguments: {} });
+        const isRejected = (r) => r.status === 401 || r.status === 403 || (r.status === 200 && r.parsed?.error?.code === -32001);
+        const isAccepted200 = (r) => r.status === 200 && !r.parsed?.error;
+
+        if (isAccepted200(listProbe) || isAccepted200(callProbe)) {
+          checks.push(
+            makeCheck(
+              "app.mcp.unauth_rejection",
+              "fail",
+              "P0 FAIL: Unauthenticated MCP POST (tools/list or tools/call) without X-Fyra-MCP-Assertion returned HTTP 200; expected 401/403 or JSON-RPC -32001."
+            )
+          );
+        } else if (isRejected(listProbe) && isRejected(callProbe)) {
+          checks.push(
+            makeCheck(
+              "app.mcp.unauth_rejection",
+              "pass",
+              `Unauthenticated MCP POST (tools/list & tools/call) rejected fail-closed (HTTP ${listProbe.status}/${callProbe.status}).`
+            )
+          );
+        } else {
+          checks.push(
+            makeCheck(
+              "app.mcp.unauth_rejection",
+              "fail",
+              `Unauthenticated MCP POST returned unexpected status (tools/list HTTP ${listProbe.status}, tools/call HTTP ${callProbe.status}); expected 401/403.`
+            )
+          );
+        }
+      } catch (err) {
+        checks.push(
+          makeCheck("app.mcp.unauth_rejection", "fail", `MCP unauth probe failed: ${err instanceof Error ? err.message : String(err)}`)
+        );
+      }
+    }
+  }
+
+  return summarizeChecks("check-app", rawUrl, checks);
 }
 
 /**
@@ -1232,6 +1766,23 @@ export function scanDirectory(targetPath, options = {}) {
           });
         }
       }
+    }
+
+    // File-level anti-pattern rule: hand-rolled createFyraEmbedBridge calling embed-exchange without createFyraEmbedAuthController
+    if (
+      /\bcreateFyraEmbedBridge\b/.test(text) &&
+      /\bembed-exchange\b/.test(text) &&
+      !/\bcreateFyraEmbedAuthController\b/.test(text)
+    ) {
+      const bridgeLine = lines.findIndex((l) => /\bcreateFyraEmbedBridge\b/.test(l)) + 1;
+      findings.push({
+        file: path.relative(resolved, filePath) || path.basename(filePath),
+        line: bridgeLine > 0 ? bridgeLine : 1,
+        code: "embed.hand_rolled_exchange",
+        severity: "error",
+        message:
+          "Hand-rolled createFyraEmbedBridge calling embed-exchange without createFyraEmbedAuthController; use createFyraEmbedAuthController to avoid bootstrap races and duplicate ticket exchanges",
+      });
     }
   }
 
@@ -1297,6 +1848,20 @@ export async function runAllChecks(options = {}) {
       await probeMcp({
         url: options.mcpUrl,
         headers: options.headers,
+        allowUnauthenticated: options.allowUnauthenticated,
+        timeoutMs: options.timeoutMs,
+      })
+    );
+  }
+  if (options.appUrl) {
+    reports.push(
+      await checkApp({
+        url: options.appUrl,
+        apiPaths: options.apiPaths,
+        embedExchange: options.embedExchange,
+        mcpUrl: options.appMcpUrl,
+        hostOrigin: options.hostOrigin,
+        headers: options.headers,
         timeoutMs: options.timeoutMs,
       })
     );
@@ -1348,11 +1913,13 @@ export function formatReport(report) {
 
 function parseArgs(argv) {
   const positional = [];
-  const flags = { headers: {} };
+  const flags = { headers: {}, apiPaths: [] };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--json") {
       flags.json = true;
+    } else if (arg === "--allow-unauth") {
+      flags["allow-unauth"] = true;
     } else if (arg === "--help" || arg === "-h") {
       flags.help = true;
     } else if (arg === "--header" || arg === "-H") {
@@ -1361,6 +1928,12 @@ function parseArgs(argv) {
       if (idx > 0) {
         flags.headers[raw.slice(0, idx).trim()] = raw.slice(idx + 1).trim();
       }
+    } else if (arg === "--api-path") {
+      const val = argv[++i];
+      if (val) flags.apiPaths.push(val);
+    } else if (arg.startsWith("--api-path=")) {
+      const val = arg.slice("--api-path=".length);
+      if (val) flags.apiPaths.push(val);
     } else if (arg.startsWith("--")) {
       const eqIdx = arg.indexOf("=");
       if (eqIdx > 0) {
@@ -1379,10 +1952,11 @@ export const CLI_USAGE = `fyra-doctor — Fyra Ecosystem Integration Compliance 
 
 Usage:
   fyra-doctor manifest <file> [--json]
+  fyra-doctor check-app --url <appUrl> [--api-path /api/...] [--embed-exchange /api/auth/embed-exchange] [--mcp-url <mcpUrl>] [--host-origin https://fyrax.example.com] [--timeout <ms>] [--json]
   fyra-doctor harness --url <baseUrl> [--origin <origin>] [--sse-path <path>] [--sse-method POST|GET] [--bff-secret <secret>] [--actor <id>] [--tenant <id>] [--key-id <kid>] [--roles <csv>] [--header "K: V"] [--timeout <ms>] [--json]
-  fyra-doctor mcp --url <endpointUrl> [--header "K: V"] [--timeout <ms>] [--json]
+  fyra-doctor mcp --url <endpointUrl> [--header "K: V"] [--allow-unauth] [--timeout <ms>] [--json]
   fyra-doctor scan <dir> [--json]
-  fyra-doctor all [--manifest <file>] [--harness-url <url>] [--mcp-url <url>] [--scan-dir <dir>] [--origin <origin>] [--sse-path <path>] [--bff-secret <secret>] [--actor <id>] [--tenant <id>] [--key-id <kid>] [--json]
+  fyra-doctor all [--manifest <file>] [--app-url <url>] [--harness-url <url>] [--mcp-url <url>] [--scan-dir <dir>] [--origin <origin>] [--host-origin <origin>] [--api-path /api/...] [--embed-exchange <path>] [--sse-path <path>] [--bff-secret <secret>] [--actor <id>] [--tenant <id>] [--key-id <kid>] [--json]
 `;
 
 /**
@@ -1423,6 +1997,20 @@ export async function runCli(argv) {
       headers: flags.headers,
       timeoutMs: flags.timeout ? Number(flags.timeout) : undefined,
     });
+  } else if (cmd === "check-app") {
+    const url = flags.url || positional[1];
+    if (!url) {
+      return { exitCode: 2, output: "Error: check-app subcommand requires --url <appUrl>.\n\n" + CLI_USAGE, report: null };
+    }
+    report = await checkApp({
+      url,
+      apiPaths: flags.apiPaths,
+      embedExchange: flags["embed-exchange"],
+      mcpUrl: flags["mcp-url"],
+      hostOrigin: flags["host-origin"],
+      headers: flags.headers,
+      timeoutMs: flags.timeout ? Number(flags.timeout) : undefined,
+    });
   } else if (cmd === "mcp") {
     const url = flags.url || positional[1];
     if (!url) {
@@ -1431,6 +2019,7 @@ export async function runCli(argv) {
     report = await probeMcp({
       url,
       headers: flags.headers,
+      allowUnauthenticated: Boolean(flags["allow-unauth"]),
       timeoutMs: flags.timeout ? Number(flags.timeout) : undefined,
     });
   } else if (cmd === "scan") {
@@ -1438,18 +2027,23 @@ export async function runCli(argv) {
     report = scanDirectory(dir);
   } else if (cmd === "all") {
     const manifest = flags.manifest;
+    const appUrl = flags["app-url"];
     const harnessUrl = flags["harness-url"];
     const mcpUrl = flags["mcp-url"];
     const scanDir = flags["scan-dir"];
-    if (!manifest && !harnessUrl && !mcpUrl && !scanDir) {
+    if (!manifest && !appUrl && !harnessUrl && !mcpUrl && !scanDir) {
       return {
         exitCode: 2,
-        output: "Error: all subcommand requires at least one of --manifest, --harness-url, --mcp-url, or --scan-dir.\n\n" + CLI_USAGE,
+        output: "Error: all subcommand requires at least one of --manifest, --app-url, --harness-url, --mcp-url, or --scan-dir.\n\n" + CLI_USAGE,
         report: null,
       };
     }
     report = await runAllChecks({
       manifest,
+      appUrl,
+      apiPaths: flags.apiPaths,
+      embedExchange: flags["embed-exchange"],
+      hostOrigin: flags["host-origin"],
       harnessUrl,
       origin: flags.origin,
       ssePath: flags["sse-path"],
@@ -1461,6 +2055,7 @@ export async function runCli(argv) {
       roles: flags.roles,
       signatureVersion: flags["signature-version"],
       mcpUrl,
+      allowUnauthenticated: Boolean(flags["allow-unauth"]),
       scanDir,
       headers: flags.headers,
       timeoutMs: flags.timeout ? Number(flags.timeout) : undefined,

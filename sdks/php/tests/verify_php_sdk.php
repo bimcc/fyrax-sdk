@@ -188,8 +188,13 @@ assertThrows(fn () => $intClient->pushNotification(['title' => 'Missing external
 $notifRes = $intClient->pushNotification(['externalId' => 'wo-42', 'title' => 'WO #42 Ready']);
 assertEq($notifRes['id'], 'n-1', 'IntegrationsClient pushNotification');
 
-// 5. McpServerHandler (initialize, tools/list, tools/call + canApply: false + OBO assertion)
-$mcp = new McpServerHandler('erp-mcp', '1.0.0', $mcpSecret, true);
+// 5. McpServerHandler (fail-closed by default: requireAssertion=true + initialize, tools/list, tools/call + canApply: false)
+assertThrows(
+    fn () => new McpServerHandler('unconfigured-mcp'),
+    'assertionSecret',
+    'McpServerHandler defaults to fail-closed requireAssertion=true'
+);
+$mcp = new McpServerHandler('erp-mcp', '1.0.0', $mcpSecret);
 $mcp->registerTool(
     'erp_order_status',
     'Read ERP work order status',

@@ -16,7 +16,7 @@ import (
 // 3. Server-side 30s one-shot iframe embed-ticket verification
 // 4. Idempotent notification bell push
 func main() {
-	baseURL := envOr("FYRA_BASE_URL", "https://fyra.bimcc.com:8444")
+	baseURL := envOr("FYRA_BASE_URL", "https://fyrax.bimcc.com")
 	clientID := envOr("FYRA_CLIENT_ID", "demo-app")
 	clientSecret := os.Getenv("FYRA_CLIENT_SECRET") // NEVER expose to browser!
 

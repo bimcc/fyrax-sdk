@@ -1971,3 +1971,92 @@ test("createFyraEmbedAuthController single-flight coalescing, failure cooldown +
     env.restore();
   }
 });
+
+test("createFyraEmbedBridge & createFyraEmbedAuthController handle fyra:mfe:event session.logout (event or topic) and clear session cleanly", async () => {
+  const env = installMockWindow({ embeddedIframe: true });
+  try {
+    const bridgeLogoutEvents = [];
+    const controllerLogoutEvents = [];
+
+    const bridge = createFyraEmbedBridge({
+      allowedHostOrigins: ["https://fyrax.bimcc.com"],
+      onSessionLogout(payload, origin) {
+        bridgeLogoutEvents.push({ payload, origin });
+      },
+    });
+
+    const auth = createFyraEmbedAuthController({
+      bridge,
+      async exchangeTicket(ticket) {
+        return { userId: "u-alice", workspaceId: "ws-1", ticket };
+      },
+      onSessionLogout(payload, origin) {
+        controllerLogoutEvents.push({ payload, origin });
+      },
+    });
+
+    // Establish authenticated session first
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      ticket: "tk_initial_session",
+      workspaceId: "ws-1",
+      theme: "light",
+    });
+    await auth.handleHostContext(bridge.getContext(), "https://fyrax.bimcc.com");
+    assert.equal(auth.getState().phase, "authenticated");
+    assert.equal(auth.getState().session.userId, "u-alice");
+
+    // 1. Broadcast session.logout using `event: "session.logout"`
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:event",
+      event: "session.logout",
+      payload: { reason: "user_signed_out" },
+    });
+
+    assert.equal(auth.getState().phase, "unauthenticated");
+    assert.equal(auth.getState().session, null);
+    assert.equal(auth.getState().activeWorkspaceId, null);
+    assert.equal(bridge.getContext()?.ticket, "");
+    assert.equal(bridgeLogoutEvents.length, 1);
+    assert.deepEqual(bridgeLogoutEvents[0], {
+      payload: { reason: "user_signed_out" },
+      origin: "https://fyrax.bimcc.com",
+    });
+    assert.equal(controllerLogoutEvents.length, 1);
+    assert.deepEqual(controllerLogoutEvents[0], {
+      payload: { reason: "user_signed_out" },
+      origin: "https://fyrax.bimcc.com",
+    });
+
+    // 2. Also works with canonical `topic: "session.logout"`
+    auth.setSession({ userId: "u-bob", workspaceId: "ws-2" });
+    assert.equal(auth.getState().phase, "authenticated");
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:event",
+      topic: "session.logout",
+      payload: { reason: "session_revoked" },
+    });
+    assert.equal(auth.getState().phase, "unauthenticated");
+    assert.equal(auth.getState().session, null);
+    assert.equal(controllerLogoutEvents.length, 2);
+
+    // 3. Untrusted origin logout broadcast is strictly ignored
+    auth.setSession({ userId: "u-bob", workspaceId: "ws-2" });
+    env.mockWindow.dispatchMessage("https://evil.invalid", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:event",
+      event: "session.logout",
+      payload: { reason: "spoofed" },
+    });
+    assert.equal(auth.getState().phase, "authenticated");
+    assert.equal(controllerLogoutEvents.length, 2);
+
+    auth.destroy();
+    bridge.destroy();
+  } finally {
+    env.restore();
+  }
+});

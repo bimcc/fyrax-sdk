@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 
 export const DESKTOP_LITE_CONFIG_SCHEMA_VERSION = "fyra.desktop-lite.config.v1" as const;
-export const DEFAULT_FYRAXBASE_ORIGIN = "https://fyra.bimcc.com:8444" as const;
+export const DEFAULT_FYRAXBASE_ORIGIN = "https://fyrax.bimcc.com" as const;
 export const DEFAULT_HARNESS_SERVER_URL = "https://fyra.bimcc.com:8451/api/dsh/v1" as const;
 export const DEFAULT_DEEP_LINK_SCHEME = "fyrax" as const;
 export const DEFAULT_AUTH_WINDOW_MODE = "system-browser" as const;

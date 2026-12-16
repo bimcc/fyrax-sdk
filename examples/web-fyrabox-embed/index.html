@@ -15,42 +15,56 @@
 
     <script type="module">
       // In your Vite / TS project, import from "@fyraopen/fyrax-sdk/embed"
-      import { createFyraEmbedBridge } from "../../sdks/ts/dist/embed.js";
+      import {
+        createFyraEmbedAuthController,
+        FYRA_DESKTOP_APP_ORIGIN,
+      } from "../../sdks/ts/dist/embed.js";
 
       const statusEl = document.getElementById("status");
 
-      const bridge = createFyraEmbedBridge({
-        allowedHostOrigins: ["https://fyra.bimcc.com:8444"],
-        async onInitContext(ctx) {
-          document.documentElement.dataset.theme = ctx.theme;
-          statusEl.textContent = JSON.stringify(
-            {
-              connected: true,
-              tenantCode: ctx.tenantCode,
-              workspaceId: ctx.workspaceId,
-              moduleKey: ctx.moduleKey,
-              theme: ctx.theme,
-              nextStep: "POST ctx.ticket to YOUR backend /api/auth/embed-exchange",
-            },
-            null,
-            2
-          );
-          // Exchange 30s one-shot ticket with your own backend (never put client_secret in browser!)
-          // await fetch("/api/auth/embed-exchange", {
+      // Canonical single-controller pattern: handles URL ?ticket=, postMessage handshake,
+      // single-flight refresh, workspace switching, and session.logout broadcast.
+      const controller = createFyraEmbedAuthController({
+        allowedHostOrigins: ["https://fyrax.bimcc.com", FYRA_DESKTOP_APP_ORIGIN],
+        async exchangeTicket(ticket, ctx) {
+          // Exchange 30s one-shot ticket with YOUR backend (never put client_secret in browser!)
+          // Production code:
+          // const res = await fetch("/api/auth/embed-exchange", {
           //   method: "POST",
+          //   credentials: "include",
           //   headers: { "Content-Type": "application/json" },
-          //   body: JSON.stringify({ ticket: ctx.ticket }),
+          //   body: JSON.stringify({ ticket, workspaceId: ctx?.workspaceId }),
           // });
+          // if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          // return res.json();
+          return {
+            connected: true,
+            tenantCode: ctx?.tenantCode,
+            workspaceId: ctx?.workspaceId,
+            moduleKey: ctx?.moduleKey,
+            theme: ctx?.theme,
+            ticketReceived: Boolean(ticket),
+            nextStep: "POST ticket to YOUR backend /api/auth/embed-exchange (@fyraopen/fyrax-sdk/server or sdks/go)",
+          };
+        },
+        onAuthenticated(session) {
+          statusEl.textContent = JSON.stringify(session, null, 2);
         },
         onThemeChange(theme) {
           document.documentElement.dataset.theme = theme;
         },
-        onTimeout() {
-          statusEl.textContent = "未检测到 FyraX-Web 宿主，按独立模式展示标准登录入口。";
+        onSessionLogout() {
+          statusEl.textContent = "收到宿主全局登出广播 (session.logout)，已清理本地会话。";
         },
       });
 
-      window.addEventListener("beforeunload", () => bridge.destroy());
+      controller.bootstrap().then((state) => {
+        if (state.status !== "authenticated") {
+          statusEl.textContent = "未检测到 FyraX-Web / FyraX-Desktop 宿主，按独立模式展示标准登录入口。";
+        }
+      });
+
+      window.addEventListener("beforeunload", () => controller.destroy());
     </script>
   </body>
 </html>

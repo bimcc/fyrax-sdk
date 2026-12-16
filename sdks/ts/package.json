@@ -1,7 +1,7 @@
 {
   "name": "@fyraopen/fyrax-sdk",
-  "version": "2.7.0",
-  "description": "Zero-runtime-dependency TypeScript/JavaScript SDK for Fyraxbase (OIDC/RBAC/AI Gateway) & FyraBox (fyra.mfe.v1 iframe SSO bridge).",
+  "version": "2.8.0",
+  "description": "Zero-runtime-dependency TypeScript/JavaScript SDK for Fyraxbase (OIDC/RBAC/AI Gateway), FyraBox (fyra.mfe.v1 iframe SSO bridge), and Fail-Closed Node Server Auth Middleware.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -28,6 +28,10 @@
       "types": "./dist/embed.d.ts",
       "import": "./dist/embed.js"
     },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js"
+    },
     "./document": {
       "types": "./dist/document-paradigm.d.ts",
       "import": "./dist/document-paradigm.js"
@@ -40,7 +44,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/sdk.test.mjs test/embed.test.mjs test/surface-policy.test.mjs test/document-paradigm.test.mjs test/invitation-workspaces.test.mjs",
+    "test": "npm run build && node --test test/sdk.test.mjs test/embed.test.mjs test/server.test.mjs test/surface-policy.test.mjs test/document-paradigm.test.mjs test/invitation-workspaces.test.mjs",
     "prepack": "npm run build"
   },
   "dependencies": {},

@@ -16,4 +16,11 @@ Official ADR-016 Decoupled First-Party IdP & L3 White-Label Login UI Suite for F
   - `@fyraopen/idp-login-ui/standalone` — Self-contained IIFE script (`window.FyraIdpLoginUI`)
   - `@fyraopen/idp-login-ui/style.css` — `--fyra-*` token stylesheet
 
+## Installation
+
+```bash
+npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/packages/npm/
+npm install @fyraopen/idp-login-ui
+```
+
 See [docs/auth-ui-integration-guide.md](../../docs/auth-ui-integration-guide.md) and [docs/architecture-auth-kit-and-idp-login.md](../../docs/architecture-auth-kit-and-idp-login.md).

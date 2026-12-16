@@ -12,6 +12,9 @@ export default defineConfig({
       customElement: /\.ce\.vue$/,
     }),
   ],
+  define: {
+    'process.env.NODE_ENV': JSON.stringify('production'),
+  },
   resolve: {
     alias: [
       {
@@ -31,7 +34,7 @@ export default defineConfig({
       fileName: () => 'index.js',
     },
     rollupOptions: {
-      external: ['vue'],
+      external: [],
     },
     cssCodeSplit: false,
     sourcemap: true,

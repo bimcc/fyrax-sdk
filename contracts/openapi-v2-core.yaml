@@ -3988,9 +3988,69 @@ paths:
       tags: [IAM Core]
       operationId: verifyOAuth2EmbedTicket
       summary: Atomically consume and verify a 30-second iframe embed ticket from third-party backend
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ticket]
+              properties:
+                ticket:
+                  type: string
+                  description: 30-second single-use embed ticket delivered via fyra.mfe.v1
+                clientId:
+                  type: string
+                  description: Optional client_id when not authenticating via HTTP Basic Auth
       responses:
         "200":
-          description: Verified subject identity and permissions
+          description: Verified subject identity, workspace context, roles, permissions, and actions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [active, clientId, sub, username, displayName, roles, permissions]
+                properties:
+                  active:
+                    type: boolean
+                  clientId:
+                    type: string
+                  sub:
+                    type: string
+                  username:
+                    type: string
+                  displayName:
+                    type: string
+                  email:
+                    type: string
+                  tenantId:
+                    type: string
+                  tenantCode:
+                    type: string
+                  tenantName:
+                    type: string
+                  workspaceId:
+                    type: string
+                  workspaceCode:
+                    type: string
+                  workspaceName:
+                    type: string
+                  moduleKey:
+                    type: string
+                  roles:
+                    type: array
+                    items:
+                      type: string
+                  permissions:
+                    type: array
+                    items:
+                      type: string
+                  actions:
+                    type: array
+                    items:
+                      type: string
+        "401":
+          description: Invalid, expired, or already-consumed embed ticket
 
   /api/v1/oauth2/clients:
     get:

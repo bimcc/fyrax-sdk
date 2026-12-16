@@ -21,7 +21,7 @@ Zero-runtime-dependency isomorphic TypeScript/JavaScript client SDK and framewor
 
 ```bash
 # Public GitLab fyraopen registry (no token required):
-# npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/packages/npm/
+npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/packages/npm/
 npm install @fyraopen/harness-web-sdk
 ```
 

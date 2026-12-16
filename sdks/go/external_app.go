@@ -3,10 +3,13 @@ package fyraxbase
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -191,6 +194,161 @@ func (c *Client) VerifyEmbedTicket(ctx context.Context, ticket string) (*EmbedTi
 		return nil, err
 	}
 	return &out, nil
+}
+
+// EmbedExchangeConfig configures EmbedExchangeHandler for POST /api/auth/embed-exchange.
+type EmbedExchangeConfig struct {
+	// AllowedOrigins restricts accepted browser Origin headers (wildcard "*" is rejected).
+	AllowedOrigins []string
+	// SessionSecret (optional, >= 32 bytes when set) signs an HttpOnly embed-session cookie & embedToken.
+	SessionSecret string
+	// CookieName defaults to "fyra_embed_session" when SessionSecret is set.
+	CookieName string
+	// SessionTTL defaults to 8 hours when SessionSecret is set.
+	SessionTTL time.Duration
+	// OnVerified overrides the default response writer after ticket verification succeeds.
+	OnVerified func(w http.ResponseWriter, r *http.Request, verified *EmbedTicketVerifyResult)
+}
+
+// EmbedExchangeHandler returns a fail-closed HTTP POST handler for `/api/auth/embed-exchange`.
+// It reads JSON `{"ticket":"...","workspaceId":"..."}` (never query `?ticket=`), validates Origin,
+// verifies the 30s single-use ticket via FyraBase, and rejects missing/invalid tickets with HTTP 401.
+func EmbedExchangeHandler(client *Client, cfg EmbedExchangeConfig) http.Handler {
+	allowedOrigins := make(map[string]struct{}, len(cfg.AllowedOrigins))
+	for _, raw := range cfg.AllowedOrigins {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || trimmed == "*" {
+			continue
+		}
+		if parsed, err := url.Parse(trimmed); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" {
+			allowedOrigins[strings.ToLower(parsed.Scheme)+"://"+strings.ToLower(parsed.Host)] = struct{}{}
+		}
+	}
+	cookieName := strings.TrimSpace(cfg.CookieName)
+	if cookieName == "" {
+		cookieName = "fyra_embed_session"
+	}
+	sessionTTL := cfg.SessionTTL
+	if sessionTTL <= 0 {
+		sessionTTL = 8 * time.Hour
+	}
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if client == nil {
+			writeDefaultMiddlewareError(w, r, http.StatusInternalServerError, "client_unconfigured", ErrInvalidConfig)
+			return
+		}
+		if r.Method != http.MethodPost {
+			writeDefaultMiddlewareError(w, r, http.StatusMethodNotAllowed, "method_not_allowed", fmt.Errorf("embed-exchange requires POST"))
+			return
+		}
+
+		reqOrigin := strings.TrimSpace(r.Header.Get("Origin"))
+		if reqOrigin != "" && len(cfg.AllowedOrigins) > 0 {
+			normOrigin := ""
+			if parsed, err := url.Parse(reqOrigin); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" {
+				normOrigin = strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
+			}
+			if _, ok := allowedOrigins[normOrigin]; !ok {
+				writeDefaultMiddlewareError(w, r, http.StatusForbidden, "forbidden_origin", ErrForbidden)
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", normOrigin)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Vary", "Origin")
+		}
+
+		var body struct {
+			Ticket      string `json:"ticket"`
+			WorkspaceID string `json:"workspaceId"`
+		}
+		if r.Body != nil {
+			dec := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
+			if err := dec.Decode(&body); err != nil {
+				writeDefaultMiddlewareError(w, r, http.StatusBadRequest, "invalid_json", err)
+				return
+			}
+		}
+
+		ticket := strings.TrimSpace(body.Ticket)
+		if ticket == "" {
+			writeDefaultMiddlewareError(w, r, http.StatusUnauthorized, "unauthenticated", fmt.Errorf("embed ticket is required"))
+			return
+		}
+
+		verified, err := client.VerifyEmbedTicket(r.Context(), ticket)
+		if err != nil || verified == nil || !verified.Active || strings.TrimSpace(verified.Sub) == "" {
+			writeDefaultMiddlewareError(w, r, http.StatusUnauthorized, "invalid_embed_ticket", fmt.Errorf("embed ticket is invalid or expired"))
+			return
+		}
+		if verified.WorkspaceID == "" && strings.TrimSpace(body.WorkspaceID) != "" {
+			verified.WorkspaceID = strings.TrimSpace(body.WorkspaceID)
+		}
+
+		if cfg.OnVerified != nil {
+			cfg.OnVerified(w, r, verified)
+			return
+		}
+
+		resp := map[string]any{
+			"ok":          true,
+			"session":     verified,
+			"workspaceId": verified.WorkspaceID,
+		}
+
+		if secret := strings.TrimSpace(cfg.SessionSecret); secret != "" {
+			if len(secret) < 32 {
+				writeDefaultMiddlewareError(w, r, http.StatusInternalServerError, "invalid_session_secret", ErrInvalidConfig)
+				return
+			}
+			nowSec := client.now().UTC().Unix()
+			payloadBytes, err := json.Marshal(map[string]any{
+				"sub":           verified.Sub,
+				"username":      verified.Username,
+				"displayName":   verified.DisplayName,
+				"tenantId":      verified.TenantID,
+				"tenantCode":    verified.TenantCode,
+				"tenantName":    verified.TenantName,
+				"workspaceId":   verified.WorkspaceID,
+				"workspaceCode": verified.WorkspaceCode,
+				"workspaceName": verified.WorkspaceName,
+				"roles":         verified.Roles,
+				"permissions":   verified.Permissions,
+				"actions":       verified.Actions,
+				"iat":           nowSec,
+				"exp":           nowSec + int64(sessionTTL.Seconds()),
+			})
+			if err != nil {
+				writeDefaultMiddlewareError(w, r, http.StatusInternalServerError, "session_encode_error", err)
+				return
+			}
+			payloadB64 := encodeBase64URL(payloadBytes)
+			mac := hmac.New(sha256.New, []byte(secret))
+			_, _ = mac.Write([]byte(payloadB64))
+			embedToken := payloadB64 + "." + hex.EncodeToString(mac.Sum(nil))
+			resp["embedToken"] = embedToken
+
+			isHTTPS := r.TLS != nil || strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https")
+			sameSite := http.SameSiteLaxMode
+			if isHTTPS {
+				sameSite = http.SameSiteNoneMode
+			}
+			http.SetCookie(w, &http.Cookie{
+				Name:     cookieName,
+				Value:    embedToken,
+				Path:     "/",
+				MaxAge:   int(sessionTTL.Seconds()),
+				HttpOnly: true,
+				Secure:   isHTTPS,
+				SameSite: sameSite,
+			})
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(resp)
+	})
 }
 
 // GetClientCredentialsToken obtains and caches a concurrency-safe machine-to-machine token

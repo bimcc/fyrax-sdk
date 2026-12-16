@@ -1519,10 +1519,14 @@ export interface OAuth2EmbedTicketVerifyResult {
   email?: string;
   tenantId?: string;
   tenantCode?: string;
+  tenantName?: string;
   workspaceId?: string;
+  workspaceCode?: string;
+  workspaceName?: string;
   moduleKey?: string;
   roles: string[];
   permissions: string[];
+  actions?: string[];
 }
 
 export interface PortalExternalApp {

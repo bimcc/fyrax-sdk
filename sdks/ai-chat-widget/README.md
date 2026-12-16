@@ -34,8 +34,10 @@ Zero-framework, Shadow DOM encapsulated AI Chat Web Component (`<fyra-ai-chat>`)
 
 ```bash
 # Public GitLab fyraopen registry (no token required):
-# npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/packages/npm/
+npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/packages/npm/
 npm install @fyraopen/ai-chat-widget
+# Note: Both the default ESM entry and the standalone IIFE bundle embed Vue internally
+# with zero external "vue" imports — safe in React, Angular, Svelte, or vanilla Vite apps.
 ```
 
 ```ts

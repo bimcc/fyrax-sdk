@@ -150,13 +150,22 @@
       }
     },
     {
-      "title": "Bidirectional: fyra:mfe:event (Cross-App Pub/Sub Event Bus)",
+      "title": "Bidirectional: fyra:mfe:event (Cross-App Pub/Sub & Lifecycle Event Bus)",
       "type": "object",
-      "required": ["protocol", "type", "topic"],
+      "required": ["protocol", "type"],
+      "anyOf": [
+        { "required": ["topic"] },
+        { "required": ["event"] }
+      ],
       "properties": {
         "protocol": { "const": "fyra.mfe.v1" },
         "type": { "const": "fyra:mfe:event" },
         "topic": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$" },
+        "event": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$",
+          "description": "Alias for topic (e.g. 'session.logout' host logout broadcast)."
+        },
         "payload": {},
         "timestamp": { "type": "string" }
       }

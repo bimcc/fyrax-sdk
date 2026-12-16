@@ -18,15 +18,17 @@
 dependencies:
   fyra_core_sdk:
     git:
-      url: https://git.bimcc.com/liao/fyrax-mobile.git
-      ref: sdk-v0.1.0
-      path: packages/fyra_core_sdk
+      url: https://github.com/bimcc/fyrax-sdk.git
+      ref: main
+      path: sdks/flutter/fyra_core_sdk
   fyra_copilot_module:
     git:
-      url: https://git.bimcc.com/liao/fyrax-mobile.git
-      ref: sdk-v0.1.0
-      path: packages/fyra_copilot_module
+      url: https://github.com/bimcc/fyrax-sdk.git
+      ref: main
+      path: sdks/flutter/fyra_copilot_module
 ```
+
+> 亦可使用内网公开镜像 `https://git.bimcc.com/fyraopen/fyrax-sdk.git`，发版与 CI 建议锁定具体 Tag 或 Commit SHA。
 
 ## 最小使用示例
 
@@ -82,12 +84,12 @@ class _MyBusinessPageState extends State<MyBusinessPage> {
 }
 ```
 
-完整可运行的外部业务 App 示例见 [`examples/external_flutter_consumer/`](../../examples/external_flutter_consumer/)。
+完整架构与集成指南见 [`docs/product-architecture-and-integration-guide.md`](../../../docs/product-architecture-and-integration-guide.md)。
 
 ## 验证与单测
 
 ```bash
-cd packages/fyra_copilot_module
+cd sdks/flutter/fyra_copilot_module
 flutter pub get
 flutter analyze
 flutter test

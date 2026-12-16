@@ -220,7 +220,7 @@ export interface FyraRefreshTicketOptions {
 export interface FyraEmbedBridgeOptions {
   /**
    * Explicit list of trusted FyraX-Web / FyraXCode / FyraX-Desktop / FyraX-Mobile host origins
-   * (e.g. ["https://fyrax.bimcc.com", "https://fyra.bimcc.com:8444", "dsh-app://app"]).
+   * (e.g. ["https://fyrax.bimcc.com", "dsh-app://app"]).
    * Wildcard "*" is explicitly rejected to prevent cross-origin ticket leakage.
    */
   allowedHostOrigins: string[];
@@ -246,6 +246,11 @@ export interface FyraEmbedBridgeOptions {
   ) => void;
   /** Optional Host->Guest SPA navigation handler (`fyra:mfe:navigate`); advertises `spa-navigate` capability. */
   onNavigate?: FyraMfeNavigateHandler;
+  /**
+   * Called whenever the host broadcasts a `fyra:mfe:event` logout signal
+   * (`event === "session.logout"` or `topic === "session.logout"`).
+   */
+  onSessionLogout?: (payload: unknown, hostOrigin: string) => void;
   /** Optional handshake timeout in milliseconds (default 10000ms). */
   timeoutMs?: number;
   /** Default RPC action timeout in milliseconds (default 8000ms). */
@@ -308,6 +313,8 @@ export interface FyraEmbedBridgeHandle {
   emitEvent: (topic: string, payload?: unknown) => boolean;
   /** Subscribes to host/cross-app events on `topic` (or `"*"` wildcard). Returns unsubscribe fn. */
   onEvent: (topic: string, listener: (payload: unknown, topic: string) => void) => () => void;
+  /** Subscribes to host `session.logout` broadcasts (`fyra:mfe:event` with `event`/`topic === "session.logout"`). */
+  onSessionLogout: (listener: (payload: unknown, hostOrigin: string) => void) => () => void;
   /** Detaches listeners and timers cleanly (call on component unmount). */
   destroy: () => void;
   /** True when the current window is embedded inside a parent frame or mobile WebView host. */
@@ -625,6 +632,7 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
     }
   >();
   const topicListeners = new Map<string, Set<(payload: unknown, topic: string) => void>>();
+  const sessionLogoutListeners = new Set<(payload: unknown, hostOrigin: string) => void>();
 
   const clearTimer = () => {
     if (timer !== null) {
@@ -1125,11 +1133,33 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
       return;
     }
 
-    // 6. Cross-app event bus (fyra:mfe:event)
-    if (data.type === "fyra:mfe:event" && typeof data.topic === "string") {
+    // 6. Cross-app event bus (fyra:mfe:event) — supports both canonical `topic` and `event` alias (e.g. `session.logout`)
+    if (data.type === "fyra:mfe:event") {
+      const topic =
+        typeof data.topic === "string" && data.topic.trim()
+          ? data.topic.trim()
+          : typeof data.event === "string" && data.event.trim()
+            ? data.event.trim()
+            : "";
+      if (!topic || !SAFE_TOPIC_RE.test(topic)) return;
       activeHostOrigin = canonicalOrigin;
-      const topic = data.topic.trim();
-      if (!SAFE_TOPIC_RE.test(topic)) return;
+      if (topic === "session.logout") {
+        if (latestContext && latestContext.ticket) {
+          latestContext = { ...latestContext, ticket: "" };
+        }
+        try {
+          options.onSessionLogout?.(data.payload, canonicalOrigin);
+        } catch {
+          // Isolate observer errors
+        }
+        for (const fn of [...sessionLogoutListeners]) {
+          try {
+            fn(data.payload, canonicalOrigin);
+          } catch {
+            // Isolate subscriber errors
+          }
+        }
+      }
       for (const bucketKey of [topic, "*"]) {
         const listeners = topicListeners.get(bucketKey);
         if (!listeners) continue;
@@ -1517,6 +1547,16 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
     };
   };
 
+  const onSessionLogout = (
+    listener: (payload: unknown, hostOrigin: string) => void
+  ): (() => void) => {
+    if (destroyed) return () => {};
+    sessionLogoutListeners.add(listener);
+    return () => {
+      sessionLogoutListeners.delete(listener);
+    };
+  };
+
   if (typeof window !== "undefined") {
     window.addEventListener("message", handleMessage);
     const timeoutMs = options.timeoutMs ?? 10_000;
@@ -1567,6 +1607,7 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
     emitEmbedError,
     emitEvent,
     onEvent,
+    onSessionLogout,
     destroy() {
       destroyed = true;
       clearTimer();
@@ -1586,6 +1627,7 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
       }
       pendingLegacyTickets.clear();
       topicListeners.clear();
+      sessionLogoutListeners.clear();
       navigateHandler = null;
       if (typeof window !== "undefined") {
         window.removeEventListener("message", handleMessage);
@@ -2197,6 +2239,12 @@ export interface FyraEmbedAuthControllerOptions<TSession = unknown> {
    */
   readonly onFatalAuthError?: (info: FyraEmbedAuthErrorInfo) => void;
   /**
+   * Invoked when the host broadcasts a `session.logout` event (`fyra:mfe:event`
+   * with `event === "session.logout"` or `topic === "session.logout"`) after local
+   * session state has been cleared.
+   */
+  readonly onSessionLogout?: (payload: unknown, hostOrigin?: string) => void | Promise<void>;
+  /**
    * Whether to automatically emit `fyrax:embed-error` via `bridge.emitEmbedError`
    * on genuine fatal auth errors (default `true`).
    */
@@ -2242,6 +2290,11 @@ export interface FyraEmbedAuthControllerHandle<TSession = unknown> {
   setSession: (session: TSession | null, options?: { workspaceId?: string | null }) => void;
   /** Clears session state and aborts in-flight refresh operations without emitting host errors. */
   clearSession: () => void;
+  /**
+   * Handles a host-initiated `session.logout` broadcast (`fyra:mfe:event`), clearing local
+   * session state cleanly and invoking `options.onSessionLogout`.
+   */
+  handleSessionLogout: (payload?: unknown, hostOrigin?: string) => void;
   /** Aborts all in-flight operations cleanly without calling `onFatalAuthError` or `emitEmbedError`. */
   destroy: () => void;
 }
@@ -2369,6 +2422,8 @@ export function createFyraEmbedAuthController<TSession = unknown>(
   const activeControllers = new Set<AbortController>();
   let activeAuthController: AbortController | null = null;
   let inFlightBootstrap: Promise<TSession | null> | null = null;
+  let boundLogoutBridge: FyraEmbedBridgeHandle | null = null;
+  let unbindLogoutBridge: (() => void) | null = null;
   let inFlightRefresh: {
     promise: Promise<TSession | null>;
     workspaceId?: string;
@@ -2648,6 +2703,7 @@ export function createFyraEmbedAuthController<TSession = unknown>(
       controller: op.controller,
     };
 
+    let refreshFinished = false;
     const run = async (): Promise<TSession | null> => {
       const startEpoch = authEpoch;
       try {
@@ -2712,6 +2768,7 @@ export function createFyraEmbedAuthController<TSession = unknown>(
         reportFatalError(err, directTicket ? "ticket_exchange" : "refresh", opSignal);
         return null;
       } finally {
+        refreshFinished = true;
         op.finish();
         if (inFlightRefresh === entry) {
           inFlightRefresh = null;
@@ -2720,7 +2777,9 @@ export function createFyraEmbedAuthController<TSession = unknown>(
     };
 
     entry.promise = run();
-    inFlightRefresh = entry;
+    if (!refreshFinished) {
+      inFlightRefresh = entry;
+    }
     return entry.promise;
   };
 
@@ -2728,6 +2787,7 @@ export function createFyraEmbedAuthController<TSession = unknown>(
     input?: FyraEmbedBootstrapInput<TSession>
   ): Promise<TSession | null> => {
     if (destroyed) return null;
+    ensureBridgeLogoutSubscription();
 
     const incomingUrlTicket = normalizeNonEmptyString(input?.urlTicket) ?? null;
     if (
@@ -2749,6 +2809,9 @@ export function createFyraEmbedAuthController<TSession = unknown>(
       error: null,
       errorCode: null,
     });
+
+    let bootstrapFinished = false;
+    let bootstrapPromise: Promise<TSession | null> | null = null;
 
     const run = async (): Promise<TSession | null> => {
       let lastError: unknown = null;
@@ -2874,6 +2937,7 @@ export function createFyraEmbedAuthController<TSession = unknown>(
         reportFatalError(err, "bootstrap", opSignal);
         return null;
       } finally {
+        bootstrapFinished = true;
         reservedUrlTicket = null;
         bootstrapInFlight = false;
         op.finish();
@@ -2883,8 +2947,10 @@ export function createFyraEmbedAuthController<TSession = unknown>(
       }
     };
 
-    const bootstrapPromise = run();
-    inFlightBootstrap = bootstrapPromise;
+    bootstrapPromise = run();
+    if (!bootstrapFinished) {
+      inFlightBootstrap = bootstrapPromise;
+    }
     return bootstrapPromise;
   };
 
@@ -2893,6 +2959,7 @@ export function createFyraEmbedAuthController<TSession = unknown>(
     hostOrigin: string
   ): Promise<TSession | null> => {
     if (destroyed) return null;
+    ensureBridgeLogoutSubscription();
 
     const canonicalOrigin = normalizeOrigin(hostOrigin) ?? hostOrigin;
     const incomingTicket = normalizeNonEmptyString(ctx.ticket) ?? "";
@@ -3024,9 +3091,48 @@ export function createFyraEmbedAuthController<TSession = unknown>(
     });
   };
 
+  const handleSessionLogout = (payload?: unknown, hostOrigin?: string): void => {
+    if (destroyed) return;
+    clearSession();
+    try {
+      const res = options.onSessionLogout?.(payload, hostOrigin ?? getTrustedHostOrigin() ?? undefined);
+      if (res && typeof (res as Promise<unknown>).catch === "function") {
+        void (res as Promise<unknown>).catch(() => {
+          // Isolate observer rejections
+        });
+      }
+    } catch {
+      // Isolate observer errors
+    }
+  };
+
+  const ensureBridgeLogoutSubscription = (): void => {
+    if (destroyed) return;
+    const bridge = getBridge();
+    if (!bridge || bridge === boundLogoutBridge) return;
+    unbindLogoutBridge?.();
+    boundLogoutBridge = bridge;
+    if (typeof bridge.onSessionLogout === "function") {
+      unbindLogoutBridge = bridge.onSessionLogout((payload, hostOrigin) => {
+        handleSessionLogout(payload, hostOrigin);
+      });
+    } else if (typeof bridge.onEvent === "function") {
+      unbindLogoutBridge = bridge.onEvent("session.logout", (payload) => {
+        handleSessionLogout(payload, bridge.trustedParentOrigin ?? undefined);
+      });
+    } else {
+      unbindLogoutBridge = null;
+    }
+  };
+
+  ensureBridgeLogoutSubscription();
+
   const destroy = (): void => {
     if (destroyed) return;
     destroyed = true;
+    unbindLogoutBridge?.();
+    unbindLogoutBridge = null;
+    boundLogoutBridge = null;
     reservedUrlTicket = null;
     pendingContextTicket = null;
     bootstrapInFlight = false;
@@ -3056,6 +3162,7 @@ export function createFyraEmbedAuthController<TSession = unknown>(
     hasConsumedTicket,
     setSession,
     clearSession,
+    handleSessionLogout,
     destroy,
   };
 }

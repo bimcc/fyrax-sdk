@@ -10,19 +10,32 @@ npm install @fyraopen/theme-tokens
 ```ts
 import "@fyraopen/theme-tokens/tokens.css";
 import { applyFyraThemeTokens } from "@fyraopen/theme-tokens";
-import { createFyraEmbedBridge } from "@fyraopen/fyrax-sdk/embed";
+import {
+  createFyraEmbedAuthController,
+  FYRA_DESKTOP_APP_ORIGIN,
+} from "@fyraopen/fyrax-sdk/embed";
 
-createFyraEmbedBridge({
-  allowedHostOrigins: ["https://fyrax.bimcc.com", "https://fyra.bimcc.com:8444"],
-  onInitContext(ctx) {
+const embedAuth = createFyraEmbedAuthController({
+  allowedHostOrigins: ["https://fyrax.bimcc.com", FYRA_DESKTOP_APP_ORIGIN],
+  async exchangeTicket(ticket, ctx) {
     applyFyraThemeTokens({
-      theme: ctx.theme,
-      accentColor: ctx.accentColor,
-      tokens: ctx.themeTokens,
+      theme: ctx?.theme ?? "light",
+      accentColor: ctx?.accentColor,
+      tokens: ctx?.themeTokens,
     });
+    const res = await fetch("/api/auth/embed-exchange", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ticket, workspaceId: ctx?.workspaceId }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
   },
   onThemeChange(theme, _origin, accentColor) {
     applyFyraThemeTokens({ theme, accentColor });
   },
 });
+
+await embedAuth.bootstrap();
 ```

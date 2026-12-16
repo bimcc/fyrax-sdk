@@ -75,7 +75,7 @@ docker compose logs -f fyraharness-server
    - Node.js 可直接参考 [`../standalone-ai-chat-bff/server.mjs`](../standalone-ai-chat-bff/server.mjs)；
    - Go / Python / PHP 可直接复用 `sdks/go`、`sdks/python`、`sdks/php` 内置的 `TrustedBffSigner`；
    - 或直接把后端请求转发给本机 Sidecar `http://127.0.0.1:8790/api/dsh/v1/*`（附带经业务认证后的 `X-Sidecar-Actor`、`X-Sidecar-Tenant`、`X-Sidecar-Roles` 请求头）。
-3. **前端组件**：安装 `@fyraopen/ai-chat-vue@2.5.1`（Vue 3）或 `@fyraopen/ai-chat-widget@2.5.1`（跨框架 `<fyra-ai-chat>`），指向你的 BFF `/api/ai` 即可。
+3. **前端组件**：安装 `@fyraopen/ai-chat-vue@2.6.0`（Vue 3）或 `@fyraopen/ai-chat-widget@2.6.0`（零框架 `<fyra-ai-chat>`），指向你的 BFF `/api/ai` 即可。
 
 ### 第 4 步：健康检查与 `fyra-doctor` 合规验收
 

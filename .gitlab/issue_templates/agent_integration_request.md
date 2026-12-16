@@ -12,7 +12,7 @@ labels: agent-handoff, integration
 
 ```yaml
 schema: fyra.agent-handoff.request.v1
-requester_repo: "liao/<your-app-repo>"
+requester_repo: "<your-org>/<your-app-repo>"
 requester_branch: "feat/fyra-integration"
 target_base: "fyraxbase" # fyraxbase | fyrabox | fyraharness
 request_type: "oauth_client_provision" # oauth_client_provision | api_gap | portal_register | harness_catalog_or_market | bug_fix

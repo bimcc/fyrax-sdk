@@ -37,7 +37,7 @@ final class McpServerHandler
         string $serverName = 'fyra-php-mcp',
         string $serverVersion = '1.0.0',
         ?string $assertionSecret = null,
-        bool $requireAssertion = false
+        bool $requireAssertion = true
     ) {
         $this->serverName = trim($serverName) !== '' ? trim($serverName) : 'fyra-php-mcp';
         $this->serverVersion = trim($serverVersion) !== '' ? trim($serverVersion) : '1.0.0';

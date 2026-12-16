@@ -18,12 +18,12 @@
 dependencies:
   fyra_core_sdk:
     git:
-      url: https://git.bimcc.com/liao/fyrax-mobile.git
-      ref: sdk-v0.1.0
-      path: packages/fyra_core_sdk
+      url: https://github.com/bimcc/fyrax-sdk.git
+      ref: main
+      path: sdks/flutter/fyra_core_sdk
 ```
 
-> 本地单仓开发时可临时使用 `path: ../packages/fyra_core_sdk`，发版与 CI 统一锁定语义化 Tag（如 `ref: sdk-v0.1.0`）。
+> 亦可使用内网公开镜像 `https://git.bimcc.com/fyraopen/fyrax-sdk.git`，发版与 CI 建议锁定具体语义化 Tag 或 Commit SHA。
 
 ## 最小使用示例
 
@@ -32,7 +32,7 @@ import 'package:fyra_core_sdk/fyra_core_sdk.dart';
 
 Future<void> main() async {
   const config = FyraServerConfig(
-    baseUrl: 'https://fyra.bimcc.com:8444',
+    baseUrl: 'https://fyrax.bimcc.com',
     clientId: 'your-mobile-app',
     redirectUri: 'yourapp://auth/callback',
     harnessServerUrl: 'https://fyra.bimcc.com:8451',
@@ -69,10 +69,10 @@ Future<void> main() async {
 ## 验证与单测
 
 ```bash
-cd packages/fyra_core_sdk
+cd sdks/flutter/fyra_core_sdk
 dart pub get
 dart analyze
 dart test
 ```
 
-完整契约详见 [`docs/MOBILE_PACKAGE_CONTRACTS.md`](../../docs/MOBILE_PACKAGE_CONTRACTS.md) 与 [`docs/SDK_ADOPTION_GUIDE.md`](../../docs/SDK_ADOPTION_GUIDE.md)。
+完整架构与契约详见 [`docs/product-architecture-and-integration-guide.md`](../../../docs/product-architecture-and-integration-guide.md) 与 [`contracts/fyra-mfe-v1.schema.json`](../../../contracts/fyra-mfe-v1.schema.json)。

@@ -1,324 +1,181 @@
 # FyraBase v2 Core 外部与业务系统后端接入指南
 
-Status: `active` (v2 Core)
-Updated: 2026-12-01
+Status: `active` (v2 Core)  
+Updated: 2026-12-16
 
-本指南面向需要与 **FyraBase v2 Core** 集成的业务后端（如团队聊天 / IM、ERP、OA、BI、AI 工作台与微前端子应用），覆盖 **Go（官方零依赖 SDK `sdk/go`）**、**Node.js / TypeScript（官方同构 SDK `@fyraxbase/sdk`）**、**Java / Spring Boot 3** 与 **cURL** 最小可运行范式。
+本指南面向需要与 **FyraBase v2 Core** 集成的业务后端（如团队聊天 / IM、文件管理、ERP、OA、BI、AI 工作台与微前端子应用），覆盖 **Node.js / TypeScript（`@fyraopen/fyrax-sdk/server`）**、**Go（`sdks/go`）**、**Python（`sdks/python`）**、**PHP（`sdks/php`）**、**Java / Spring Boot 3** 与 **零语言限制 Sidecar（`sdks/connector-sidecar`）**。
 
 ---
 
-## 1. SDK 选型矩阵（先选对模式，不造重复轮子）
+## 1. 多语言后端 SDK 选型矩阵（零重复造轮子）
 
-| 技术栈 | 推荐接入方式 | 适用场景 |
+| 技术栈 | 官方零依赖包 / 路径 | 覆盖能力 |
 | --- | --- | --- |
-| **Go 1.23+** | 官方零依赖集成 SDK [`sdk/go`](../../sdk/go/README.md) (`git.bimcc.com/liao/fyraxbase/sdk/go`) | HTTP/WebSocket 本地 RS256/EdDSA JWKS 验签、RBAC 与多租户中间件、30s iframe 验票、二级模块同步、铃铛提醒推送、AI 网关 F2 SSE 长流 |
-| **Node.js >= 20 / TS / 浏览器** | 官方零依赖同构 SDK [`packages/fyraxbase-sdk`](../../packages/fyraxbase-sdk/README.md) (`@fyraxbase/sdk`) | 前端 SPA + Node.js BFF（`createFyraxbaseClient` + `createFyraxbaseExternalAppClient`） |
-| **Java / Spring Boot 3** | Spring Security OAuth2 Resource Server（标准 OIDC/JWKS 验签）+ `RestClient` 薄封装（见下文 §5） | 政企 ERP / OA / 审批流接入 FyraX-Web（原 FyraBox）SSO、iframe 免登与站内提醒 |
-| **其他语言（Python / .NET / PHP）** | 标准 OIDC 库 + 基于 [`openapi-v2-core.yaml`](../../backend/contracts/openapi-v2-core.yaml) 的极薄 HTTP 调用（见下文 §6） | 按需接入 4 个核心扩展端点即可 |
+| **Node.js >= 20 / TS** | [`@fyraopen/fyrax-sdk/server`](../sdks/ts/README.md) (`v2.8.0`) | Fail-Closed 认证中间件、本地 RS256/ES256 JWKS 验签、`handleEmbedExchange`、签名 `embed-session` Cookie、`requireAction`/`requirePermission`/`requireWorkspace`、`verifyMcpAssertion` |
+| **Go 1.23+** | [`sdks/go`](../sdks/go/README.md) (`github.com/bimcc/fyrax-sdk/sdks/go`) | 本地 RS256/EdDSA JWKS 验签、`RequireAuth`/`RequirePermission`/`RequireAction`/`RequireTenantMatch`/`RequireWorkspaceMatch`、`EmbedExchangeHandler`、二级模块同步、铃铛提醒、AI F2 SSE 长流 |
+| **Python 3.11+** | [`sdks/python`](../sdks/python/README.md) (`fyraopen_sdk`) | 零依赖 `JwtJwksVerifier` (RS256 JWKS)、`EmbedTicketClient`、`IntegrationsClient`、Trusted-BFF v2 签名、默认 Fail-Closed 的 `McpServerHandler` |
+| **PHP 8.1+** | [`sdks/php`](../sdks/php/README.md) (`fyraopen/fyrax-sdk`) | 原生 OpenSSL `JwtJwksVerifier`、`EmbedTicketClient`、`IntegrationsClient`、`TrustedBffSigner` v2、默认 Fail-Closed 的 `McpServerHandler` |
+| **Java / .NET / Ruby / 任意语言** | [`sdks/connector-sidecar`](../sdks/connector-sidecar/README.md) 或 Spring Security OAuth2 | 独立零入侵 HTTP 边车（自动签发 Trusted-BFF v2 / 校验 MCP Assertion / 验票），或标准 OIDC/JWKS Resource Server |
 
-> **治理原则**：不要在多语言后端手写封装 129 个管理台 CRUD 接口；后端集成只需聚焦以下 **4 块高价值闭环**。
+> **治理原则**：所有业务后端路由必须遵循 **Fail-Closed（默认拒绝）** 原则：未携带有效凭据一律返回 `HTTP 401 UNAUTHENTICATED`，严禁回落到 `local-owner` 或匿名演示用户。
 
 ---
 
-## 2. 令牌与身份模式速查（避免混用！）
+## 2. 令牌与身份模式速查（避免混用）
 
-| 令牌类型 | 签发端点 | 签名算法 | 后端推荐校验方式 | 典型场景 |
+| 令牌类型 | 签发端点 | 签名算法 | 后端校验方式 | 典型场景 |
 | --- | --- | --- | --- | --- |
-| **OIDC `access_token`** | `POST /api/v1/oauth2/token` | **RS256** | 本地查缓存 JWKS（`GET /api/v1/oauth2/jwks`），校验 `token_use == "access_token"` | 外部应用 / 独立服务（含聊天 REST API & WebSocket 握手） |
-| **Consumer Context JWT** | `POST /api/v1/auth/consumer-context` | **EdDSA (Ed25519)** | 本地查缓存 JWKS（`GET /api/v1/auth/consumer-context/jwks`），严格校验 `typ` (`fyraxbase-context-v3+jwt`) | 内部深度治理应用（工作区与模块级授权） |
-| **30s iframe Embed Ticket** | 宿主调 `POST /api/v1/oauth2/embed-tickets` | 一次性随机票据 | 子系统后端持 `client_secret` 调 `POST /api/v1/oauth2/embed-tickets:verify` 原子消费 | 嵌入 FyraX-Web / FyraXCode Studio iframe 的业务页 |
-| **原生浏览器会话（Cookie / Bearer）** | `POST /api/v1/auth/login` | 平台内部 HS256 | 调 `GET /api/v1/auth/me` 或 `GET /api/v1/tenant/current` 实时校验（勿自行解签） | 同域 BFF 透传 FyraX-Web 会话 |
+| **OIDC `access_token`** | `POST /api/v1/oauth2/token` | **RS256 / ES256** | 本地查缓存 JWKS（`/.well-known/jwks.json` 或 `/api/v1/oauth2/jwks`），拒绝 `alg: none` 与 `id_token` | 外部应用 / 独立服务 REST & WebSocket 鉴权 |
+| **Consumer Context JWT** | `POST /api/v1/auth/consumer-context` | **EdDSA (Ed25519)** | 本地查缓存 JWKS（`/api/v1/auth/consumer-context/jwks`），校验 `typ` (`fyraxbase-context-v3+jwt`) | 内部深度治理应用（工作区与模块级授权） |
+| **30s iframe Embed Ticket** | 宿主调 `POST /api/v1/oauth2/embed-tickets` | 一次性随机票据 | 子系统后端在 `POST /api/auth/embed-exchange` 中调 `POST /api/v1/oauth2/embed-tickets:verify` 原子消费并签发签名 `HttpOnly; SameSite=None; Secure` Cookie | 嵌入 `FyraX-Web` / `FyraX-Desktop` iframe 的业务页 |
+| **原生浏览器会话（Cookie / Bearer）** | `POST /api/v1/auth/login` | 平台内部会话 | 调 `GET /api/v1/tenant/current` + `GET /api/v1/auth/me` 实时校验（透传 `Authorization` / `Cookie` / `X-Workspace-Id`） | 同域 BFF 透传 FyraX-Web 会话 |
+| **`X-Fyra-MCP-Assertion`** | FyraHarness / Connector Sidecar | **HMAC-SHA256** | `verifyMcpAssertion` 常量时间验签，校验 `exp`、`tenant_id`、`user_id`/`actor_id`、`workspace_id`、`tool_name` | Streamable HTTP MCP Server OBO 行级权限 |
 
 ---
 
-## 3. Go 后端接入（推荐：使用 `sdk/go`）
-
-`sdk/go` 仅依赖 Go 标准库（零第三方依赖），直接覆盖 **REST + WebSocket 鉴权、多租户隔离、iframe 验票、二级模块同步、铃铛提醒推送、AI 网关流式推理**。
+## 3. Node.js / TypeScript 后端接入（`@fyraopen/fyrax-sdk/server`）
 
 ```bash
-go env -w GOPRIVATE=git.bimcc.com
-go get git.bimcc.com/liao/fyraxbase/sdk/go@v1.0.0
-```
-
-### 3.1 本地 RS256 验签 + HTTP & WebSocket 中间件（典型：聊天/实时业务后端）
-
-```go
-verifier, err := fyraxbase.NewOIDCVerifier(
-    "https://fyra.example.com",
-    fyraxbase.WithIssuer("https://fyra.example.com"),
-    fyraxbase.WithAudience("chat-client-id"),
-    // 默认仅接受 token_use="access_token"，自动拒绝把 id_token 拿来调业务 API
-)
-
-// REST 路由：Bearer 鉴权 + 精确权限 + 跨租户防越权
-mux.Handle("/api/tenants/{tenantId}/rooms",
-    fyraxbase.RequireAuth(verifier)(
-        fyraxbase.RequirePermission("chat:read")(
-            fyraxbase.RequireTenantMatch(func(r *http.Request) string {
-                return r.PathValue("tenantId")
-            })(listRoomsHandler),
-        ),
-    ),
-)
-
-// WebSocket 握手：优先读 Authorization: Bearer，浏览器 WS 回退读 ?token=
-wsAuth := fyraxbase.RequireAuth(verifier, fyraxbase.WithTokenExtractor(
-    fyraxbase.ChainTokenExtractors(
-        fyraxbase.BearerTokenExtractor,
-        fyraxbase.QueryTokenExtractor("token"),
-    ),
-))
-mux.Handle("/ws/chat", wsAuth(wsUpgradeHandler))
-```
-
-若聊天服务与 FyraX-Web 同域复用原生浏览器会话 Cookie，可直接调用 `client.GetMeWithCookie(ctx, r.Header.Get("Cookie"))` 获取当前登录用户及 Home/Guest 租户身份。
-
-### 3.2 iframe 免登验票 + 门户模块注册 + 铃铛消息提醒
-
-```go
-client, err := fyraxbase.NewClient(fyraxbase.Config{
-    BaseURL:      "https://fyra.example.com",
-    ClientID:     os.Getenv("FYRA_CLIENT_ID"),
-    ClientSecret: os.Getenv("FYRA_CLIENT_SECRET"), // 严禁下发到前端！
-})
-
-// 1. iframe 30s 一次性免登票据原子验票（二次消费自动失败）
-identity, err := client.VerifyEmbedTicket(ctx, ticketFromPostMessage)
-
-// 2. 启动时同步二级菜单到 FyraX-Web（门户按 RBAC 自动过滤可见性）
-_, err = client.SyncModules(ctx, []fyraxbase.ExternalModule{
-    {
-        ModuleKey:          "team-chat",
-        Name:               "团队聊天",
-        Path:               "/chat",
-        EmbedMode:          fyraxbase.EmbedModeIframe,
-        RequiredPermission: "chat:access",
-    },
-})
-
-// 3. 聊天 @提及 / 离线消息 / 审批待办推送到 FyraX-Web 顶部铃铛（带 externalId 幂等键）
-_, err = client.PushNotification(ctx, fyraxbase.PushNotificationInput{
-    TenantID:       identity.TenantID,
-    TargetUsername: "bob",
-    ExternalID:     "chat-mention-msg-99102",
-    Title:          "收到新 @ 提醒",
-    Summary:        "Alice 在项目群提到了你：请确认今日发布清单",
-    Severity:       "info",
-    Category:       "chat",
-    ActionURL:      "/chat/rooms/release",
-    ModuleKey:      "team-chat",
-})
-```
-
-### 3.3 调用 AI 网关 F2 SSE 流式推理（聊天 `@AI` / 摘要 / 助手）
-
-```go
-catalog, err := client.ListAIModelDeployments(ctx, workloadToken, fyraxbase.AIModelDeploymentsQuery{
-    Workspace:      workspaceID,
-    DeclarationKey: "assistant",
-})
-// catalog.BillingClass 为只读治理投影（platform_billable / byoc_tenant）
-
-stream, err := client.StreamAIInference(ctx, workloadToken, fyraxbase.AIModelInferenceRequest{
-    Workspace:                  workspaceID,
-    DeclarationKey:             "assistant",
-    ExpectedBindingRevision:    catalog.BindingRevision,
-    DeploymentRef:              catalog.Items[0].DeploymentRef,
-    ExpectedDeploymentRevision: catalog.Items[0].DeploymentRevision,
-    Messages:                   []fyraxbase.AIModelMessage{{Role: "user", Content: "总结群聊里的待办事项"}},
-    // IdempotencyKey 留空时 SDK 自动生成 UUIDv4
-})
-defer stream.Close()
-
-for stream.Next() {
-    evt := stream.Event()
-    if evt.Type == "delta" {
-        pushChunkToWebSocket(evt.Content)
-    }
-}
-```
-
----
-
-## 4. Node.js / TypeScript 后端接入（使用 `@fyraxbase/sdk`）
-
-`@fyraxbase/sdk`（`2.0.0`）原生支持 Node.js >= 20（零外部依赖），直接用 `createFyraxbaseExternalAppClient`：
-
-```bash
-# .npmrc 配置私有 GitLab Group 588 仓库：
-# @fyraxbase:registry=https://git.bimcc.com/api/v4/groups/588/-/packages/npm/
-npm install @fyraxbase/sdk@2.0.0
+npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/packages/npm/
+npm install @fyraopen/fyrax-sdk@2.8.0
 ```
 
 ```ts
-import { createFyraxbaseExternalAppClient } from "@fyraxbase/sdk";
+import express from "express";
+import {
+  createFyraServerAuth,
+  requireAction,
+  requirePermission,
+  requireWorkspace,
+  verifyMcpAssertion,
+} from "@fyraopen/fyrax-sdk/server";
 
-const fyra = createFyraxbaseExternalAppClient({
-  baseUrl: process.env.FYRA_BASE_URL!,
+const auth = createFyraServerAuth({
+  baseUrl: process.env.FYRAXBASE_ORIGIN || "https://fyrax.bimcc.com",
   clientId: process.env.FYRA_CLIENT_ID!,
   clientSecret: process.env.FYRA_CLIENT_SECRET!,
-  redirectUri: "https://app.example.com/auth/callback",
+  sessionSecret: process.env.FYRA_EMBED_SESSION_SECRET!, // 必填 >= 32 字节，严禁硬编码
+  allowedOrigins: ["https://fyrax.bimcc.com", "dsh-app://app"],
+  allowLoopback: process.env.NODE_ENV !== "production",
 });
 
-// 1. iframe 验票
-const user = await fyra.verifyEmbedTicket(req.body.ticket);
+const app = express();
+app.use(express.json());
 
-// 2. 推送待办/聊天提醒（自动缓存并续期 client_credentials token）
-await fyra.pushNotification({
-  tenantId: user.tenantId,
-  targetUsername: "bob",
-  externalId: "approval-20261201-01",
-  title: "待审批单据",
-  summary: "采购申请 #1084 等待您审批",
-  severity: "warning",
-  category: "approval",
-  actionUrl: "/approvals/1084",
-  moduleKey: "approvals",
+// 1. iframe 30s 一次性票据原子兑换（POST JSON body，绝不信任 URL ?ticket=）
+app.post("/api/auth/embed-exchange", (req, res) => auth.handleEmbedExchange(req, res));
+
+// 2. 全量业务 API Fail-Closed 保护（embed-session -> Bearer JWKS -> Cookie introspect -> 401）
+app.use("/api", auth.createNodeMiddleware({ skipPaths: ["/api/auth/embed-exchange"] }));
+
+app.get("/api/files", requireWorkspace(), requirePermission("files:read"), (req, res) => {
+  res.json({ ok: true, workspaceId: req.fyraSession!.workspaceId, user: req.fyraSession!.username });
+});
+
+app.delete("/api/files/:id", requireWorkspace(), requireAction("file.delete"), (req, res) => {
+  res.json({ ok: true });
+});
+
+// 3. Streamable HTTP MCP 服务端 OBO 验签（未带合法 X-Fyra-MCP-Assertion 一律 401）
+app.post("/mcp", (req, res) => {
+  try {
+    const claims = verifyMcpAssertion(req, process.env.FYRA_MCP_ASSERTION_SECRET!);
+    res.json({ jsonrpc: "2.0", id: req.body?.id ?? null, result: { actor: claims.user_id, canApply: false } });
+  } catch (err: any) {
+    res.status(err.status || 401).json({ ok: false, code: err.code || "invalid_mcp_assertion" });
+  }
 });
 ```
+
+> 使用 Hono / Fastify / Next.js Route Handlers 时，直接调用 `auth.authenticateWebRequest(request)` 与 `auth.handleEmbedExchangeWeb(request)`。完整可运行 MCP Server 示例见 [`examples/mcp-server-minimal/server.mjs`](../examples/mcp-server-minimal/server.mjs)。
 
 ---
 
-## 5. Java / Spring Boot 3 后端接入（零造轮子范式）
+## 4. Go 后端接入（`sdks/go`）
 
-Java 团队直接复用 **Spring Security OAuth2 Resource Server** 做 RS256 JWKS 本地验签与权限映射，再用 Spring 6 原生 `RestClient` 封装 3 个 FyraBase 扩展接口即可（待有 2+ Java 系统长期深度接入时，可按此范式抽离为私有 Maven `fyraxbase-spring-boot-starter`）。
-
-### 5.1 `application.yml`（标准 OIDC + JWKS 自动缓存）
-
-```yaml
-spring:
-  security:
-    oauth2:
-      resourceserver:
-        jwt:
-          issuer-uri: https://fyra.example.com
-          jwk-set-uri: https://fyra.example.com/api/v1/oauth2/jwks
-
-fyraxbase:
-  base-url: https://fyra.example.com
-  client-id: ${FYRA_CLIENT_ID}
-  client-secret: ${FYRA_CLIENT_SECRET}
-```
-
-### 5.2 Spring Security 校验 `token_use=access_token`、`aud` 并映射 `permissions` / `roles`
-
-```java
-@Bean
-JwtDecoder fyraxbaseJwtDecoder(
-    @Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String jwkSetUri,
-    @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuer,
-    @Value("${fyraxbase.client-id}") String clientId
-) {
-    NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(jwkSetUri).build();
-    OAuth2TokenValidator<Jwt> validator = new DelegatingOAuth2TokenValidator<>(
-        JwtValidators.createDefaultWithIssuer(issuer),
-        jwt -> "access_token".equals(jwt.getClaimAsString("token_use"))
-            ? OAuth2TokenValidatorResult.success()
-            : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "access_token required", null)),
-        jwt -> jwt.getAudience() != null && jwt.getAudience().contains(clientId)
-            ? OAuth2TokenValidatorResult.success()
-            : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "audience mismatch", null))
-    );
-    decoder.setJwtValidator(validator);
-    return decoder;
-}
-
-@Bean
-JwtAuthenticationConverter fyraxbaseJwtAuthConverter() {
-    JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
-    converter.setJwtGrantedAuthoritiesConverter(jwt -> {
-        List<GrantedAuthority> out = new ArrayList<>();
-        List<String> perms = jwt.getClaimAsStringList("permissions");
-        if (perms != null) {
-            perms.forEach(p -> out.add(new SimpleGrantedAuthority(p)));
-        }
-        List<String> roles = jwt.getClaimAsStringList("roles");
-        if (roles != null) {
-            roles.forEach(r -> out.add(new SimpleGrantedAuthority("ROLE_" + r)));
-        }
-        return out;
-    });
-    return converter;
-}
-```
-
-### 5.3 iframe 验票与铃铛通知推送（Spring 6 `RestClient`）
-
-```java
-// 1. 消费 30s 一次性 iframe 免登票据
-Map<?, ?> identity = restClient.post()
-    .uri(baseUrl + "/api/v1/oauth2/embed-tickets:verify")
-    .headers(h -> h.setBasicAuth(clientId, clientSecret))
-    .contentType(MediaType.APPLICATION_JSON)
-    .body(Map.of("ticket", ticket))
-    .retrieve()
-    .body(Map.class);
-
-// 2. 获取 client_credentials Token（建议在内存中按 expires_in - 30s 缓存）
-MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
-form.add("grant_type", "client_credentials");
-form.add("scope", "integrations:write");
-Map<?, ?> tokenRes = restClient.post()
-    .uri(baseUrl + "/api/v1/oauth2/token")
-    .headers(h -> h.setBasicAuth(clientId, clientSecret))
-    .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-    .body(form)
-    .retrieve()
-    .body(Map.class);
-String m2mToken = (String) tokenRes.get("access_token");
-
-// 3. 推送站内提醒
-restClient.post()
-    .uri(baseUrl + "/api/v1/integrations/notifications")
-    .headers(h -> h.setBearerAuth(m2mToken))
-    .contentType(MediaType.APPLICATION_JSON)
-    .body(Map.of(
-        "tenantId", tenantId,
-        "targetUsername", "bob",
-        "externalId", "erp-order-8821",
-        "title", "合同审批待办",
-        "summary", "合同 #8821 等待复核",
-        "severity", "info",
-        "category", "approval",
-        "actionUrl", "/orders/8821",
-        "moduleKey", "erp-orders"
-    ))
-    .retrieve()
-    .toBodilessEntity();
-```
-
----
-
-## 6. cURL 联调速查
+`sdks/go` 仅依赖 Go 标准库，公开可直接 `go get`（无需私有仓库凭证）：
 
 ```bash
-# 1. 查看 OIDC Discovery 与 RS256 JWKS
-curl -sS https://fyra.example.com/.well-known/openid-configuration | jq .
-curl -sS https://fyra.example.com/api/v1/oauth2/jwks | jq .
+go get github.com/bimcc/fyrax-sdk/sdks/go
+```
+
+```go
+verifier, _ := fyraxbase.NewOIDCVerifier(
+    "https://fyrax.bimcc.com",
+    fyraxbase.WithIssuer("https://fyrax.bimcc.com"),
+    fyraxbase.WithAudience(os.Getenv("FYRA_CLIENT_ID")),
+)
+
+client, _ := fyraxbase.NewClient(fyraxbase.Config{
+    BaseURL:      "https://fyrax.bimcc.com",
+    ClientID:     os.Getenv("FYRA_CLIENT_ID"),
+    ClientSecret: os.Getenv("FYRA_CLIENT_SECRET"),
+})
+
+// 1. iframe 30s 一次性票据原子兑换（POST JSON body + 签名 HttpOnly Cookie）
+mux.Handle("/api/auth/embed-exchange", fyraxbase.EmbedExchangeHandler(client, fyraxbase.EmbedExchangeConfig{
+    AllowedOrigins: []string{"https://fyrax.bimcc.com"},
+    SessionSecret:  os.Getenv("FYRA_EMBED_SESSION_SECRET"), // >= 32 bytes
+}))
+
+// 2. REST API：本地 RS256 验签 + 跨工作区隔离 + 动作/权限校验
+mux.Handle("/api/workspaces/{wsId}/export",
+    fyraxbase.RequireAuth(verifier)(
+        fyraxbase.RequireWorkspaceMatch(func(r *http.Request) string {
+            return r.PathValue("wsId")
+        })(
+            fyraxbase.RequireAction("doc.export")(exportHandler),
+        ),
+    ),
+)
+```
+
+更多 WebSocket 握手鉴权、二级模块同步、铃铛通知推送与 AI F2 SSE 流式调用见 [`sdks/go/README.md`](../sdks/go/README.md)。
+
+---
+
+## 5. Python 与 PHP 后端接入
+
+- **Python (`sdks/python`)**：零外部依赖提供 `JwtJwksVerifier`（RS256 JWKS 本地验签）、`EmbedTicketClient`、`IntegrationsClient`、`sign_trusted_bff_headers`（v2 角色签名）以及**默认 Fail-Closed (`require_assertion=True`)** 的 `McpServerHandler`。完整代码见 [`sdks/python/README.md`](../sdks/python/README.md)。
+- **PHP (`sdks/php`)**：零外部依赖提供 OpenSSL `JwtJwksVerifier`、`EmbedTicketClient`、`IntegrationsClient`、`TrustedBffSigner` 以及**默认 Fail-Closed (`$requireAssertion = true`)** 的 `McpServerHandler`。完整代码见 [`sdks/php/README.md`](../sdks/php/README.md)。
+
+---
+
+## 6. Java / Spring Boot 3 与 Connector Sidecar
+
+Java 团队可直接使用 Spring Security OAuth2 Resource Server 校验 `https://fyrax.bimcc.com/.well-known/jwks.json`（强制校验 `token_use == "access_token"` 与 `aud`），并用 Spring 6 `RestClient` 调用 `POST /api/v1/oauth2/embed-tickets:verify`；或者直接旁挂零语言限制的 [`sdks/connector-sidecar`](../sdks/connector-sidecar/README.md) 统一托管 Trusted-BFF v2 签名、MCP 发现代理与 OBO 断言签发。
+
+---
+
+## 7. cURL 联调速查
+
+```bash
+# 1. 查看 OIDC Discovery 与 JWKS
+curl -sS https://fyrax.bimcc.com/.well-known/openid-configuration | jq .
+curl -sS https://fyrax.bimcc.com/.well-known/jwks.json | jq .
 
 # 2. 原子消费 30s iframe 免登票据（服务端调用）
-curl -sS -X POST https://fyra.example.com/api/v1/oauth2/embed-tickets:verify \
+curl -sS -X POST https://fyrax.bimcc.com/api/v1/oauth2/embed-tickets:verify \
   -u "${FYRA_CLIENT_ID}:${FYRA_CLIENT_SECRET}" \
   -H "Content-Type: application/json" \
   -d '{"ticket":"<one-time-ticket>"}'
 
-# 3. 换取 integrations:write 机器令牌并推送提醒
-TOKEN=$(curl -sS -X POST https://fyra.example.com/api/v1/oauth2/token \
-  -u "${FYRA_CLIENT_ID}:${FYRA_CLIENT_SECRET}" \
-  -d "grant_type=client_credentials&scope=integrations:write" | jq -r .access_token)
-
-curl -sS -X POST https://fyra.example.com/api/v1/integrations/notifications \
-  -H "Authorization: Bearer ${TOKEN}" \
-  -H "Content-Type: application/json" \
-  -d '{"tenantId":"<tenant-uuid>","targetUsername":"alice","externalId":"demo-1","title":"测试提醒","severity":"info"}'
+# 3. 上线前一键 Fail-Closed 合规验收（检查 401 门禁、iframe 头、embed-exchange、MCP 鉴权）
+npx @fyraopen/doctor check-app \
+  --url https://your-app.bimcc.com \
+  --api-path /api/files \
+  --embed-exchange /api/auth/embed-exchange \
+  --mcp-url https://your-app.bimcc.com/mcp \
+  --host-origin https://fyrax.bimcc.com
 ```
 
 ---
 
-## 7. 安全核对清单（上线前必检）
+## 8. 安全核对清单（上线前必检）
 
-1. **`client_secret` 严禁进入浏览器代码或前端环境变量**：`embed-tickets:verify`、`integrations/modules`、`integrations/notifications`、`introspect` 必须仅在后端执行。
-2. **严格校验 `token_use == "access_token"` 与 `alg == "RS256"`**：拒绝 `alg: none`、拒绝把 `id_token` 当作业务 API Bearer Token。
-3. **强制校验 `tenant_id` 边界**：所有多租户业务路由（特别是聊天室/消息查询、跨租户 Guest 切换场景）必须把请求目标租户与 Token 中的 `tenant_id` 比对，防止水平越权。
-4. **复用 `externalId` 幂等键推送通知**：网络重试不会在 FyraX-Web 铃铛里产生重复提醒。
-5. **iframe `postMessage` 严禁使用 `targetOrigin = "*"`**：必须限定为 FyraBase 控制面配置的 `allowedOrigins`。
+1. **零匿名回落（Fail-Closed）**：未认证访问受保护 API 或无效票据访问 `/api/auth/embed-exchange` 必须严格返回 `401`。
+2. **`client_secret` 与 `sessionSecret` 严禁进入浏览器或硬编码**：`sessionSecret` 必须来自环境变量且 `>= 32` 字节。
+3. **严格校验 `alg`（仅 RS256/ES256）与 `token_use`（拒绝 `id_token`）**，防止算法混淆和令牌混用。
+4. **强制校验 `tenant_id` 与 `workspace_id` 隔离**：防止跨租户 / 跨工作区水平越权（IDOR）。
+5. **iframe 响应头合规**：禁止 `X-Frame-Options: DENY` / 跨源 `SAMEORIGIN`，显式配置 `Content-Security-Policy: frame-ancestors 'self' https://fyrax.bimcc.com`。
+6. **MCP Server 强制验签**：`tools/list` 与 `tools/call` 未携带有效 `X-Fyra-MCP-Assertion` 一律拒绝，且工具结果锁定 `canApply: false`。

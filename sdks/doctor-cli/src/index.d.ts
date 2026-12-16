@@ -13,7 +13,7 @@ export interface DoctorSuiteSummary {
 }
 
 export interface DoctorSuiteReport {
-  suite: "manifest" | "harness" | "mcp" | "scan";
+  suite: "manifest" | "harness" | "mcp" | "scan" | "check-app";
   target: string;
   ok: boolean;
   summary: DoctorSuiteSummary;
@@ -59,6 +59,17 @@ export interface ProbeHarnessOptions {
 export interface ProbeMcpOptions {
   url: string;
   headers?: Record<string, string>;
+  allowUnauthenticated?: boolean;
+  timeoutMs?: number;
+}
+
+export interface CheckAppOptions {
+  url: string;
+  apiPaths?: string | string[];
+  embedExchange?: string;
+  mcpUrl?: string;
+  hostOrigin?: string;
+  headers?: Record<string, string>;
   timeoutMs?: number;
 }
 
@@ -69,6 +80,11 @@ export interface ScanDirectoryOptions {
 
 export interface RunAllOptions {
   manifest?: string;
+  appUrl?: string;
+  apiPaths?: string | string[];
+  embedExchange?: string;
+  appMcpUrl?: string;
+  hostOrigin?: string;
   harnessUrl?: string;
   origin?: string;
   ssePath?: string;
@@ -80,6 +96,7 @@ export interface RunAllOptions {
   roles?: string | string[];
   signatureVersion?: "v1" | "v2";
   mcpUrl?: string;
+  allowUnauthenticated?: boolean;
   scanDir?: string;
   headers?: Record<string, string>;
   timeoutMs?: number;
@@ -90,6 +107,7 @@ export function validateManifest(manifest: unknown, target?: string): DoctorSuit
 export function validateManifestFile(filePath: string): DoctorSuiteReport;
 export function probeHarness(options: ProbeHarnessOptions): Promise<DoctorSuiteReport>;
 export function probeMcp(options: ProbeMcpOptions): Promise<DoctorSuiteReport>;
+export function checkApp(options: CheckAppOptions): Promise<DoctorSuiteReport>;
 export function scanDirectory(targetPath: string, options?: ScanDirectoryOptions): DoctorScanReport;
 export function runAllChecks(options?: RunAllOptions): Promise<DoctorAllReport>;
 export function formatReport(report: DoctorSuiteReport | DoctorAllReport): string;

@@ -32,7 +32,7 @@ class McpServerHandler:
         server_name: str = "fyra-python-mcp",
         server_version: str = "1.0.0",
         assertion_secret: str | None = None,
-        require_assertion: bool = False,
+        require_assertion: bool = True,
     ) -> None:
         self.server_name = server_name.strip() or "fyra-python-mcp"
         self.server_version = server_version.strip() or "1.0.0"

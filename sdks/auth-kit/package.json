@@ -1,6 +1,6 @@
 {
   "name": "@fyraopen/auth-kit",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "license": "MIT",
   "type": "module",
   "description": "FyraX Hosted OIDC PKCE & embed-ticket Dual-Mode Auth Kit, Vue 3 Components (<FyraAuthGuard>, <FyraSignInButton>, <FyraSignInCard>, <FyraUserMenu>), Shadow DOM Web Components, and Standalone IIFE",
@@ -46,15 +46,15 @@
   ],
   "scripts": {
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
-    "build": "vite build && vite build -c vite.standalone.config.ts && vue-tsc -p tsconfig.build.json",
+    "build": "vite build && vite build -c vite.elements.config.ts && vite build -c vite.standalone.config.ts && vue-tsc -p tsconfig.build.json",
     "test": "vitest run",
     "prepack": "npm run build"
   },
   "dependencies": {},
   "peerDependencies": {
-    "@fyraopen/fyrax-sdk": "^2.5.0",
+    "@fyraopen/fyrax-sdk": "^2.8.0",
     "@fyraopen/theme-tokens": "^1.0.0",
-    "vue": "^3.5.0"
+    "vue": "^3.3.0"
   },
   "peerDependenciesMeta": {
     "@fyraopen/fyrax-sdk": {

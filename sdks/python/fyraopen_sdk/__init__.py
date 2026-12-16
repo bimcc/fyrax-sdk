@@ -1,6 +1,7 @@
 """Zero-dependency Python 3.11+ backend integration SDK for FyraBase & FyraHarness."""
 
 from .fyraxbase_client import EmbedTicketClient, FyraHttpError, IntegrationsClient
+from .jwt_verifier import JwtJwksVerifier, JwtVerificationError
 from .mcp_server import McpServerHandler
 from .trusted_bff import (
     McpAssertionClaims,
@@ -17,6 +18,8 @@ __all__ = [
     "EmbedTicketClient",
     "FyraHttpError",
     "IntegrationsClient",
+    "JwtJwksVerifier",
+    "JwtVerificationError",
     "McpAssertionClaims",
     "McpAssertionError",
     "McpServerHandler",

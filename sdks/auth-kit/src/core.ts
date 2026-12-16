@@ -6,9 +6,11 @@ import {
   type OidcUserInfo,
 } from '@fyraopen/fyrax-sdk';
 import {
+  createFyraEmbedAuthController,
   createFyraEmbedBridge,
   isEmbeddedInFyraBox,
   normalizeOrigin,
+  type FyraEmbedAuthControllerHandle,
   type FyraEmbedBridgeHandle,
   type FyraEmbedInitContext,
 } from '@fyraopen/fyrax-sdk/embed';
@@ -200,6 +202,20 @@ export interface FyraAuthKitOptions {
   refreshSession?: () => Promise<FyraAuthSession | FyraAuthUser | null>;
   /** Optional sign-out callback (e.g. call BFF logout endpoint). */
   onSignOut?: () => void | Promise<void>;
+  /**
+   * Optional callback invoked when the host shell broadcasts a `fyra:mfe:event`
+   * `session.logout` signal (after local auth-kit session state is cleared).
+   */
+  onSessionLogout?: (payload: unknown, hostOrigin?: string) => void | Promise<void>;
+  /**
+   * Optional dirty-state guard blocking automatic workspace switches in embedded mode
+   * while unsaved user edits exist.
+   */
+  isDirty?: () => boolean;
+  /** Invoked when a host workspace switch arrives while `isDirty()` returns `true`. */
+  onDeferredWorkspaceSwitch?: (ctx: FyraEmbedInitContext, hostOrigin: string) => void;
+  /** Optional guest application identifier forwarded on embedded ticket refresh RPCs. */
+  appId?: string;
   /** Optional navigation handler (defaults to window.location.assign). */
   navigate?: (url: string) => void;
   /** Optional Fetch implementation (for tests or custom runtimes). */
@@ -245,6 +261,7 @@ export interface FyraAuthKit {
   setLocale: (locale: FyraAuthLocale) => void;
   setSession: (sessionOrUser: FyraAuthSession | FyraAuthUser | null) => void;
   getEmbedBridge: () => FyraEmbedBridgeHandle | null;
+  getEmbedAuthController: () => FyraEmbedAuthControllerHandle<FyraAuthSession> | null;
   destroy: () => void;
 }
 
@@ -1033,7 +1050,8 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
   };
 
   let bridge: FyraEmbedBridgeHandle | null = null;
-  let lastConsumedTicket: string | null = null;
+  let embedController: FyraEmbedAuthControllerHandle<FyraAuthSession> | null = null;
+  let inFlightRefreshPromise: Promise<FyraAuthSession | null> | null = null;
   let lastRawError: unknown | null = null;
   let destroyed = false;
   const listeners = new Set<(next: FyraAuthState) => void>();
@@ -1066,8 +1084,16 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
     }
   };
 
-  const setSession = (sessionOrUser: FyraAuthSession | FyraAuthUser | null) => {
+  const applySessionToState = (
+    sessionOrUser: FyraAuthSession | FyraAuthUser | null,
+    syncController = true,
+  ): FyraAuthSession | null => {
     const normalized = normalizeSessionResult(sessionOrUser, mode);
+    if (syncController && embedController) {
+      embedController.setSession(normalized, {
+        workspaceId: normalized?.user.workspaceId ?? null,
+      });
+    }
     if (normalized) {
       lastRawError = null;
       patchState({
@@ -1085,42 +1111,27 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
         session: null,
       });
     }
+    return normalized;
   };
 
-  const consumeEmbedTicket = async (
-    ticket: string,
-    context: FyraEmbedInitContext | null,
-  ): Promise<FyraAuthSession | null> => {
-    const cleanTicket = ticket.trim();
-    if (!cleanTicket || cleanTicket === lastConsumedTicket) {
-      return state.session;
-    }
-    if (!options.exchangeEmbedTicket) {
-      const rawErr = 'exchangeEmbedTicket callback is required in embedded mode.';
-      lastRawError = rawErr;
-      patchState({
-        status: 'error',
-        error: localizeAuthKitError(rawErr, state.locale),
-      });
-      return null;
-    }
-    lastConsumedTicket = cleanTicket;
-    try {
-      const exchanged = await options.exchangeEmbedTicket(cleanTicket, context);
-      const normalized = normalizeSessionResult(exchanged, 'embedded');
-      setSession(normalized);
-      return normalized;
-    } catch (err) {
-      lastRawError = err;
-      patchState({
-        status: 'error',
-        authenticated: false,
-        user: null,
-        session: null,
-        error: localizeAuthKitError(err, state.locale),
-      });
-      return null;
-    }
+  const setSession = (sessionOrUser: FyraAuthSession | FyraAuthUser | null) => {
+    applySessionToState(sessionOrUser, true);
+  };
+
+  const applyHostVisualContext = (ctx: FyraEmbedInitContext) => {
+    const nextTheme: FyraAuthTheme = ctx.theme === 'dark' ? 'dark' : 'light';
+    const nextPal = getFyraPalette(ctx.paletteId ?? state.paletteId);
+    const safeAccent = sanitizeAccentHex(ctx.accentColor);
+    const nextAccent = safeAccent ?? (nextTheme === 'dark' ? nextPal.dark : nextPal.light);
+    const nextLocale = normalizeAuthLocale(ctx.locale || state.locale);
+    applyThemeSideEffect(nextTheme, nextPal.id, safeAccent);
+    patchState({
+      theme: nextTheme,
+      paletteId: nextPal.id,
+      accentColor: nextAccent,
+      locale: nextLocale,
+      hostChrome: typeof ctx.hostChrome === 'boolean' ? ctx.hostChrome : state.hostChrome,
+    });
   };
 
   const readStoredPkce = (): StoredPkceTransaction | null => {
@@ -1168,13 +1179,9 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
   };
 
   const signIn = async (params: FyraAuthSignInParams = {}): Promise<FyraAuthSignInResult> => {
-    if (mode === 'embedded' && bridge && options.exchangeEmbedTicket) {
-      const ack = await bridge.requestRefreshTicket();
-      const ticket = typeof ack.ticket === 'string' ? ack.ticket.trim() : '';
-      if (ticket) {
-        const session = await consumeEmbedTicket(ticket, bridge.getContext());
-        return { mode: 'embedded', session };
-      }
+    if (mode === 'embedded' && embedController && options.exchangeEmbedTicket) {
+      const session = await embedController.refreshSession({ reason: 'manual', force: true });
+      return { mode: 'embedded', session };
     }
 
     const redirectUri = resolveRedirectUri(params.redirectUri);
@@ -1321,44 +1328,49 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
   };
 
   const refreshSession = async (): Promise<FyraAuthSession | null> => {
-    try {
-      if (options.refreshSession) {
-        const refreshed = await options.refreshSession();
-        const normalized = normalizeSessionResult(refreshed, mode);
-        setSession(normalized);
-        return normalized;
-      }
-      if (mode === 'embedded' && bridge && options.exchangeEmbedTicket) {
-        const ack = await bridge.requestRefreshTicket();
-        const ticket = typeof ack.ticket === 'string' ? ack.ticket.trim() : '';
-        if (ticket) {
-          return await consumeEmbedTicket(ticket, bridge.getContext());
+    if (inFlightRefreshPromise) {
+      return inFlightRefreshPromise;
+    }
+    const run = (async (): Promise<FyraAuthSession | null> => {
+      try {
+        if (options.refreshSession) {
+          const refreshed = await options.refreshSession();
+          return applySessionToState(refreshed, true);
         }
+        if (mode === 'embedded' && embedController && options.exchangeEmbedTicket) {
+          return await embedController.refreshSession({ reason: 'manual', force: true });
+        }
+        if (state.session?.refreshToken) {
+          const tokens = await externalClient.refreshToken(state.session.refreshToken);
+          const userInfo = await externalClient.getUserInfo(tokens.access_token);
+          const nextSession = tokensToSession(tokens, userInfo, mode);
+          return applySessionToState(nextSession, true);
+        }
+        if (options.fetchSession) {
+          const fetched = await options.fetchSession();
+          return applySessionToState(fetched, true);
+        }
+        return state.session;
+      } catch (err) {
+        lastRawError = err;
+        patchState({
+          status: 'unauthenticated',
+          authenticated: false,
+          user: null,
+          session: null,
+          error: localizeAuthKitError(err, state.locale),
+        });
+        return null;
       }
-      if (state.session?.refreshToken) {
-        const tokens = await externalClient.refreshToken(state.session.refreshToken);
-        const userInfo = await externalClient.getUserInfo(tokens.access_token);
-        const nextSession = tokensToSession(tokens, userInfo, mode);
-        setSession(nextSession);
-        return nextSession;
+    })();
+
+    inFlightRefreshPromise = run;
+    try {
+      return await run;
+    } finally {
+      if (inFlightRefreshPromise === run) {
+        inFlightRefreshPromise = null;
       }
-      if (options.fetchSession) {
-        const fetched = await options.fetchSession();
-        const normalized = normalizeSessionResult(fetched, mode);
-        setSession(normalized);
-        return normalized;
-      }
-      return state.session;
-    } catch (err) {
-      lastRawError = err;
-      patchState({
-        status: 'unauthenticated',
-        authenticated: false,
-        user: null,
-        session: null,
-        error: localizeAuthKitError(err, state.locale),
-      });
-      return null;
     }
   };
 
@@ -1380,7 +1392,7 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
   const signOut = async (params?: FyraAuthSignOutParams): Promise<void> => {
     const priorIdToken = state.session?.idToken;
     clearStoredPkce();
-    lastConsumedTicket = null;
+    embedController?.clearSession();
     lastRawError = null;
     try {
       await options.onSignOut?.();
@@ -1453,30 +1465,14 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
       }
 
       const urlTicket = stripUrlTicketParam();
-      if (urlTicket && options.exchangeEmbedTicket) {
-        await consumeEmbedTicket(urlTicket, null);
-      }
 
       if (!bridge) {
         bridge = createFyraEmbedBridge({
           allowedHostOrigins,
-          onInitContext: async (ctx) => {
-            const nextTheme: FyraAuthTheme = ctx.theme === 'dark' ? 'dark' : 'light';
-            const nextPal = getFyraPalette(ctx.paletteId ?? state.paletteId);
-            const safeAccent = sanitizeAccentHex(ctx.accentColor);
-            const nextAccent = safeAccent ?? (nextTheme === 'dark' ? nextPal.dark : nextPal.light);
-            const nextLocale = normalizeAuthLocale(ctx.locale || state.locale);
-            applyThemeSideEffect(nextTheme, nextPal.id, safeAccent);
-            patchState({
-              theme: nextTheme,
-              paletteId: nextPal.id,
-              accentColor: nextAccent,
-              locale: nextLocale,
-              hostChrome: typeof ctx.hostChrome === 'boolean' ? ctx.hostChrome : true,
-            });
-            if (ctx.ticket && options.exchangeEmbedTicket) {
-              await consumeEmbedTicket(ctx.ticket, ctx);
-            }
+          autoReady: false,
+          onContext: (ctx, origin) => {
+            applyHostVisualContext(ctx);
+            return embedController ? embedController.handleHostContext(ctx, origin).then(() => undefined) : undefined;
           },
           onThemeChange: (nextTheme, _origin, accentColor) => {
             const safeAccent = sanitizeAccentHex(accentColor);
@@ -1502,21 +1498,71 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
             });
           },
         });
-        bridge.sendReady({ capabilities: ['auth-kit'] });
       }
 
-      if (!state.authenticated && options.fetchSession) {
-        try {
-          const existing = await options.fetchSession();
-          setSession(existing);
-        } catch (err) {
-          lastRawError = err;
-          patchState({
-            status: 'unauthenticated',
-            error: localizeAuthKitError(err, state.locale),
-          });
-        }
-      } else if (!state.authenticated && state.status === 'initializing') {
+      if (!embedController) {
+        embedController = createFyraEmbedAuthController<FyraAuthSession>({
+          bridge: () => bridge,
+          isEmbedded: true,
+          appId: options.appId ?? clientId,
+          getSessionWorkspaceId: (s) => s.user.workspaceId ?? null,
+          isDirty: options.isDirty,
+          onDeferredWorkspaceSwitch: options.onDeferredWorkspaceSwitch,
+          exchangeTicket: async (ticket, exCtx) => {
+            if (!options.exchangeEmbedTicket) {
+              throw new Error('exchangeEmbedTicket callback is required in embedded mode.');
+            }
+            const exchanged = await options.exchangeEmbedTicket(ticket, exCtx.hostContext);
+            return normalizeSessionResult(exchanged, 'embedded');
+          },
+          onAuthenticated: (session) => {
+            applySessionToState(session, false);
+          },
+          onSessionLogout: async (payload, hostOrigin) => {
+            lastRawError = null;
+            try {
+              await options.onSignOut?.();
+            } finally {
+              patchState({
+                status: 'unauthenticated',
+                authenticated: false,
+                user: null,
+                session: null,
+                error: null,
+              });
+            }
+            await options.onSessionLogout?.(payload, hostOrigin);
+          },
+          onFatalAuthError: (info) => {
+            lastRawError = info.error;
+            patchState({
+              status: 'error',
+              authenticated: false,
+              user: null,
+              session: null,
+              error: localizeAuthKitError(info.error, state.locale),
+            });
+          },
+        });
+      }
+
+      // Reserve urlTicket synchronously inside bootstrap(), then emit sendReady() immediately
+      // without blocking the host handshake on slow config/ticket exchanges.
+      const bootPromise = embedController.bootstrap({
+        urlTicket,
+        restore: options.fetchSession
+          ? async () => {
+              const existing = await options.fetchSession!();
+              return normalizeSessionResult(existing, 'embedded');
+            }
+          : undefined,
+      });
+
+      bridge.sendReady({ capabilities: ['auth-kit'] });
+
+      await bootPromise;
+
+      if (!state.authenticated && state.status === 'initializing') {
         patchState({ status: 'unauthenticated' });
       }
       return { ...state };
@@ -1558,8 +1604,11 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
 
   const destroy = () => {
     destroyed = true;
+    embedController?.destroy();
+    embedController = null;
     bridge?.destroy();
     bridge = null;
+    inFlightRefreshPromise = null;
     listeners.clear();
   };
 
@@ -1592,6 +1641,7 @@ export function createFyraAuthKit(options: FyraAuthKitOptions): FyraAuthKit {
     setLocale,
     setSession,
     getEmbedBridge: () => bridge,
+    getEmbedAuthController: () => embedController,
     destroy,
   };
 }

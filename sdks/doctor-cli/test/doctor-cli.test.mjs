@@ -13,6 +13,7 @@ import {
   validateManifestFile,
   probeHarness,
   probeMcp,
+  checkApp,
   scanDirectory,
   runAllChecks,
   runCli,
@@ -226,8 +227,9 @@ test("probeHarness flags insecure CORS echo and missing HTTP 400 credential guar
   }
 });
 
-test("probeMcp validates Streamable HTTP JSON-RPC initialize, tools/list schema, and read-only governance", async () => {
+test("probeMcp validates fail-closed unauth 401 rejection, initialize, tools/list schema, and read-only governance", async () => {
   let destructiveMode = false;
+  let requireAssertion = true;
   const mock = await startMockServer(async (req, res) => {
     const chunks = [];
     for await (const ch of req) chunks.push(ch);
@@ -250,6 +252,11 @@ test("probeMcp validates Streamable HTTP JSON-RPC initialize, tools/list schema,
     }
 
     if (body.method === "tools/list") {
+      if (requireAssertion && !req.headers["x-fyra-mcp-assertion"]) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, code: "missing_mcp_assertion" }));
+        return;
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -287,16 +294,37 @@ test("probeMcp validates Streamable HTTP JSON-RPC initialize, tools/list schema,
   });
 
   try {
-    const okReport = await probeMcp({ url: `${mock.baseUrl}/mcp` });
+    // 1. Authenticated probe against fail-closed MCP -> PASS (unauth rejected 401 + schemas pass)
+    const okReport = await probeMcp({
+      url: `${mock.baseUrl}/mcp`,
+      headers: { "X-Fyra-MCP-Assertion": "valid-probe-token" },
+    });
     assert.equal(okReport.ok, true, JSON.stringify(okReport, null, 2));
     assert.equal(okReport.summary.failed, 0);
+    assert.ok(okReport.checks.some((c) => c.id === "mcp.unauth_rejection" && c.status === "pass"));
 
+    // 2. Unauthenticated probe against fail-closed MCP -> PASS (auth_enforced)
+    const authEnforcedReport = await probeMcp({ url: `${mock.baseUrl}/mcp` });
+    assert.equal(authEnforcedReport.ok, true, JSON.stringify(authEnforcedReport, null, 2));
+    assert.ok(authEnforcedReport.checks.some((c) => c.id === "mcp.unauth_rejection" && c.status === "pass"));
+
+    // 3. Destructive tool fails read-only governance
     destructiveMode = true;
-    const failReport = await probeMcp({ url: `${mock.baseUrl}/mcp` });
+    const failReport = await probeMcp({
+      url: `${mock.baseUrl}/mcp`,
+      headers: { "X-Fyra-MCP-Assertion": "valid-probe-token" },
+    });
     assert.equal(failReport.ok, false);
     const failedIds = new Set(failReport.checks.filter((c) => c.status === "fail").map((c) => c.id));
     assert.ok(failedIds.has("mcp.tool_schema.drop_table"));
     assert.ok(failedIds.has("mcp.tool_readonly.drop_table"));
+
+    // 4. Open/unauthenticated MCP (returns 200 without X-Fyra-MCP-Assertion) -> P0 FAIL!
+    destructiveMode = false;
+    requireAssertion = false;
+    const openFailReport = await probeMcp({ url: `${mock.baseUrl}/mcp` });
+    assert.equal(openFailReport.ok, false);
+    assert.ok(openFailReport.checks.some((c) => c.id === "mcp.unauth_rejection" && c.status === "fail"));
   } finally {
     await mock.close();
   }
@@ -342,8 +370,158 @@ test("scanDirectory detects API keys, client_secret literals, and wildcard targe
     assert.ok(codes.has("secret.hardcoded_client_secret"));
     assert.ok(codes.has("security.wildcard_target_origin"));
     assert.ok(codes.has("security.wildcard_post_message"));
+
+    // New v1.1.0 scan rules: hardcoded loopback ports, legacy :8444-:8447, local-owner, hand-rolled embed-exchange
+    const antiPatternDir = path.join(tmpDir, "antipatterns");
+    fs.mkdirSync(antiPatternDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(antiPatternDir, "legacy.ts"),
+      [
+        `const devUrl = "http://127.0.0.1:4173";`,
+        `const apiUrl = "http://127.0.0.1:18090";`,
+        `const oldHost = "https://fyra.bimcc.com:8444";`,
+        `const fallbackUser = req.user ?? { id: "local-owner" };`,
+        `const bridge = createFyraEmbedBridge({ allowedHostOrigins: ["https://fyrax.bimcc.com"] });`,
+        `fetch("/api/auth/embed-exchange", { method: "POST" });`,
+      ].join("\n"),
+      "utf8"
+    );
+    const apReport = scanDirectory(antiPatternDir);
+    assert.equal(apReport.ok, false);
+    const apCodes = new Set(apReport.findings.map((f) => f.code));
+    assert.ok(apCodes.has("config.hardcoded_loopback_port"));
+    assert.ok(apCodes.has("config.legacy_fyra_port"));
+    assert.ok(apCodes.has("security.local_owner_fallback"));
+    assert.ok(apCodes.has("embed.hand_rolled_exchange"));
+
+    // Clean canonical usage of createFyraEmbedAuthController passes cleanly
+    const canonicalDir = path.join(tmpDir, "canonical");
+    fs.mkdirSync(canonicalDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(canonicalDir, "good-embed.ts"),
+      [
+        `import { createFyraEmbedBridge, createFyraEmbedAuthController } from "@fyraopen/fyrax-sdk/embed";`,
+        `const bridge = createFyraEmbedBridge({ allowedHostOrigins: ["https://fyrax.bimcc.com"] });`,
+        `const auth = createFyraEmbedAuthController({ bridge, exchangeTicket: (ticket) => fetch("/api/auth/embed-exchange", { method: "POST", body: JSON.stringify({ ticket }) }) });`,
+      ].join("\n"),
+      "utf8"
+    );
+    const canonicalReport = scanDirectory(canonicalDir);
+    assert.equal(canonicalReport.ok, true, JSON.stringify(canonicalReport, null, 2));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("checkApp verifies fail-closed API auth, iframe embeddability headers, embed-exchange rejection, and MCP unauth rejection", async () => {
+  let failOpenMode = false;
+  const mock = await startMockServer(async (req, res) => {
+    if (req.url === "/") {
+      if (failOpenMode) {
+        res.writeHead(200, {
+          "Content-Type": "text/html",
+          "X-Frame-Options": "SAMEORIGIN",
+          "Content-Security-Policy": "frame-ancestors 'self'",
+        });
+      } else {
+        res.writeHead(200, {
+          "Content-Type": "text/html",
+          "Content-Security-Policy": "frame-ancestors 'self' https://fyrax.example.com",
+        });
+      }
+      res.end("<html><body>App</body></html>");
+      return;
+    }
+
+    if (req.url === "/api/files") {
+      if (failOpenMode) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ items: ["secret.pdf"] }));
+      } else {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, code: "UNAUTHENTICATED" }));
+      }
+      return;
+    }
+
+    if (req.url === "/api/auth/embed-exchange" && req.method === "POST") {
+      if (failOpenMode) {
+        res.writeHead(200, {
+          "Content-Type": "application/json",
+          "Set-Cookie": "fyra_embed_session=forged; Path=/",
+        });
+        res.end(JSON.stringify({ ok: true }));
+      } else {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, code: "INVALID_EMBED_TICKET" }));
+      }
+      return;
+    }
+
+    if (req.url === "/mcp" && req.method === "POST") {
+      if (failOpenMode) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { tools: [] } }));
+      } else {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, code: "missing_mcp_assertion" }));
+      }
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  try {
+    // 1. Compliant app passes all 4 checks
+    const okReport = await checkApp({
+      url: mock.baseUrl,
+      apiPaths: ["/api/files"],
+      embedExchange: "/api/auth/embed-exchange",
+      mcpUrl: `${mock.baseUrl}/mcp`,
+      hostOrigin: "https://fyrax.example.com",
+    });
+    assert.equal(okReport.ok, true, JSON.stringify(okReport, null, 2));
+    assert.equal(okReport.summary.failed, 0);
+
+    // 2. CLI invocation via runCli works cleanly
+    const cliRes = await runCli([
+      "check-app",
+      "--url",
+      mock.baseUrl,
+      "--api-path",
+      "/api/files",
+      "--embed-exchange",
+      "/api/auth/embed-exchange",
+      "--mcp-url",
+      `${mock.baseUrl}/mcp`,
+      "--host-origin",
+      "https://fyrax.example.com",
+      "--json",
+    ]);
+    assert.equal(cliRes.exitCode, 0);
+    assert.equal(JSON.parse(cliRes.output).suite, "check-app");
+
+    // 3. Non-compliant app triggers all 4 P0 failures
+    failOpenMode = true;
+    const failReport = await checkApp({
+      url: mock.baseUrl,
+      apiPaths: ["/api/files"],
+      embedExchange: "/api/auth/embed-exchange",
+      mcpUrl: `${mock.baseUrl}/mcp`,
+      hostOrigin: "https://fyrax.example.com",
+    });
+    assert.equal(failReport.ok, false);
+    const failedIds = new Set(failReport.checks.filter((c) => c.status === "fail").map((c) => c.id));
+    assert.ok(failedIds.has("app.auth.fail_closed"));
+    assert.ok(failedIds.has("app.embed.x_frame_options"));
+    assert.ok(failedIds.has("app.embed.csp_frame_ancestors"));
+    assert.ok(failedIds.has("app.embed_exchange.fail_closed"));
+    assert.ok(failedIds.has("app.embed_exchange.set_cookie"));
+    assert.ok(failedIds.has("app.mcp.unauth_rejection"));
+  } finally {
+    await mock.close();
   }
 });
 
@@ -358,8 +536,8 @@ test("real subprocess bin/fyra-doctor.mjs exits cleanly with 0 and valid stdout 
       const chunks = [];
       for await (const ch of req) chunks.push(ch);
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
       if (body.method === "initialize") {
+        res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
         res.end(
           JSON.stringify({
             jsonrpc: "2.0",
@@ -367,7 +545,11 @@ test("real subprocess bin/fyra-doctor.mjs exits cleanly with 0 and valid stdout 
             result: { protocolVersion: "2025-03-26", serverInfo: { name: "ok-mcp", version: "1.0.0" } },
           })
         );
+      } else if (!req.headers["x-fyra-mcp-assertion"]) {
+        res.writeHead(401, { "Content-Type": "application/json", Connection: "close" });
+        res.end(JSON.stringify({ ok: false, code: "missing_mcp_assertion" }));
       } else {
+        res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
         res.end(
           JSON.stringify({
             jsonrpc: "2.0",

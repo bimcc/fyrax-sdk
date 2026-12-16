@@ -7,14 +7,14 @@ labels: agent-handoff, ready-for-consumer
 ```yaml
 schema: fyra.agent-handoff.receipt.v1
 request_issue: "#<issue-number>"
-base_repo: "liao/fyraxbase" # liao/fyraxbase | liao/fyrabox | liao/fyraharness
+base_repo: "fyraxbase" # fyraxbase | fyrax-web | fyraharness
 commit_sha: "<full-or-short-git-sha>"
 release_tag: "" # 如 v2-core-rXX 或 sdk/go/v1.x.x
 sdk_versions:
-  go_sdk: "git.bimcc.com/liao/fyraxbase/sdk/go@v1.0.0"
-  ts_sdk: "@fyraxbase/sdk@2.0.0"
-staging_base_url: "https://fyra.bimcc.com:8444"
-openapi_contract_path: "backend/contracts/openapi-v2-core.yaml"
+  go_sdk: "github.com/bimcc/fyrax-sdk/sdks/go@v1.1.0"
+  ts_sdk: "@fyraopen/fyrax-sdk@2.8.0"
+staging_base_url: "https://fyrax.bimcc.com"
+openapi_contract_path: "contracts/openapi-v2-core.yaml"
 status: "ready" # ready | partial | rejected
 ```
 

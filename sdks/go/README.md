@@ -12,14 +12,14 @@ go get github.com/bimcc/fyrax-sdk/sdks/go@v1.0.0
 For local multi-repo development before tagging new changes, add a temporary workspace or `replace` directive:
 
 ```text
-replace github.com/bimcc/fyrax-sdk/sdks/go => ../fyraxbase/sdk/go
+replace github.com/bimcc/fyrax-sdk/sdks/go => ../fyrax-sdk/sdks/go
 ```
 
 ## Scope (Focused on Backend Integration, Not Admin CRUD)
 
 This module is intentionally slim and covers the 4 backend-only / security-sensitive integration surfaces:
 
-1. **Local JWT / JWKS Verification & HTTP/WebSocket Middleware** (`NewOIDCVerifier`, `NewConsumerContextVerifier`, `RequireAuth`, `RequireConsumerContext`, `RequirePermission`, `RequireRole`, `RequireTenantMatch`)
+1. **Local JWT / JWKS Verification & HTTP/WebSocket Middleware** (`NewOIDCVerifier`, `NewConsumerContextVerifier`, `RequireAuth`, `RequireConsumerContext`, `RequirePermission`, `RequireAction`, `RequireRole`, `RequireTenantMatch`, `RequireWorkspaceMatch`)
    - Supports **RS256** (`/api/v1/oauth2/jwks`) and **EdDSA / Ed25519** (`/api/v1/auth/consumer-context/jwks`)
    - ETag (`If-None-Match` / `304 Not Modified`) JWKS cache + rate-limited key-rotation refresh
    - Rejects `alg: none` / algorithm confusion and blocks `id_token` from API Bearer routes by default
@@ -44,6 +44,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 
 	fyraxbase "github.com/bimcc/fyrax-sdk/sdks/go"
 )
@@ -121,16 +122,11 @@ func main() {
 		_ = claims
 	})))
 
-	// 6. iframe 30s single-use ticket exchange endpoint (fyra.mfe.v1)
-	mux.HandleFunc("/api/auth/embed-exchange", func(w http.ResponseWriter, r *http.Request) {
-		ticket := r.URL.Query().Get("ticket")
-		verified, err := client.VerifyEmbedTicket(r.Context(), ticket)
-		if err != nil {
-			http.Error(w, "invalid ticket", http.StatusUnauthorized)
-			return
-		}
-		fmt.Fprintf(w, "signed in as %s (tenant=%s workspace=%s)", verified.Username, verified.TenantID, verified.WorkspaceID)
-	})
+	// 6. iframe 30s single-use ticket exchange endpoint (fyra.mfe.v1) — JSON POST body (never query ?ticket=)
+	mux.Handle("/api/auth/embed-exchange", fyraxbase.EmbedExchangeHandler(client, fyraxbase.EmbedExchangeConfig{
+		AllowedOrigins: []string{"https://fyrax.bimcc.com"},
+		SessionSecret:  os.Getenv("FYRA_EMBED_SESSION_SECRET"), // required >= 32 bytes
+	}))
 
 	log.Fatal(http.ListenAndServe(":8090", mux))
 }
@@ -173,8 +169,8 @@ return stream.Err()
 ## Verification
 
 ```bash
-go -C sdk/go vet ./...
-go -C sdk/go test -count=1 ./...
+go -C sdks/go vet ./...
+go -C sdks/go test -count=1 ./...
 # On Linux/macOS or Windows with CGO_ENABLED=1:
-go -C sdk/go test -race -count=1 ./...
+go -C sdks/go test -race -count=1 ./...
 ```

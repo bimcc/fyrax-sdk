@@ -249,7 +249,7 @@ function cmdInit(positionals, flags) {
   const startUrl =
     typeof flags["start-url"] === "string" && flags["start-url"].trim()
       ? flags["start-url"].trim()
-      : "https://fyra.bimcc.com:8450/?singleAppMode=1";
+      : "https://fyrax.bimcc.com/?singleAppMode=1";
   const scheme =
     typeof flags.scheme === "string" && flags.scheme.trim()
       ? flags.scheme.trim().toLowerCase()

@@ -18,7 +18,7 @@ When a business system needs a native PC client with enterprise SSO, OS-encrypte
 
 ```bash
 # Public GitLab fyraopen npm registry (no token required):
-# npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/packages/npm/
+npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/packages/npm/
 npm install @fyraopen/desktop-shell
 ```
 
@@ -38,7 +38,7 @@ npm install @fyraopen/desktop-shell
 npx fyrax-desktop-lite init ./my-erp-desktop \
   --brand "星云项目管理系统 PC 轻量版" \
   --app-id com.bimcc.nebula.erp.lite \
-  --start-url "https://fyra.bimcc.com:8450/?app=nebula-erp&singleAppMode=1" \
+  --start-url "https://fyrax.bimcc.com/?app=nebula-erp&singleAppMode=1" \
   --scheme nebula-erp
 
 # 2. Validate configuration fail-closed
@@ -59,8 +59,8 @@ See [examples/erp-lite-demo/fyrax-desktop.config.json](examples/erp-lite-demo/fy
   "brandName": "星云项目管理系统 PC 轻量版",
   "productSubtitle": "企业工程协同 · AI 副驾驶轻量桌面端",
   "version": "1.0.0",
-  "startUrl": "https://fyra.bimcc.com:8450/?app=nebula-erp&singleAppMode=1",
-  "fyraxbaseOrigin": "https://fyra.bimcc.com:8444",
+  "startUrl": "https://fyrax.bimcc.com/?app=nebula-erp&singleAppMode=1",
+  "fyraxbaseOrigin": "https://fyrax.bimcc.com",
   "harnessServerUrl": "https://fyra.bimcc.com:8451/api/dsh/v1",
   "allowedOrigins": ["https://*.bimcc.*"],
   "deepLinkScheme": "nebula-erp",
@@ -100,7 +100,7 @@ if (bridge) {
   const unsubscribe = bridge.auth.onSessionChange((next) => {
     console.log("authenticated:", next.authenticated, next.user?.username);
   });
-  await bridge.shell.openExternal("https://fyra.bimcc.com:8450");
+  await bridge.shell.openExternal("https://fyrax.bimcc.com");
   await bridge.window.setTitle(`${info.brandName} - Workspace`);
   unsubscribe();
 }

@@ -21,7 +21,7 @@
 │ ③ 分级 UI 与壳体套件（4 档按需选，不强绑框架）                               │
 │    • L1   无 UI 协议底座：@fyraopen/fyrax-sdk / sdks/go（完全保留自有 UI）   │
 │    • L1.5 轻量样式令牌：@fyraopen/theme-tokens（纯 --fyra-* CSS 变量同步）   │
-│    • L2   标准脱壳工作台：@fyrax/web-shell-vue + @fyraopen/ai-chat-{vue,wc}  │
+│    • L2   开箱即用组件：@fyraopen/auth-kit + @fyraopen/ai-chat-{vue,widget}  │
 │    • L3   AI/声明式整壳：fyra.portal-manifest.v1 + FyraXCode PageIR v2       │
 ├─────────────────────────────────────────────────────────────────────────────┤
 │ ② 统一宿主容器能力协议（唯一超集 fyra.mfe.v1，按需能力协商）                  │
@@ -51,7 +51,7 @@
 | :--- | :--- | :--- | :--- |
 | **L1：无 UI 协议底座** | `@fyraopen/fyrax-sdk`、`sdks/go`、`@fyraopen/harness-web-sdk` | 已有完整独立设计体系的外部系统 | 仅对接鉴权/嵌入协议/AI 流，完全保留自有 UI |
 | **L1.5：轻量样式令牌** | `@fyraopen/theme-tokens`（纯 `--fyra-*` CSS 变量 + 主题同步） | **第三方系统不用我们的壳，但希望统一 UI 视觉风格** | 零框架绑定（Vue/React/原生通用），自动响应宿主亮/暗主题与强调色 |
-| **L2：标准脱壳工作台壳** | `@fyrax/web-shell-vue` + `@fyraopen/ai-chat-{vue,widget}` | **自研核心业务应用**（只做中间业务画布，外圈统一壳） | **独立域名**展示完整顶栏/左侧菜单/AI 边栏；**嵌入门户/移动端**自动脱壳隐藏重复导航防套娃 |
+| **L2：开箱即用认证与 AI 组件** | `@fyraopen/auth-kit` + `@fyraopen/fyrax-sdk/embed` + `@fyraopen/ai-chat-{vue,widget}` | **自研核心业务应用**（专注业务画布，开箱复用双态认证、头像菜单、脱壳协同与 AI 对话） | **独立域名**展示完整自有导航/认证头像/AI 边栏；**嵌入门户/移动端**通过 `isEmbedded` 自动脱壳隐藏重复导航防套娃 |
 | **L3：声明式与 AI 生成整壳** | `fyra.portal-manifest.v1`（含 `shellLayout`/`themeTokens`）+ `FyraXCode PageIR v2` | 私有化单品白标交付、集团定制门户、AI 对话动态调整布局与皮肤 | **安全硬壳不可变**，AI 仅生成受 Schema 校验的 JSON 清单与 `PageIR v2`（零 `eval`、零自由 JS、可预览与回滚） |
 
 ---

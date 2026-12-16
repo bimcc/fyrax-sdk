@@ -658,7 +658,7 @@
           accentColor,
           themeTokens: THEME_TOKENS[state.theme],
           locale: "en-US",
-          verifyEndpoint: "http://127.0.0.1:8080/api/v1/oauth2/embed-tickets:verify",
+          verifyEndpoint: "https://fyrax.bimcc.com/api/v1/oauth2/embed-tickets:verify",
           platform: platformMap[surface] || "fyrax-web",
           surface,
           mobileMode: surface === "mobile" ? "dedicated_h5" : "responsive_web",
@@ -772,7 +772,7 @@
             replyAck(requestId, true, {
               ticket: freshTicket,
               expiresInSeconds: 30,
-              verifyEndpoint: "http://127.0.0.1:8080/api/v1/oauth2/embed-tickets:verify",
+              verifyEndpoint: "https://fyrax.bimcc.com/api/v1/oauth2/embed-tickets:verify",
             });
             break;
           }

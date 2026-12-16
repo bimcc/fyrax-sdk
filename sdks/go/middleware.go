@@ -258,3 +258,54 @@ func RequireTenantMatch(tenantFromRequest func(r *http.Request) string, opts ...
 		})
 	}
 }
+
+// RequireWorkspaceMatch prevents cross-workspace horizontal privilege escalation by ensuring the
+// authenticated token's workspace_id is non-empty and matches the workspace extracted from the request.
+func RequireWorkspaceMatch(workspaceFromRequest func(r *http.Request) string, opts ...MiddlewareOption) func(http.Handler) http.Handler {
+	cfg := defaultMiddlewareConfig(opts)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			claims, ok := ClaimsFromContext(r.Context())
+			if !ok {
+				cfg.onError(w, r, http.StatusUnauthorized, "unauthorized", ErrMissingBearerToken)
+				return
+			}
+			if workspaceFromRequest == nil {
+				cfg.onError(w, r, http.StatusForbidden, "workspace_mismatch", ErrForbidden)
+				return
+			}
+			targetWorkspace := strings.TrimSpace(workspaceFromRequest(r))
+			if targetWorkspace == "" || strings.TrimSpace(claims.WorkspaceID) == "" || strings.TrimSpace(claims.WorkspaceID) != targetWorkspace {
+				cfg.onError(w, r, http.StatusForbidden, "workspace_mismatch", ErrForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// RequireAction enforces that the authenticated OIDC principal carries the exact action key.
+func RequireAction(action string, opts ...MiddlewareOption) func(http.Handler) http.Handler {
+	return RequireAnyAction([]string{action}, opts...)
+}
+
+// RequireAnyAction enforces that the authenticated OIDC principal carries at least one listed action key.
+func RequireAnyAction(actions []string, opts ...MiddlewareOption) func(http.Handler) http.Handler {
+	cfg := defaultMiddlewareConfig(opts)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			claims, ok := ClaimsFromContext(r.Context())
+			if !ok {
+				cfg.onError(w, r, http.StatusUnauthorized, "unauthorized", ErrMissingBearerToken)
+				return
+			}
+			for _, a := range actions {
+				if claims.HasAction(a) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+			cfg.onError(w, r, http.StatusForbidden, "forbidden_action", ErrForbidden)
+		})
+	}
+}

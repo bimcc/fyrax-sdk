@@ -9,6 +9,8 @@ import unittest
 from fyraopen_sdk import (
     EmbedTicketClient,
     IntegrationsClient,
+    JwtJwksVerifier,
+    JwtVerificationError,
     McpAssertionError,
     McpServerHandler,
     build_trusted_bff_canonical_payload,
@@ -128,11 +130,14 @@ class FyraOpenSdkTest(unittest.TestCase):
             now_sec=fixed_now,
         )
 
+        # Default require_assertion=True is fail-closed: missing secret raises ValueError
+        with self.assertRaises(ValueError):
+            McpServerHandler(server_name="unconfigured-mcp")
+
         mcp = McpServerHandler(
             server_name="erp-py-mcp",
             server_version="1.0.0",
             assertion_secret=secret,
-            require_assertion=True,
         )
         mcp.register_tool(
             name="erp_query_order",
@@ -240,6 +245,192 @@ class FyraOpenSdkTest(unittest.TestCase):
         self.assertEqual(write_tok, "m2m-tok-write")
         token_calls_after = [c for c in calls if c[1].endswith("/oauth2/token")]
         self.assertEqual(len(token_calls_after), 2)
+
+    def test_jwt_jwks_verifier_rs256_security_guards_and_cooldown(self) -> None:
+        import base64
+        import hashlib
+        import secrets
+
+        def is_probable_prime(n: int) -> bool:
+            if n < 2:
+                return False
+            for small in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37):
+                if n == small:
+                    return True
+                if n % small == 0:
+                    return False
+            d = n - 1
+            s = 0
+            while d % 2 == 0:
+                d //= 2
+                s += 1
+            for a in (2, 3, 5, 7, 11, 13, 17, 19, 23, 29):
+                x = pow(a, d, n)
+                if x == 1 or x == n - 1:
+                    continue
+                for _ in range(s - 1):
+                    x = pow(x, 2, n)
+                    if x == n - 1:
+                        break
+                else:
+                    return False
+            return True
+
+        def gen_prime(bits: int) -> int:
+            while True:
+                cand = secrets.randbits(bits) | (3 << (bits - 2)) | 1
+                if is_probable_prime(cand):
+                    return cand
+
+        e = 65537
+        while True:
+            p = gen_prime(512)
+            q = gen_prime(512)
+            if p != q and (p - 1) % e != 0 and (q - 1) % e != 0:
+                break
+        n = p * q
+        phi = (p - 1) * (q - 1)
+        d = pow(e, -1, phi)
+        k = (n.bit_length() + 7) // 8
+
+        def b64u(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+        def sign_rs256(header: dict, payload: dict) -> str:
+            h = b64u(json.dumps(header, separators=(",", ":")).encode("utf-8"))
+            p_b64 = b64u(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+            digest_info = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(
+                f"{h}.{p_b64}".encode("ascii")
+            ).digest()
+            em = b"\x00\x01" + (b"\xff" * (k - len(digest_info) - 3)) + b"\x00" + digest_info
+            sig_int = pow(int.from_bytes(em, "big"), d, n)
+            return f"{h}.{p_b64}.{b64u(sig_int.to_bytes(k, 'big'))}"
+
+        jwk = {
+            "kty": "RSA",
+            "use": "sig",
+            "alg": "RS256",
+            "kid": "py-rsa-1",
+            "n": b64u(n.to_bytes(k, "big")),
+            "e": b64u(e.to_bytes((e.bit_length() + 7) // 8, "big")),
+        }
+        fixed_now = 1765111200
+        fetch_count = 0
+
+        def mock_http_get(_url: str) -> tuple[int, bytes]:
+            nonlocal fetch_count
+            fetch_count += 1
+            return 200, json.dumps({"keys": [jwk]}).encode("utf-8")
+
+        verifier = JwtJwksVerifier(
+            jwks_url="https://fyrax.example.com/.well-known/jwks.json",
+            issuer="https://fyrax.example.com",
+            audience="erp-py",
+            expected_tenant_id="t-acme",
+            http_get=mock_http_get,
+            now_provider=lambda: fixed_now,
+        )
+
+        # 1. Valid RS256 access_token
+        valid_tok = sign_rs256(
+            {"alg": "RS256", "typ": "JWT", "kid": "py-rsa-1"},
+            {
+                "iss": "https://fyrax.example.com",
+                "sub": "u-alice",
+                "aud": "erp-py",
+                "token_use": "access_token",
+                "tenant_id": "t-acme",
+                "iat": fixed_now - 10,
+                "nbf": fixed_now - 10,
+                "exp": fixed_now + 300,
+            },
+        )
+        claims = verifier.verify(valid_tok)
+        self.assertEqual(claims["sub"], "u-alice")
+        self.assertEqual(fetch_count, 1)
+
+        # 2. Unknown kid honors cooldown without refetching JWKS
+        unknown_kid_tok = sign_rs256(
+            {"alg": "RS256", "typ": "JWT", "kid": "unknown-99"},
+            {
+                "iss": "https://fyrax.example.com",
+                "sub": "u-alice",
+                "aud": "erp-py",
+                "token_use": "access_token",
+                "tenant_id": "t-acme",
+                "exp": fixed_now + 300,
+            },
+        )
+        with self.assertRaises(JwtVerificationError) as cm_kid:
+            verifier.verify(unknown_kid_tok)
+        self.assertEqual(cm_kid.exception.code, "unknown_kid")
+        self.assertEqual(fetch_count, 1)
+
+        # 3. Reject alg: none
+        none_tok = (
+            b64u(json.dumps({"alg": "none", "kid": "py-rsa-1"}).encode())
+            + "."
+            + b64u(json.dumps({"iss": "https://fyrax.example.com", "sub": "u-alice", "exp": fixed_now + 300}).encode())
+            + ".sig"
+        )
+        with self.assertRaises(JwtVerificationError) as cm_alg:
+            verifier.verify(none_tok)
+        self.assertEqual(cm_alg.exception.code, "invalid_algorithm")
+
+        # 4. Reject id_token
+        id_tok = sign_rs256(
+            {"alg": "RS256", "typ": "JWT", "kid": "py-rsa-1"},
+            {
+                "iss": "https://fyrax.example.com",
+                "sub": "u-alice",
+                "aud": "erp-py",
+                "token_use": "id_token",
+                "tenant_id": "t-acme",
+                "exp": fixed_now + 300,
+            },
+        )
+        with self.assertRaises(JwtVerificationError) as cm_use:
+            verifier.verify(id_tok)
+        self.assertEqual(cm_use.exception.code, "invalid_token_use")
+
+        # 5. Reject tampered payload
+        t_parts = valid_tok.split(".")
+        tampered_payload = b64u(
+            json.dumps(
+                {
+                    "iss": "https://fyrax.example.com",
+                    "sub": "u-admin",
+                    "aud": "erp-py",
+                    "token_use": "access_token",
+                    "tenant_id": "t-acme",
+                    "exp": fixed_now + 300,
+                }
+            ).encode()
+        )
+        with self.assertRaises(JwtVerificationError) as cm_sig:
+            verifier.verify(f"{t_parts[0]}.{tampered_payload}.{t_parts[2]}")
+        self.assertEqual(cm_sig.exception.code, "invalid_signature")
+
+        # 6. Reject expired
+        expired_tok = sign_rs256(
+            {"alg": "RS256", "typ": "JWT", "kid": "py-rsa-1"},
+            {
+                "iss": "https://fyrax.example.com",
+                "sub": "u-alice",
+                "aud": "erp-py",
+                "token_use": "access_token",
+                "tenant_id": "t-acme",
+                "exp": fixed_now - 60,
+            },
+        )
+        with self.assertRaises(JwtVerificationError) as cm_exp:
+            verifier.verify(expired_tok)
+        self.assertEqual(cm_exp.exception.code, "token_expired")
+
+        # 7. Reject tenant mismatch
+        with self.assertRaises(JwtVerificationError) as cm_tenant:
+            verifier.verify(valid_tok, tenant_id_override="t-other")
+        self.assertEqual(cm_tenant.exception.code, "tenant_mismatch")
 
 
 if __name__ == "__main__":

@@ -3,9 +3,9 @@
 > **10 分钟快速上手 & 一键部署模板**：
 > - 首次部署与全套包版本安装速查，请先阅读 **[《FyraHarness 10 分钟快速部署与开放接入指南》](fyraharness-10min-quickstart.md)**；
 > - 开箱即用的 Docker Compose / Connector Sidecar / `.env.example` / Nginx SSE 生产配置见 **[`examples/fyraharness-standalone-deploy/`](../examples/fyraharness-standalone-deploy/README.md)**；
-> - 原 `fyraopen/fyra-ai-sdk` 已退役并永久下线，当前最新版本为 `@fyraopen/harness-web-sdk@2.2.1`、`@fyraopen/ai-chat-vue@2.5.1`、`@fyraopen/ai-chat-widget@2.5.1`（统一由 `fyraopen/fyrax-sdk` 发布）。
+> - 原 `fyraopen/fyra-ai-sdk` 已退役并永久下线，当前最新版本为 `@fyraopen/harness-web-sdk@2.2.1`、`@fyraopen/ai-chat-vue@2.6.0`、`@fyraopen/ai-chat-widget@2.6.0`（统一由 `fyraopen/fyrax-sdk` 发布）。
 
-`@fyraopen/harness-web-sdk`、`@fyraopen/ai-chat-vue` 与 `@fyraopen/ai-chat-widget` 已彻底解耦：**零 `@fyraxbase/sdk` 运行时依赖**。无论你的业务系统**不使用 FyraBase**（保留自有账号、权限与大模型），还是已经接入 **完整 FyraBase 底座与 FyraX-Web 门户**，都可以通过同一套前端组件与协议快速落地，并且支持后续零重写平滑演进。
+`@fyraopen/harness-web-sdk`、`@fyraopen/ai-chat-vue` 与 `@fyraopen/ai-chat-widget` 已彻底解耦：**零 `FyraBase` 底座与 `@fyraopen/fyrax-sdk` 运行时依赖**。无论你的业务系统**不使用 FyraBase**（保留自有账号、权限与大模型），还是已经接入 **完整 FyraBase 底座与 FyraX-Web 门户**，都可以通过同一套前端组件与协议快速落地，并且支持后续零重写平滑演进。
 
 ---
 
@@ -143,8 +143,9 @@ FyraHarness Server Mode（HARNESS_AUTH_MODE=trusted-bff 或 oidc）
 | `HARNESS_LLM_BASE_URL` | `https://api.deepseek.com` / `http://127.0.0.1:11434/v1` / `http://vllm:8000/v1` | 自动兼容带或不带 `/v1` 尾缀 |
 | `HARNESS_LLM_API_KEY` | 供应商 API Key（本地无鉴权 Ollama/vLLM 可留空） | 仅保存在服务端环境变量，绝不进入前端与日志 |
 | `HARNESS_LLM_MODEL` | `deepseek-chat` / `qwen-plus` / `llama3.3` | 目标模型名称 |
-| `DSH_SESSION_STORAGE` | `sqlite` | 开启本地 SQLite WAL 会话与记忆持久化 |
-| `PORT` / `HOST` | `8451` / `127.0.0.1` | 建议仅监听内网地址，由客户 BFF 或 Nginx 反代 |
+| `FYRAHARNESS_SESSION_STORAGE` | `sqlite` | 开启本地 SQLite WAL 会话与记忆持久化 |
+| `FYRAHARNESS_SESSION_DIR` / `FYRAHARNESS_SQLITE_FILE` | `/data/sessions` / `/data/sessions.sqlite` | 会话目录与 SQLite 文件持久化路径 |
+| `FYRAHARNESS_PORT` / `FYRAHARNESS_HOST` | `8451` / `127.0.0.1` | 统一监听端口 `:8451`，建议仅监听内网地址，由客户 BFF 或 Nginx 反代 |
 
 启动验收：访问 `GET http://127.0.0.1:8451/api/dsh/v1/healthz`，确认返回：
 
@@ -289,10 +290,14 @@ const oidcClient = createHarnessClient({
 
 ```bash
 # 认证与模型默认即走 FyraBase 模式（无需配置 BFF HMAC 密钥或直连模型 Key）
+export FYRAHARNESS_HOST=127.0.0.1
+export FYRAHARNESS_PORT=8451
 export HARNESS_AUTH_MODE=fyraxbase
 export HARNESS_LLM_MODE=auto
 export FYRAXBASE_AI_GATEWAY_URL="http://127.0.0.1:15430"
-export DSH_SESSION_STORAGE=sqlite
+export FYRAHARNESS_SESSION_STORAGE=sqlite
+export FYRAHARNESS_SESSION_DIR="/var/lib/fyraharness/sessions"
+export FYRAHARNESS_SQLITE_FILE="/var/lib/fyraharness/sessions.sqlite"
 node products/fyrax/server-mode/dsh-server-gateway.mjs
 ```
 

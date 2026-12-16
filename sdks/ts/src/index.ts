@@ -150,3 +150,21 @@ export type {
   CreateDeliverableArchiveProjectionInput,
   CreateWorkspaceFeedbackEventInput,
 } from "./document-paradigm.js";
+export type {
+  FyraAuthResult,
+  FyraAuthenticatedRequest,
+  FyraExpressMiddleware,
+  FyraMcpAssertionClaims,
+  FyraNextFunction,
+  FyraNodeMiddlewareOptions,
+  FyraRequestLike,
+  FyraServerAuth,
+  FyraServerAuthOptions,
+  FyraServerAuthSource,
+  FyraServerSession,
+  FyraVerifiedJwtClaims,
+  NodeHttpRequestLike,
+  NodeHttpResponseLike,
+  SignMcpAssertionInput,
+  VerifyMcpAssertionOptions,
+} from "./server.js";

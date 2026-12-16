@@ -582,10 +582,12 @@ describe('@fyraopen/auth-kit', () => {
   it('P1-6: package.json keeps zero runtime dependencies and declares optional peerDependencies for sibling types', () => {
     expect(pkg.dependencies).toEqual({});
     expect(JSON.stringify(pkg)).not.toContain('workspace:');
-    expect(pkg.peerDependencies['@fyraopen/fyrax-sdk']).toBe('^2.5.0');
+    expect(pkg.peerDependencies['@fyraopen/fyrax-sdk']).toBe('^2.8.0');
     expect(pkg.peerDependencies['@fyraopen/theme-tokens']).toBe('^1.0.0');
+    expect(pkg.peerDependencies['vue']).toBe('^3.3.0');
     expect(pkg.peerDependenciesMeta['@fyraopen/fyrax-sdk']).toEqual({ optional: true });
     expect(pkg.peerDependenciesMeta['@fyraopen/theme-tokens']).toEqual({ optional: true });
+    expect(pkg.peerDependenciesMeta['vue']).toEqual({ optional: true });
   });
 
   it('builds standards-compliant OIDC RP-Initiated Logout URLs & resolves discovery end_session_endpoint fail-closed', () => {
@@ -763,5 +765,161 @@ describe('@fyraopen/auth-kit', () => {
 
     mounted.unmount();
     kit.destroy();
+  });
+
+  it('converges embedded SSO onto createFyraEmbedAuthController: session.logout, isDirty workspace-switch guard, single-flight refreshSession, and non-blocking sendReady', async () => {
+    const origOrigin = window.location.origin;
+    (window as unknown as Record<string, unknown>).FyraMobileBridge = { ready: true };
+    const deferredSwitches: string[] = [];
+    const logoutPayloads: unknown[] = [];
+    let dirty = true;
+    let exchangeCount = 0;
+
+    try {
+      const kit = createFyraAuthKit({
+        baseUrl: 'https://fyrax.bimcc.com',
+        clientId: 'converged-app',
+        forceMode: 'embedded',
+        allowedHostOrigins: [origOrigin],
+        syncDocumentTheme: false,
+        isDirty: () => dirty,
+        onDeferredWorkspaceSwitch: (ctx) => deferredSwitches.push(ctx.workspaceId),
+        onSessionLogout: (payload) => {
+          logoutPayloads.push(payload);
+        },
+        exchangeEmbedTicket: async (ticket, ctx) => {
+          exchangeCount += 1;
+          return {
+            user: {
+              displayName: 'Alice',
+              username: 'alice',
+              workspaceId: ctx?.workspaceId || 'ws-1',
+            },
+            mode: 'embedded',
+            raw: { ticket },
+          };
+        },
+      });
+
+      await kit.init();
+      expect(kit.getEmbedAuthController()).not.toBeNull();
+
+      // 1. Deliver initial context with ticket T1 on ws-1
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: origOrigin,
+          source: window,
+          data: {
+            protocol: 'fyra.mfe.v1',
+            type: 'fyra:mfe:context',
+            ticket: 'tkt_ws1_001',
+            workspaceId: 'ws-1',
+            theme: 'light',
+          },
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(kit.getState().authenticated).toBe(true);
+      });
+      expect(kit.getState().user?.workspaceId).toBe('ws-1');
+      expect(exchangeCount).toBe(1);
+
+      // 2. Host tries workspace switch to ws-2 while isDirty() === true -> deferred, no ticket exchange!
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: origOrigin,
+          source: window,
+          data: {
+            protocol: 'fyra.mfe.v1',
+            type: 'fyra:mfe:context',
+            ticket: 'tkt_ws2_deferred',
+            workspaceId: 'ws-2',
+            theme: 'light',
+          },
+        }),
+      );
+      await new Promise((r) => setTimeout(r, 15));
+      expect(deferredSwitches).toEqual(['ws-2']);
+      expect(kit.getState().user?.workspaceId).toBe('ws-1');
+      expect(exchangeCount).toBe(1);
+
+      // 3. Clear dirty -> host switches to ws-2 -> exchanges cleanly
+      dirty = false;
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: origOrigin,
+          source: window,
+          data: {
+            protocol: 'fyra.mfe.v1',
+            type: 'fyra:mfe:context',
+            ticket: 'tkt_ws2_clean',
+            workspaceId: 'ws-2',
+            theme: 'light',
+          },
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(kit.getState().user?.workspaceId).toBe('ws-2');
+      });
+      expect(exchangeCount).toBe(2);
+
+      // 4. Host broadcasts session.logout -> clears session cleanly and fires onSessionLogout
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: origOrigin,
+          source: window,
+          data: {
+            protocol: 'fyra.mfe.v1',
+            type: 'fyra:mfe:event',
+            event: 'session.logout',
+            payload: { reason: 'host_signout' },
+          },
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(kit.getState().authenticated).toBe(false);
+      });
+      expect(kit.getState().user).toBeNull();
+      expect(logoutPayloads).toEqual([{ reason: 'host_signout' }]);
+
+      kit.destroy();
+    } finally {
+      delete (window as unknown as Record<string, unknown>).FyraMobileBridge;
+    }
+
+    // 5. Concurrent refreshSession() calls coalesce into a single execution
+    let refreshCalls = 0;
+    const standaloneKit = createFyraAuthKit({
+      baseUrl: 'https://fyrax.bimcc.com',
+      clientId: 'coalesce-app',
+      forceMode: 'standalone',
+      syncDocumentTheme: false,
+      refreshSession: async () => {
+        refreshCalls += 1;
+        await new Promise((r) => setTimeout(r, 25));
+        return { displayName: 'Coalesced User' };
+      },
+    });
+    const [r1, r2, r3] = await Promise.all([
+      standaloneKit.refreshSession(),
+      standaloneKit.refreshSession(),
+      standaloneKit.refreshSession(),
+    ]);
+    expect(refreshCalls).toBe(1);
+    expect(r1?.user.displayName).toBe('Coalesced User');
+    expect(r2?.user.displayName).toBe('Coalesced User');
+    expect(r3?.user.displayName).toBe('Coalesced User');
+    standaloneKit.destroy();
+  });
+
+  it('dist/elements.js bundles vue cleanly with zero external "vue" imports', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const elementsBundlePath = path.resolve(process.cwd(), 'dist/elements.js');
+    if (fs.existsSync(elementsBundlePath)) {
+      const code = fs.readFileSync(elementsBundlePath, 'utf8');
+      expect(code).not.toMatch(/from\s*["']vue["']/);
+      expect(code).not.toMatch(/import\s*["']vue["']/);
+    }
   });
 });

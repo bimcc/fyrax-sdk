@@ -15,7 +15,7 @@ Commercial-grade Vue 3 AI Chat component library (`FyraAiChatBox`, `FyraHarnessC
 
 ```bash
 # Public GitLab fyraopen registry (no token required):
-# npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/packages/npm/
+npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/packages/npm/
 npm install @fyraopen/ai-chat-vue vue
 ```
 

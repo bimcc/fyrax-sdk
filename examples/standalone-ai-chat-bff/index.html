@@ -111,6 +111,7 @@
           <option value="WO-2026-0088">WO-2026-0088 · 产线 A 伺服电机检修</option>
           <option value="WO-2026-0102">WO-2026-0102 · 冷水机组季度保养</option>
         </select>
+        <button type="button" id="demoLogin">登录演示账号</button>
         <button type="button" id="themeToggle">切换深/浅色</button>
         <button type="button" class="primary" id="quickAsk">一键诊断当前工单</button>
       </div>
@@ -169,6 +170,7 @@
       const scopePreview = document.getElementById('scopePreview');
       const authStatus = document.getElementById('authStatus');
       const themeToggle = document.getElementById('themeToggle');
+      const demoLogin = document.getElementById('demoLogin');
       const quickAsk = document.getElementById('quickAsk');
 
       function applyScope(orderId) {
@@ -190,16 +192,35 @@
         chatEl.sendPrompt(`请结合当前工单 ${orderSelect.value} 评估交付与备件风险`);
       });
 
-      fetch('/api/demo-auth/me')
-        .then((r) => r.json())
-        .then((data) => {
+      async function refreshAuthStatus() {
+        try {
+          const r = await fetch('/api/demo-auth/me', { credentials: 'same-origin' });
+          if (r.status === 401) {
+            authStatus.textContent = '未登录（Fail-Closed 401）· 请点击右侧「登录演示账号」建立本地演示会话';
+            demoLogin.style.display = '';
+            return;
+          }
+          const data = await r.json();
+          demoLogin.style.display = 'none';
           authStatus.textContent =
             `当前宿主用户：${data.user.displayName} (${data.user.actor}) · 租户 ${data.user.tenant} · ` +
             (data.mockHarness ? '模拟 SSE 模式 (MOCK_HARNESS=1)' : `实时代理 -> ${data.upstream}`);
-        })
-        .catch(() => {
+        } catch {
           authStatus.textContent = '无法获取演示 BFF 状态';
+        }
+      }
+
+      demoLogin.addEventListener('click', async () => {
+        await fetch('/api/demo-auth/switch', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionKey: 'erp-sess-alice' }),
         });
+        await refreshAuthStatus();
+      });
+
+      refreshAuthStatus();
     </script>
   </body>
 </html>

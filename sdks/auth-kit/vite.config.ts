@@ -34,7 +34,6 @@ export default defineConfig({
       entry: {
         index: path.resolve(__dirname, 'src/index.ts'),
         core: path.resolve(__dirname, 'src/core.ts'),
-        elements: path.resolve(__dirname, 'src/elements.ts'),
       },
       formats: ['es'],
       fileName: (_format, entryName) => `${entryName}.js`,

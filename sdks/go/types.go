@@ -92,6 +92,7 @@ type OIDCClaims struct {
 	ClientID          string   `json:"client_id,omitempty"`
 	Roles             []string `json:"roles,omitempty"`
 	Permissions       []string `json:"permissions,omitempty"`
+	Actions           []string `json:"actions,omitempty"`
 }
 
 // HasRole reports whether the token carries the given role key.
@@ -108,6 +109,14 @@ func (c *OIDCClaims) HasPermission(permission string) bool {
 		return false
 	}
 	return slices.Contains(c.Permissions, permission)
+}
+
+// HasAction reports whether the token carries the given exact action key.
+func (c *OIDCClaims) HasAction(action string) bool {
+	if c == nil || action == "" {
+		return false
+	}
+	return slices.Contains(c.Actions, action)
 }
 
 // HasScope reports whether the space-delimited scope claim contains target.
@@ -216,18 +225,22 @@ type SyncModulesResult struct {
 // EmbedTicketVerifyResult is the authoritative user identity returned by
 // POST /api/v1/oauth2/embed-tickets:verify upon atomically consuming a 30s ticket.
 type EmbedTicketVerifyResult struct {
-	Active      bool     `json:"active"`
-	ClientID    string   `json:"clientId"`
-	Sub         string   `json:"sub"`
-	Username    string   `json:"username"`
-	DisplayName string   `json:"displayName"`
-	Email       string   `json:"email,omitempty"`
-	TenantID    string   `json:"tenantId,omitempty"`
-	TenantCode  string   `json:"tenantCode,omitempty"`
-	WorkspaceID string   `json:"workspaceId,omitempty"`
-	ModuleKey   string   `json:"moduleKey,omitempty"`
-	Roles       []string `json:"roles"`
-	Permissions []string `json:"permissions"`
+	Active        bool     `json:"active"`
+	ClientID      string   `json:"clientId"`
+	Sub           string   `json:"sub"`
+	Username      string   `json:"username"`
+	DisplayName   string   `json:"displayName"`
+	Email         string   `json:"email,omitempty"`
+	TenantID      string   `json:"tenantId,omitempty"`
+	TenantCode    string   `json:"tenantCode,omitempty"`
+	TenantName    string   `json:"tenantName,omitempty"`
+	WorkspaceID   string   `json:"workspaceId,omitempty"`
+	WorkspaceCode string   `json:"workspaceCode,omitempty"`
+	WorkspaceName string   `json:"workspaceName,omitempty"`
+	ModuleKey     string   `json:"moduleKey,omitempty"`
+	Roles         []string `json:"roles"`
+	Permissions   []string `json:"permissions"`
+	Actions       []string `json:"actions,omitempty"`
 }
 
 // PushNotificationInput pushes a business reminder, @mention, or approval to-do
