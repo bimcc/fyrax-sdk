@@ -171,6 +171,12 @@ for (const token of ["fyra.mfe.v1", "fyra:mfe:navigate", "set-dirty", "set-title
   }
 }
 run(`node "${path.join(doctorDir, "bin", "fyra-doctor.mjs")}" scan "${mfeSandboxHtml}"`, ROOT);
+const vue3PhpKitDir = path.join(ROOT, "examples", "vue3-php-legacy-kit");
+run(
+  `node "${path.join(doctorDir, "bin", "fyra-doctor.mjs")}" manifest "${path.join(vue3PhpKitDir, "fyra-app.manifest.json")}"`,
+  ROOT
+);
+run(`node "${path.join(doctorDir, "bin", "fyra-doctor.mjs")}" scan "${vue3PhpKitDir}"`, ROOT);
 
 const pythonBin = findBinary(["python", "python3"]);
 if (pythonBin) {

@@ -8,11 +8,46 @@ import type { SafeStorageLike } from "./secure-session-store.js";
  * and enables full in-process unit testing with lightweight mocks.
  */
 
+export interface ElectronCookieLike {
+  name: string;
+  domain?: string;
+  path?: string;
+  secure?: boolean;
+  url?: string;
+}
+
+export interface ElectronCookiesLike {
+  get?(filter?: Record<string, unknown>): Promise<ElectronCookieLike[]>;
+  remove?(url: string, name: string): Promise<void>;
+  flushStore?(): Promise<void>;
+}
+
+export interface ElectronSessionLike {
+  clearStorageData?(options?: { storages?: string[]; origin?: string }): Promise<void>;
+  clearCache?(): Promise<void>;
+  clearAuthCache?(): Promise<void>;
+  cookies?: ElectronCookiesLike;
+}
+
+export interface ElectronSessionManagerLike {
+  defaultSession?: ElectronSessionLike;
+  fromPartition?(partition: string): ElectronSessionLike;
+}
+
+export interface ElectronWebFrameLike {
+  url?: string;
+  executeJavaScript?(code: string, userGesture?: boolean): Promise<unknown>;
+  frames?: ElectronWebFrameLike[];
+  framesInSubtree?: ElectronWebFrameLike[];
+}
+
 export interface ElectronWebContentsEventLike {
   preventDefault(): void;
 }
 
 export interface ElectronWebContentsLike {
+  readonly session?: ElectronSessionLike;
+  readonly mainFrame?: ElectronWebFrameLike;
   setWindowOpenHandler(
     handler: (details: { url: string }) => { action: "allow" | "deny" }
   ): void;
@@ -34,6 +69,7 @@ export interface ElectronWebContentsLike {
   getURL(): string;
   isDestroyed?(): boolean;
   reload?(): void;
+  executeJavaScript?(code: string, userGesture?: boolean): Promise<unknown>;
 }
 
 export interface ElectronBrowserWindowOptionsLike {
@@ -168,6 +204,7 @@ export interface ElectronModuleLike {
   ipcMain: ElectronIpcMainLike;
   shell: ElectronShellLike;
   dialog: ElectronDialogLike;
+  session?: ElectronSessionManagerLike;
   safeStorage?: SafeStorageLike;
   Notification?: ElectronNotificationConstructorLike;
   Tray?: ElectronTrayConstructorLike;

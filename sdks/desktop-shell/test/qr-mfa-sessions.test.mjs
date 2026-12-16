@@ -170,7 +170,7 @@ test("QR helpers validate safe URIs, block credential leakage, and format 8-char
     isValidQrLoginUri("fyrabox://qr-login?c=chl_12345678&h=fyra.bimcc.com&v=1"),
     true
   );
-  assert.equal(isValidQrLoginUri("https://fyra.bimcc.com:8450/qr-login?c=chl_12345678"), true);
+  assert.equal(isValidQrLoginUri("https://fyrax.bimcc.com/qr-login?c=chl_12345678"), true);
   assert.equal(isValidQrLoginUri("http://127.0.0.1:5174/qr-login?c=chl_12345678"), true);
 
   // Reject unsafe schemes, non-loopback HTTP, and any URI carrying credentials/tokens.
@@ -282,7 +282,7 @@ test("DesktopQrAuthEngine executes full PKCE S256 pending -> scanned -> approved
     };
 
     const engine = new DesktopQrAuthEngine({
-      fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+      fyraxbaseOrigin: "https://fyrax.bimcc.com",
       sessionStore: store,
       fetchImpl: mockFetch,
       onQrStatusChange: (ev) => observedEvents.push(ev),
@@ -399,7 +399,7 @@ test("DesktopQrAuthEngine handles rejected, expired (server + local clock), and 
 
     const rejectEvents = [];
     const rejectEngine = new DesktopQrAuthEngine({
-      fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+      fyraxbaseOrigin: "https://fyrax.bimcc.com",
       sessionStore: store,
       fetchImpl: rejectFetch,
       onQrStatusChange: (ev) => rejectEvents.push(ev.status),
@@ -443,7 +443,7 @@ test("DesktopQrAuthEngine handles rejected, expired (server + local clock), and 
 
     const expireEvents = [];
     const expireEngine = new DesktopQrAuthEngine({
-      fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+      fyraxbaseOrigin: "https://fyrax.bimcc.com",
       sessionStore: store,
       fetchImpl: expireFetch,
       now: () => new Date(fakeNowMs),
@@ -485,7 +485,7 @@ test("DesktopQrAuthEngine handles rejected, expired (server + local clock), and 
       return new Response("Not found", { status: 404 });
     };
     const memEngine = new DesktopQrAuthEngine({
-      fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+      fyraxbaseOrigin: "https://fyrax.bimcc.com",
       sessionStore: store,
       fetchImpl: memOnlyFetch,
     });
@@ -606,7 +606,7 @@ test("DesktopTotpMfaManager handles login 2FA challenge, wrong-code retry, step-
     };
 
     const manager = new DesktopTotpMfaManager({
-      fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+      fyraxbaseOrigin: "https://fyrax.bimcc.com",
       sessionStore: store,
       fetchImpl: mockFetch,
     });
@@ -750,7 +750,7 @@ test("listDesktopSessions and revokeDesktopSession consume /api/v1/auth/desktop/
   };
 
   const listed = await listDesktopSessions({
-    fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+    fyraxbaseOrigin: "https://fyrax.bimcc.com",
     fetchImpl: mockFetch,
     accessToken: "dsk_live_token",
     currentSessionId: "dsk_pc_current",
@@ -765,7 +765,7 @@ test("listDesktopSessions and revokeDesktopSession consume /api/v1/auth/desktop/
   assert.equal(JSON.stringify(listed).includes("MUST_BE_STRIPPED"), false);
 
   const revokedOther = await revokeDesktopSession("dsk_mobile_other", {
-    fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+    fyraxbaseOrigin: "https://fyrax.bimcc.com",
     fetchImpl: mockFetch,
     accessToken: "dsk_live_token",
     currentSessionId: "dsk_pc_current",
@@ -778,7 +778,7 @@ test("listDesktopSessions and revokeDesktopSession consume /api/v1/auth/desktop/
   });
 
   const revokedViaDeleteFallback = await revokeDesktopSession("dsk_delete_only", {
-    fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+    fyraxbaseOrigin: "https://fyrax.bimcc.com",
     fetchImpl: mockFetch,
     accessToken: "dsk_live_token",
     currentSessionId: "dsk_pc_current",
@@ -794,7 +794,7 @@ test("listDesktopSessions and revokeDesktopSession consume /api/v1/auth/desktop/
   await assert.rejects(
     () =>
       revokeDesktopSession("dsk_missing", {
-        fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+        fyraxbaseOrigin: "https://fyrax.bimcc.com",
         fetchImpl: mockFetch,
         accessToken: "dsk_live_token",
       }),
@@ -906,7 +906,7 @@ test("createDesktopLiteApp wires QR auto-poll IPC, 2FA password login IPC, deskt
       {
         appId: "com.bimcc.qr.e2e",
         brandName: "Fyra QR E2E",
-        startUrl: "https://fyra.bimcc.com:8450/",
+        startUrl: "https://fyrax.bimcc.com/",
         allowedOrigins: ["https://*.bimcc.*"],
       },
       {
@@ -918,7 +918,7 @@ test("createDesktopLiteApp wires QR auto-poll IPC, 2FA password login IPC, deskt
     );
 
     const win = await controller.start();
-    const trustedOrigin = "https://fyra.bimcc.com:8450/";
+    const trustedOrigin = "https://fyrax.bimcc.com/";
 
     // Untrusted origin MUST be blocked on all new IPC channels
     for (const channel of [
@@ -1086,7 +1086,7 @@ test("DesktopQrAuthEngine auto-poll surfaces exchange errors and DesktopTotpMfaM
     };
 
     const qrEngine = new DesktopQrAuthEngine({
-      fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+      fyraxbaseOrigin: "https://fyrax.bimcc.com",
       sessionStore: store,
       fetchImpl: failingExchangeFetch,
       onQrStatusChange: (ev) => events.push(ev),
@@ -1101,7 +1101,7 @@ test("DesktopQrAuthEngine auto-poll surfaces exchange errors and DesktopTotpMfaM
     let nowMs = Date.parse("2026-12-08T09:00:00.000Z");
     let fetchCalled = false;
     const mfaManager = new DesktopTotpMfaManager({
-      fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+      fyraxbaseOrigin: "https://fyrax.bimcc.com",
       sessionStore: store,
       now: () => new Date(nowMs),
       fetchImpl: async () => {
@@ -1134,7 +1134,7 @@ test("buildDesktopLoginHtml and buildDesktopSettingsHtml escape XSS, enforce RFC
     appId: "com.bimcc.ui.test",
     brandName: 'Fyra <script>alert("xss")</script>',
     productSubtitle: "Subtitle <b>bold</b>",
-    startUrl: "https://fyra.bimcc.com:8450/",
+    startUrl: "https://fyrax.bimcc.com/",
   });
 
   const loginHtml = buildDesktopLoginHtml(cfg);
@@ -1234,7 +1234,7 @@ test("qr-svg generates standards-compliant ISO/IEC 18004 QR matrix, SVG markup, 
   // Standalone helper also includes qrSvg & qrSvgDataUrl
   const helperRes = await createDesktopQrLoginChallenge(
     {
-      fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+      fyraxbaseOrigin: "https://fyrax.bimcc.com",
       fetchImpl: async () =>
         new Response(
           JSON.stringify({
@@ -1259,7 +1259,7 @@ test("formatFriendlyDesktopAuthError removes technical codes and PKCE/OIDC jargo
     new Error("403 captcha_required"),
     new Error("PKCE sign-in timed out waiting for browser authorization."),
     new Error("PKCE sign-in cancelled: authentication window was closed."),
-    new Error("fetch failed: ECONNREFUSED 127.0.0.1:8444"),
+    new Error("fetch failed: ECONNREFUSED 127.0.0.1:443"),
     new Error("OIDC callback invalid_grant"),
     new Error("QR challenge has expired."),
   ];
@@ -1382,7 +1382,7 @@ test("RFC 8252 PKCE supports provider/tab query params, isolated embedded-window
     const invoke = (channel, ...args) => {
       const handler = ipcHandlers.get(channel);
       assert.ok(handler, `Missing IPC handler ${channel}`);
-      return handler({ senderFrame: { url: "https://fyra.bimcc.com:8450/" } }, ...args);
+      return handler({ senderFrame: { url: "https://fyrax.bimcc.com/" } }, ...args);
     };
 
     const mockFetch = async (url, init = {}) => {
@@ -1432,7 +1432,7 @@ test("RFC 8252 PKCE supports provider/tab query params, isolated embedded-window
       {
         appId: "com.bimcc.ws4.test",
         brandName: "WS4 Intranet",
-        startUrl: "https://fyra.bimcc.com:8450/",
+        startUrl: "https://fyrax.bimcc.com/",
         allowedOrigins: ["https://*.bimcc.*"],
       },
       {

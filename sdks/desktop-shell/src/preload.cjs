@@ -24,8 +24,22 @@ const CHANNELS = Object.freeze({
   AUTH_TOTP_DISABLE: "fyraDesktop:auth:totpDisable",
   AUTH_LIST_DESKTOP_SESSIONS: "fyraDesktop:auth:listDesktopSessions",
   AUTH_REVOKE_DESKTOP_SESSION: "fyraDesktop:auth:revokeDesktopSession",
+  AUTH_ISSUE_EMBED_TICKET: "fyraDesktop:auth:issueEmbedTicket",
+  AUTH_EXCHANGE_APP_TOKEN: "fyraDesktop:auth:exchangeAppToken",
   AUTH_SIGN_OUT: "fyraDesktop:auth:signOut",
   AUTH_SESSION_CHANGED: "fyraDesktop:auth:sessionChanged",
+  AUTH_SESSION_LOGOUT: "fyraDesktop:auth:sessionLogout",
+  SERVER_GET_STATE: "fyraDesktop:server:getState",
+  SERVER_SELECT: "fyraDesktop:server:select",
+  SERVER_ADD_CUSTOM: "fyraDesktop:server:addCustom",
+  SERVER_REMOVE_CUSTOM: "fyraDesktop:server:removeCustom",
+  SERVER_CHANGED: "fyraDesktop:server:changed",
+  PORTAL_GET_CATALOG: "fyraDesktop:portal:getCatalog",
+  PORTAL_REFRESH_CATALOG: "fyraDesktop:portal:refreshCatalog",
+  HARNESS_GET_CONFIG: "fyraDesktop:harness:getConfig",
+  HARNESS_BUILD_CONTEXT_HEADERS: "fyraDesktop:harness:buildContextHeaders",
+  UPDATER_GET_STATE: "fyraDesktop:updater:getState",
+  UPDATER_CHECK_FOR_UPDATES: "fyraDesktop:updater:checkForUpdates",
   SHELL_OPEN_EXTERNAL: "fyraDesktop:shell:openExternal",
   SHELL_NOTIFY: "fyraDesktop:shell:notify",
   SHELL_PICK_FILES: "fyraDesktop:shell:pickFiles",
@@ -34,6 +48,24 @@ const CHANNELS = Object.freeze({
   WINDOW_CLOSE: "fyraDesktop:window:close",
   WINDOW_SET_TITLE: "fyraDesktop:window:setTitle",
 });
+
+function subscribeEvent(channel, callback, label) {
+  if (typeof callback !== "function") {
+    throw new TypeError(`${label} callback must be a function.`);
+  }
+  const listener = (_event, payload) => {
+    callback(payload);
+  };
+  ipcRenderer.on(channel, listener);
+  let disposed = false;
+  return () => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    ipcRenderer.removeListener(channel, listener);
+  };
+}
 
 const qrLoginBridge = Object.freeze({
   createChallenge(options) {
@@ -79,21 +111,7 @@ const authBridge = Object.freeze({
     return ipcRenderer.invoke(CHANNELS.AUTH_QR_CANCEL, challengeId);
   },
   onQrStatusChange(callback) {
-    if (typeof callback !== "function") {
-      throw new TypeError("onQrStatusChange callback must be a function.");
-    }
-    const listener = (_event, statusEvent) => {
-      callback(statusEvent);
-    };
-    ipcRenderer.on(CHANNELS.AUTH_QR_STATUS_CHANGED, listener);
-    let disposed = false;
-    return () => {
-      if (disposed) {
-        return;
-      }
-      disposed = true;
-      ipcRenderer.removeListener(CHANNELS.AUTH_QR_STATUS_CHANGED, listener);
-    };
+    return subscribeEvent(CHANNELS.AUTH_QR_STATUS_CHANGED, callback, "onQrStatusChange");
   },
   qrLogin: qrLoginBridge,
   verifyTotp(input) {
@@ -117,25 +135,65 @@ const authBridge = Object.freeze({
   revokeDesktopSession(sessionId) {
     return ipcRenderer.invoke(CHANNELS.AUTH_REVOKE_DESKTOP_SESSION, sessionId);
   },
+  issueEmbedTicket(input) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_ISSUE_EMBED_TICKET, input);
+  },
+  exchangeAppToken(input) {
+    return ipcRenderer.invoke(CHANNELS.AUTH_EXCHANGE_APP_TOKEN, input);
+  },
   signOut() {
     return ipcRenderer.invoke(CHANNELS.AUTH_SIGN_OUT);
   },
   onSessionChange(callback) {
-    if (typeof callback !== "function") {
-      throw new TypeError("onSessionChange callback must be a function.");
-    }
-    const listener = (_event, snapshot) => {
-      callback(snapshot);
-    };
-    ipcRenderer.on(CHANNELS.AUTH_SESSION_CHANGED, listener);
-    let disposed = false;
-    return () => {
-      if (disposed) {
-        return;
-      }
-      disposed = true;
-      ipcRenderer.removeListener(CHANNELS.AUTH_SESSION_CHANGED, listener);
-    };
+    return subscribeEvent(CHANNELS.AUTH_SESSION_CHANGED, callback, "onSessionChange");
+  },
+  onSessionLogout(callback) {
+    return subscribeEvent(CHANNELS.AUTH_SESSION_LOGOUT, callback, "onSessionLogout");
+  },
+});
+
+const serverBridge = Object.freeze({
+  getState() {
+    return ipcRenderer.invoke(CHANNELS.SERVER_GET_STATE);
+  },
+  selectServer(id) {
+    return ipcRenderer.invoke(CHANNELS.SERVER_SELECT, id);
+  },
+  addCustomServer(input) {
+    return ipcRenderer.invoke(CHANNELS.SERVER_ADD_CUSTOM, input);
+  },
+  removeCustomServer(id) {
+    return ipcRenderer.invoke(CHANNELS.SERVER_REMOVE_CUSTOM, id);
+  },
+  onServerChange(callback) {
+    return subscribeEvent(CHANNELS.SERVER_CHANGED, callback, "onServerChange");
+  },
+});
+
+const portalBridge = Object.freeze({
+  getCatalog(options) {
+    return ipcRenderer.invoke(CHANNELS.PORTAL_GET_CATALOG, options);
+  },
+  refreshCatalog() {
+    return ipcRenderer.invoke(CHANNELS.PORTAL_REFRESH_CATALOG);
+  },
+});
+
+const harnessBridge = Object.freeze({
+  getConfig() {
+    return ipcRenderer.invoke(CHANNELS.HARNESS_GET_CONFIG);
+  },
+  buildContextHeaders(input) {
+    return ipcRenderer.invoke(CHANNELS.HARNESS_BUILD_CONTEXT_HEADERS, input);
+  },
+});
+
+const updaterBridge = Object.freeze({
+  getState() {
+    return ipcRenderer.invoke(CHANNELS.UPDATER_GET_STATE);
+  },
+  checkForUpdates() {
+    return ipcRenderer.invoke(CHANNELS.UPDATER_CHECK_FOR_UPDATES);
   },
 });
 
@@ -172,6 +230,10 @@ const fyraDesktopBridge = Object.freeze({
     return ipcRenderer.invoke(CHANNELS.GET_APP_INFO);
   },
   auth: authBridge,
+  server: serverBridge,
+  portal: portalBridge,
+  harness: harnessBridge,
+  updater: updaterBridge,
   shell: shellBridge,
   window: windowBridge,
 });

@@ -212,7 +212,7 @@ function abortableDelay(ms: number, signal?: AbortSignal): Promise<boolean> {
  *   (Electron `safeStorage` DPAPI / Keychain, fail-closed memory-only when unavailable).
  */
 export class DesktopQrAuthEngine {
-  private readonly fyraxbaseOrigin: string;
+  private fyraxbaseOrigin: string;
   private readonly sessionStore: SecureSessionStore;
   private readonly fetchImpl: typeof fetch;
   private readonly defaultClientId: string;
@@ -231,6 +231,14 @@ export class DesktopQrAuthEngine {
     this.now = options.now ?? (() => new Date());
     this.onSessionChange = options.onSessionChange;
     this.onQrStatusChange = options.onQrStatusChange;
+  }
+
+  setFyraxbaseOrigin(nextOrigin: string): void {
+    const cleaned = nextOrigin.trim().replace(/\/+$/, "");
+    if (cleaned && cleaned !== this.fyraxbaseOrigin) {
+      this.cancelChallenge();
+      this.fyraxbaseOrigin = cleaned;
+    }
   }
 
   hasPendingChallenge(challengeId: string): boolean {

@@ -279,6 +279,7 @@ test("validateDesktopLiteConfig applies canonical defaults and auto-populates al
 
   assert.equal(cfg.schemaVersion, DESKTOP_LITE_CONFIG_SCHEMA_VERSION);
   assert.equal(DEFAULT_FYRAXBASE_ORIGIN, "https://fyrax.bimcc.com");
+  assert.equal(DEFAULT_HARNESS_SERVER_URL, "https://fyrax.bimcc.com/api/dsh/v1");
   assert.equal(cfg.fyraxbaseOrigin, DEFAULT_FYRAXBASE_ORIGIN);
   assert.equal(cfg.harnessServerUrl, DEFAULT_HARNESS_SERVER_URL);
   assert.equal(cfg.deepLinkScheme, DEFAULT_DEEP_LINK_SCHEME);
@@ -300,7 +301,7 @@ test("validateDesktopLiteConfig applies canonical defaults and auto-populates al
   });
   assert.ok(cfg.allowedOrigins.includes("https://erp.example.com"));
   assert.ok(cfg.allowedOrigins.includes(DEFAULT_FYRAXBASE_ORIGIN));
-  assert.ok(cfg.allowedOrigins.includes("https://fyra.bimcc.com:8451"));
+  assert.ok(cfg.allowedOrigins.includes("https://fyrax.bimcc.com"));
 });
 
 test("validateDesktopLiteConfig permits loopback HTTP startUrl for local development", () => {
@@ -755,7 +756,7 @@ test("createDesktopLiteApp enforces single-instance lock, hardened BrowserWindow
         appId: "com.bimcc.nebula.erp.lite",
         brandName: "星云项目管理系统 <Lite>",
         productSubtitle: "企业工程协同",
-        startUrl: "https://fyra.bimcc.com:8450/?app=nebula-erp&singleAppMode=1",
+        startUrl: "https://fyrax.bimcc.com/?app=nebula-erp&singleAppMode=1",
         allowedOrigins: ["https://*.bimcc.*"],
         deepLinkScheme: "nebula-erp",
       },
@@ -810,7 +811,7 @@ test("createDesktopLiteApp enforces single-instance lock, hardened BrowserWindow
     assert.equal(mock.state.openedExternalUrls.length, prevExternalCount);
 
     // IPC sender-origin guard MUST block untrusted origins and data: pages
-    const trustedOrigin = "https://fyra.bimcc.com:8450/?app=nebula-erp";
+    const trustedOrigin = "https://fyrax.bimcc.com/?app=nebula-erp";
     await assert.rejects(
       () => mock.invokeIpc(DESKTOP_LITE_IPC_CHANNELS.GET_APP_INFO, "https://evil.example.com/"),
       /not allowlisted/i
@@ -877,6 +878,7 @@ test("createDesktopLiteApp enforces single-instance lock, hardened BrowserWindow
     const authorizeUrlStr = mock.state.openedExternalUrls[externalBeforePkce];
     assert.ok(authorizeUrlStr, "Expected PKCE authorize URL to be opened in external browser");
     const authorizeUrl = new URL(authorizeUrlStr);
+    assert.equal(authorizeUrl.origin, DEFAULT_FYRAXBASE_ORIGIN);
     assert.equal(authorizeUrl.pathname, "/desktop-auth");
     assert.equal(authorizeUrl.searchParams.get("code_challenge_method"), "S256");
     assert.ok((authorizeUrl.searchParams.get("code_challenge") || "").length >= 43);
@@ -918,7 +920,7 @@ test("createDesktopLiteApp enforces single-instance lock, hardened BrowserWindow
     const openedRes = await mock.invokeIpc(
       DESKTOP_LITE_IPC_CHANNELS.SHELL_OPEN_EXTERNAL,
       trustedOrigin,
-      "https://fyra.bimcc.com:8450/docs"
+      "https://fyrax.bimcc.com/docs"
     );
     assert.deepEqual(openedRes, { opened: true });
 
@@ -1005,7 +1007,7 @@ test("buildOfflineRecoveryHtml escapes XSS payloads and omits raw stack traces",
   const cfg = validateDesktopLiteConfig({
     appId: "com.bimcc.xss",
     brandName: 'Brand <script>alert("xss")</script>',
-    startUrl: "https://fyra.bimcc.com:8450/",
+    startUrl: "https://fyrax.bimcc.com/",
   });
   const html = buildOfflineRecoveryHtml(cfg, { errorCode: -105 });
   assert.equal(html.includes("<script>"), false);
@@ -1081,7 +1083,19 @@ test("dist/preload.cjs exposes strictly allowlisted window.fyraDesktop bridge ma
   await bridge.auth.disableTotp({ code: "123456" });
   await bridge.auth.listDesktopSessions();
   await bridge.auth.revokeDesktopSession("dsk-1");
+  await bridge.auth.issueEmbedTicket({ clientId: "erp-demo" });
+  await bridge.auth.exchangeAppToken({ targetClientId: "erp-demo" });
   await bridge.auth.signOut();
+  await bridge.server.getState();
+  await bridge.server.selectServer("official");
+  await bridge.server.addCustomServer({ name: "Private", fyraxbaseOrigin: "https://sso.example.com" });
+  await bridge.server.removeCustomServer("custom-1");
+  await bridge.portal.getCatalog();
+  await bridge.portal.refreshCatalog();
+  await bridge.harness.getConfig();
+  await bridge.harness.buildContextHeaders({});
+  await bridge.updater.getState();
+  await bridge.updater.checkForUpdates();
   await bridge.shell.openExternal("https://example.com");
   await bridge.shell.notify({ title: "Hi", body: "Body" });
   await bridge.shell.pickFiles({});
@@ -1092,7 +1106,9 @@ test("dist/preload.cjs exposes strictly allowlisted window.fyraDesktop bridge ma
 
   const eventChannels = new Set([
     DESKTOP_LITE_IPC_CHANNELS.AUTH_SESSION_CHANGED,
+    DESKTOP_LITE_IPC_CHANNELS.AUTH_SESSION_LOGOUT,
     DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_STATUS_CHANGED,
+    DESKTOP_LITE_IPC_CHANNELS.SERVER_CHANGED,
   ]);
   const expectedInvokeChannels = Object.values(DESKTOP_LITE_IPC_CHANNELS).filter(
     (ch) => !eventChannels.has(ch)
@@ -1167,7 +1183,7 @@ test("CLI init scaffolds a white-label project that immediately passes validate 
         "--app-id",
         "com.bimcc.nebula.collab",
         "--start-url",
-        "https://fyra.bimcc.com:8450/?app=nebula&singleAppMode=1",
+        "https://fyrax.bimcc.com/?app=nebula&singleAppMode=1",
         "--scheme",
         "nebula-collab",
       ],
@@ -1193,7 +1209,7 @@ test("CLI init scaffolds a white-label project that immediately passes validate 
     assert.equal(authHtmlText.includes("signInPassword"), false);
     assert.equal(authHtmlText.includes('type="password"'), false);
     const generatedPkg = JSON.parse(readFileSync(join(projectDir, "package.json"), "utf8"));
-    assert.equal(generatedPkg.dependencies["@fyraopen/desktop-shell"], "^2.2.1");
+    assert.equal(generatedPkg.dependencies["@fyraopen/desktop-shell"], "^2.3.0");
     assert.equal(JSON.stringify(generatedPkg).includes("file:.."), false);
     assert.equal(JSON.stringify(generatedPkg).includes("workspace:*"), false);
 
@@ -1232,7 +1248,7 @@ test("CLI init scaffolds a white-label project that immediately passes validate 
 test("package exports, zero runtime deps, and self-contained .d.ts declarations", async () => {
   const pkg = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
   assert.equal(pkg.name, "@fyraopen/desktop-shell");
-  assert.equal(pkg.version, "2.2.1");
+  assert.equal(pkg.version, "2.3.0");
   assert.deepEqual(pkg.dependencies, {});
   assert.equal(pkg.publishConfig?.access, "public");
   assert.equal(pkg.repository?.directory, "sdks/desktop-shell");
@@ -1262,6 +1278,10 @@ test("package exports, zero runtime deps, and self-contained .d.ts declarations"
     "dist/totp-mfa.d.ts",
     "dist/desktop-sessions.d.ts",
     "dist/desktop-auth-ui.d.ts",
+    "dist/error-messages.d.ts",
+    "dist/server-profiles.d.ts",
+    "dist/portal-catalog.d.ts",
+    "dist/updater.d.ts",
     "dist/main.d.ts",
   ]) {
     const text = readFileSync(resolve(repoRoot, dts), "utf8");
@@ -1387,8 +1407,8 @@ test("HANDOFF-002 Desktop-Lite IPC: qrLogin (client_type=desktop) PKCE flow, OS-
       {
         appId: "com.bimcc.fyrax.lite",
         brandName: "FyraX Desktop Lite",
-        startUrl: "https://fyra.bimcc.com:8450/",
-        fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+        startUrl: "https://fyrax.bimcc.com/",
+        fyraxbaseOrigin: "https://fyrax.bimcc.com",
       },
       {
         electron: mockElectron.electron,
@@ -1404,7 +1424,7 @@ test("HANDOFF-002 Desktop-Lite IPC: qrLogin (client_type=desktop) PKCE flow, OS-
       assert.ok(handler, `Missing IPC handler for ${channel}`);
       return handler(event, ...args);
     };
-    const trustedEvent = { senderFrame: { url: "https://fyra.bimcc.com:8450/login" } };
+    const trustedEvent = { senderFrame: { url: "https://fyrax.bimcc.com/login" } };
     const untrustedEvent = { senderFrame: { url: "https://evil.example.com/phish" } };
 
     // Untrusted renderer origin must be blocked on new channels
@@ -1525,8 +1545,8 @@ test("HANDOFF-002 Desktop-Lite IPC: password login -> mfa_required -> totpVerify
       {
         appId: "com.bimcc.fyrax.lite",
         brandName: "FyraX Desktop Lite",
-        startUrl: "https://fyra.bimcc.com:8450/",
-        fyraxbaseOrigin: "https://fyra.bimcc.com:8444",
+        startUrl: "https://fyrax.bimcc.com/",
+        fyraxbaseOrigin: "https://fyrax.bimcc.com",
       },
       {
         electron: mockElectron.electron,
@@ -1542,7 +1562,7 @@ test("HANDOFF-002 Desktop-Lite IPC: password login -> mfa_required -> totpVerify
       assert.ok(handler, `Missing IPC handler for ${channel}`);
       return handler(event, ...args);
     };
-    const trustedEvent = { senderFrame: { url: "https://fyra.bimcc.com:8450/login" } };
+    const trustedEvent = { senderFrame: { url: "https://fyrax.bimcc.com/login" } };
 
     const loginSnap = await invoke(DESKTOP_LITE_IPC_CHANNELS.AUTH_SIGN_IN_PASSWORD, trustedEvent, {
       username: "bob",

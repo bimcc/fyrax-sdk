@@ -19,7 +19,11 @@ function printUsage() {
 Usage:
   fyrax-desktop-lite validate [--config <path>]
   fyrax-desktop-lite run [--config <path>] [--electron <path>] [--dry-run] [--headless]
-  fyrax-desktop-lite init <dir> [--brand <name>] [--app-id <id>] [--start-url <url>] [--scheme <scheme>] [--force]
+  fyrax-desktop-lite init <dir> [--brand <name> | --brand-name <name>] [--app-id <id>]
+                                [--start-url <url>] [--fyraxbase-origin <origin>]
+                                [--harness-url <url>] [--allowed-origins <csv>]
+                                [--scheme <scheme>] [--official-server-label <label>]
+                                [--hide-official-preset] [--force]
   fyrax-desktop-lite --help | --version
 
 Commands:
@@ -52,7 +56,8 @@ function parseFlags(argv) {
           key === "headless" ||
           key === "force" ||
           key === "help" ||
-          key === "version"
+          key === "version" ||
+          key === "hide-official-preset"
         ) {
           flags[key] = true;
         } else if (next !== undefined && !next.startsWith("-")) {
@@ -215,6 +220,32 @@ function sanitizeSlug(raw) {
   return slug || "fyrax-lite-app";
 }
 
+function derivePrivateAppId(slug, rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    const hostParts = parsed.hostname
+      .toLowerCase()
+      .split(".")
+      .filter((part) => /^[a-z0-9-]+$/.test(part));
+    if (hostParts.length >= 2) {
+      const reversed = hostParts.slice(-2).reverse().join(".");
+      return `${reversed}.${slug.replace(/-/g, ".")}`;
+    }
+  } catch {
+    // Fallback below.
+  }
+  return `app.${slug.replace(/-/g, ".")}`;
+}
+
+function isBimccHost(rawUrl) {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host === "bimcc.com" || host.endsWith(".bimcc.com") || host.endsWith(".bimcc.cn");
+  } catch {
+    return false;
+  }
+}
+
 function cmdInit(positionals, flags) {
   const targetArg = positionals[0];
   if (!targetArg || !targetArg.trim()) {
@@ -238,32 +269,106 @@ function cmdInit(positionals, flags) {
   }
 
   const slug = sanitizeSlug(basename(targetDir));
-  const brandName =
-    typeof flags.brand === "string" && flags.brand.trim()
-      ? flags.brand.trim()
-      : `${slug} Desktop`;
+  const rawBrandFlag =
+    (typeof flags["brand-name"] === "string" && flags["brand-name"].trim()) ||
+    (typeof flags.brand === "string" && flags.brand.trim()) ||
+    "";
+  const brandName = rawBrandFlag || `${slug} Desktop`;
+
+  const explicitFyraxbaseOrigin =
+    typeof flags["fyraxbase-origin"] === "string" && flags["fyraxbase-origin"].trim()
+      ? flags["fyraxbase-origin"].trim().replace(/\/+$/, "")
+      : "";
+  const explicitStartUrl =
+    typeof flags["start-url"] === "string" && flags["start-url"].trim()
+      ? flags["start-url"].trim()
+      : "";
+  const explicitHarnessUrl =
+    typeof flags["harness-url"] === "string" && flags["harness-url"].trim()
+      ? flags["harness-url"].trim().replace(/\/+$/, "")
+      : "";
+  const explicitAllowedOrigins =
+    typeof flags["allowed-origins"] === "string" && flags["allowed-origins"].trim()
+      ? flags["allowed-origins"]
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : null;
+  const hideOfficialPreset = Boolean(flags["hide-official-preset"]);
+  const officialServerLabel =
+    typeof flags["official-server-label"] === "string" && flags["official-server-label"].trim()
+      ? flags["official-server-label"].trim()
+      : "";
+
+  const fyraxbaseOrigin = explicitFyraxbaseOrigin || "https://fyrax.bimcc.com";
+  const startUrl =
+    explicitStartUrl ||
+    (explicitFyraxbaseOrigin
+      ? `${explicitFyraxbaseOrigin}/?singleAppMode=1`
+      : "https://fyrax.bimcc.com/?singleAppMode=1");
+  const harnessServerUrl =
+    explicitHarnessUrl ||
+    (explicitFyraxbaseOrigin
+      ? `${explicitFyraxbaseOrigin}/api/dsh/v1`
+      : "https://fyrax.bimcc.com/api/dsh/v1");
+
+  const isPrivateWhiteLabel =
+    hideOfficialPreset ||
+    Boolean(explicitAllowedOrigins) ||
+    (Boolean(explicitFyraxbaseOrigin) && !isBimccHost(explicitFyraxbaseOrigin)) ||
+    (Boolean(explicitStartUrl) && !isBimccHost(explicitStartUrl));
+
   const appId =
     typeof flags["app-id"] === "string" && flags["app-id"].trim()
       ? flags["app-id"].trim()
-      : `com.bimcc.${slug.replace(/-/g, ".")}`;
-  const startUrl =
-    typeof flags["start-url"] === "string" && flags["start-url"].trim()
-      ? flags["start-url"].trim()
-      : "https://fyrax.bimcc.com/?singleAppMode=1";
+      : isPrivateWhiteLabel
+        ? derivePrivateAppId(slug, explicitFyraxbaseOrigin || startUrl)
+        : `com.bimcc.${slug.replace(/-/g, ".")}`;
+
   const scheme =
     typeof flags.scheme === "string" && flags.scheme.trim()
       ? flags.scheme.trim().toLowerCase()
-      : "fyrax";
+      : isPrivateWhiteLabel
+        ? slug.replace(/[^a-z0-9-]/g, "").slice(0, 24) || "fyrax"
+        : "fyrax";
 
   const templateConfig = JSON.parse(
     readFileSync(join(templateDir, "fyrax-desktop.config.json"), "utf8")
   );
+
+  let allowedOrigins;
+  if (explicitAllowedOrigins && explicitAllowedOrigins.length > 0) {
+    allowedOrigins = explicitAllowedOrigins;
+  } else if (isPrivateWhiteLabel) {
+    const derivedSet = new Set();
+    for (const candidate of [startUrl, fyraxbaseOrigin, harnessServerUrl]) {
+      try {
+        derivedSet.add(new URL(candidate).origin);
+      } catch {
+        // Validated below by validateDesktopLiteConfig.
+      }
+    }
+    allowedOrigins = Array.from(derivedSet);
+  } else {
+    allowedOrigins = Array.isArray(templateConfig.allowedOrigins)
+      ? templateConfig.allowedOrigins
+      : ["https://*.bimcc.*"];
+  }
+
   const generatedConfig = {
     ...templateConfig,
     appId,
     brandName,
+    productSubtitle: isPrivateWhiteLabel
+      ? `${brandName} 轻量桌面客户端`
+      : templateConfig.productSubtitle,
     startUrl,
+    fyraxbaseOrigin,
+    harnessServerUrl,
+    allowedOrigins,
     deepLinkScheme: scheme,
+    ...(officialServerLabel ? { officialServerLabel } : {}),
+    ...(hideOfficialPreset ? { hideOfficialPreset: true } : {}),
   };
 
   // Validate generated config fail-closed before writing any files.
@@ -296,6 +401,11 @@ function cmdInit(positionals, flags) {
         )
     : null;
 
+  const templateInstallerNshPath = join(templateDir, "build", "installer.nsh");
+  const templateInstallerNsh = existsSync(templateInstallerNshPath)
+    ? readFileSync(templateInstallerNshPath, "utf8")
+    : null;
+
   const templateGitignorePath = join(templateDir, "_gitignore");
   const templateGitignore = existsSync(templateGitignorePath)
     ? readFileSync(templateGitignorePath, "utf8")
@@ -324,6 +434,11 @@ function cmdInit(positionals, flags) {
     writeFileSync(join(targetDir, "desktop-auth.html"), templateAuthHtml, "utf8");
     scaffoldedFiles.push("desktop-auth.html");
   }
+  if (templateInstallerNsh !== null) {
+    mkdirSync(join(targetDir, "build"), { recursive: true });
+    writeFileSync(join(targetDir, "build", "installer.nsh"), templateInstallerNsh, "utf8");
+    scaffoldedFiles.push("build/installer.nsh");
+  }
 
   console.log(
     JSON.stringify(
@@ -334,7 +449,11 @@ function cmdInit(positionals, flags) {
         appId: validated.appId,
         brandName: validated.brandName,
         startUrl: validated.startUrl,
+        fyraxbaseOrigin: validated.fyraxbaseOrigin,
+        harnessServerUrl: validated.harnessServerUrl,
+        allowedOrigins: validated.allowedOrigins,
         deepLinkScheme: validated.deepLinkScheme,
+        hideOfficialPreset: Boolean(validated.hideOfficialPreset),
       },
       null,
       2

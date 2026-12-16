@@ -1,7 +1,9 @@
 export {
   DESKTOP_LITE_BRIDGE_SCHEMA_VERSION,
   DESKTOP_LITE_IPC_CHANNELS,
+  type DesktopLiteAddCustomServerInput,
   type DesktopLiteAppInfo,
+  type DesktopLiteAppTokenResult,
   type DesktopLiteAuthMethod,
   type DesktopLiteAuthWindowMode,
   type DesktopLiteCancelQrResult,
@@ -10,17 +12,30 @@ export {
   type DesktopLiteDeviceSessionsResult,
   type DesktopLiteDisableTotpInput,
   type DesktopLiteDisableTotpResult,
+  type DesktopLiteEmbedTicketResult,
+  type DesktopLiteExchangeAppTokenInput,
   type DesktopLiteFeaturesInfo,
   type DesktopLiteFileFilter,
+  type DesktopLiteHarnessConfig,
+  type DesktopLiteHarnessContextInput,
+  type DesktopLiteHarnessContextResult,
+  type DesktopLiteHarnessScopeContext,
   type DesktopLiteIpcChannel,
+  type DesktopLiteIssueEmbedTicketInput,
+  type DesktopLiteLocale,
   type DesktopLiteMfaChallenge,
   type DesktopLiteNotifyInput,
   type DesktopLitePasswordSignInInput,
   type DesktopLitePickFilesOptions,
   type DesktopLitePickFilesResult,
+  type DesktopLitePkcePrompt,
   type DesktopLitePkceProvider,
   type DesktopLitePkceSignInOptions,
   type DesktopLitePkceTab,
+  type DesktopLitePortalApp,
+  type DesktopLitePortalAppDesktopSurface,
+  type DesktopLitePortalAppSurface,
+  type DesktopLitePortalCatalogResult,
   type DesktopLiteQrChallengeCreateOptions,
   type DesktopLiteQrChallengeInfo,
   type DesktopLiteQrChallengeSnapshot,
@@ -34,6 +49,9 @@ export {
   type DesktopLiteRevokeSessionResult,
   type DesktopLiteSendSmsCodeInput,
   type DesktopLiteSendSmsCodeResult,
+  type DesktopLiteServerProfilePublic,
+  type DesktopLiteServerProfilesState,
+  type DesktopLiteSessionLogoutEvent,
   type DesktopLiteSessionSnapshot,
   type DesktopLiteSessionStorageMode,
   type DesktopLiteSmsSignInInput,
@@ -42,13 +60,20 @@ export {
   type DesktopLiteTotpVerifyEnrollmentResult,
   type DesktopLiteTotpVerifyInput,
   type DesktopLiteTotpVerifyResult,
+  type DesktopLiteUpdateReleaseInfo,
+  type DesktopLiteUpdaterState,
+  type DesktopLiteUpdaterStatus,
   type DesktopLiteUserSnapshot,
   type DesktopLiteVerifyTotpInput,
   type DesktopLiteVerifyTotpResult,
   type FyraDesktopAuthBridge,
   type FyraDesktopBridge,
+  type FyraDesktopHarnessBridge,
+  type FyraDesktopPortalBridge,
   type FyraDesktopQrLoginBridge,
+  type FyraDesktopServerBridge,
   type FyraDesktopShellBridge,
+  type FyraDesktopUpdaterBridge,
   type FyraDesktopWindowBridge,
 } from "./bridge-types.js";
 
@@ -57,12 +82,15 @@ export {
   DEFAULT_DEEP_LINK_SCHEME,
   DEFAULT_FYRAXBASE_ORIGIN,
   DEFAULT_HARNESS_SERVER_URL,
+  DEFAULT_OFFICIAL_SERVER_LABEL,
   DESKTOP_LITE_CONFIG_SCHEMA_VERSION,
   DesktopLiteConfigError,
   isLoopbackHostname,
   isOriginAllowed,
+  isOriginMatchedByList,
   isSafeExternalUrl,
   loadConfigFromFile,
+  parseTrustedHttpUrl,
   validateDesktopLiteConfig,
   type DesktopLiteAutoUpdateConfig,
   type DesktopLiteConfig,
@@ -84,6 +112,7 @@ export {
 export {
   FyraxbaseHttpError,
   createPkceChallengePair,
+  extractUserSnapshot,
   isCaptchaRequiredError,
   toCaptchaBrowserRequiredError,
   type PkceChallengePair,
@@ -135,17 +164,51 @@ export {
 } from "./desktop-sessions.js";
 
 export {
+  DESKTOP_AUTH_FORBIDDEN_JARGON_PATTERNS,
+  buildInlineFriendlyErrorScript,
+  containsForbiddenAuthJargon,
+  formatFriendlyDesktopAuthError,
+} from "./error-messages.js";
+
+export {
   buildDesktopLoginHtml,
   buildDesktopSettingsHtml,
-  formatFriendlyDesktopAuthError,
   type DesktopAuthUiOptions,
 } from "./desktop-auth-ui.js";
+
+export {
+  OFFICIAL_SERVER_PROFILE_ID,
+  PRIMARY_SERVER_PROFILE_ID,
+  SERVER_PROFILES_SCHEMA_VERSION,
+  ServerProfileStore,
+  type ResolvedServerProfile,
+  type ServerProfileStoreOptions,
+} from "./server-profiles.js";
+
+export {
+  PortalCatalogManager,
+  fetchPortalCatalog,
+  type FetchPortalCatalogOptions,
+  type PortalCatalogManagerOptions,
+} from "./portal-catalog.js";
+
+export {
+  DEFAULT_UPDATER_CHANNEL,
+  DEFAULT_UPDATER_PACKAGE_NAME,
+  DesktopUpdaterManager,
+  mapNodeArchToReleaseArch,
+  mapNodePlatformToReleasePlatform,
+  resolveUpdatesCheckUrl,
+  type DesktopUpdaterManagerOptions,
+} from "./updater.js";
 
 export type {
   ElectronAppLike,
   ElectronBrowserWindowConstructorLike,
   ElectronBrowserWindowLike,
   ElectronBrowserWindowOptionsLike,
+  ElectronCookieLike,
+  ElectronCookiesLike,
   ElectronDialogLike,
   ElectronIpcMainInvokeEventLike,
   ElectronIpcMainLike,
@@ -154,11 +217,14 @@ export type {
   ElectronNotificationConstructorLike,
   ElectronNotificationInstanceLike,
   ElectronOpenDialogOptionsLike,
+  ElectronSessionLike,
+  ElectronSessionManagerLike,
   ElectronShellLike,
   ElectronTrayConstructorLike,
   ElectronTrayInstanceLike,
   ElectronWebContentsEventLike,
   ElectronWebContentsLike,
+  ElectronWebFrameLike,
 } from "./electron-types.js";
 
 export {

@@ -1,4 +1,10 @@
 import type { DesktopLiteConfig } from "./config.js";
+import {
+  buildInlineFriendlyErrorScript,
+  formatFriendlyDesktopAuthError,
+} from "./error-messages.js";
+
+export { formatFriendlyDesktopAuthError };
 
 function escapeHtml(text: string): string {
   return text
@@ -28,64 +34,6 @@ export interface DesktopAuthUiOptions {
 }
 
 /**
- * Converts technical auth / network / bridge errors into concise, human-centered
- * Chinese messages without exposing raw error codes, HTTP statuses, or protocol jargon.
- */
-export function formatFriendlyDesktopAuthError(err: unknown): string {
-  const raw =
-    typeof err === "string"
-      ? err
-      : err && typeof err === "object" && "message" in err && typeof err.message === "string"
-        ? err.message
-        : "";
-  const lower = raw.toLowerCase();
-
-  if (!raw.trim()) {
-    return "登录暂时未完成，请稍后重试。";
-  }
-  if (/captcha_required|人机验证/.test(lower) || /人机验证/.test(raw)) {
-    return "需要完成安全验证，请点击「打开浏览器安全登录」继续。";
-  }
-  if (/timed?\s*out|timeout|超时/.test(lower) || /超时/.test(raw)) {
-    return "等待登录超时，请重新点击登录按钮。";
-  }
-  if (/superseded|新.*请求/.test(lower)) {
-    return "已发起新的登录请求，请在新打开的页面中完成确认。";
-  }
-  if (/window was closed|cancel|cancelled|canceled|取消/.test(lower) || /取消/.test(raw)) {
-    return "本次登录已取消，您可以随时重新发起登录。";
-  }
-  if (/reject|拒绝/.test(lower) || /拒绝/.test(raw)) {
-    return "手机端已取消本次登录确认，请刷新二维码后重试。";
-  }
-  if (/expired|410|已过期|失效/.test(lower) || /已过期/.test(raw)) {
-    return "二维码已过期，请点击刷新获取新的二维码。";
-  }
-  if (/not allowlisted|origin|安全桥接|fyraDesktop/i.test(raw)) {
-    return "当前页面未获得桌面端安全授权，请从桌面应用重新打开。";
-  }
-  if (
-    /econnrefused|enotfound|etimedout|network|fetch failed|offline|socket|dns|unable to connect/.test(
-      lower
-    )
-  ) {
-    return "暂时无法连接到登录服务，请检查网络或企业代理后重试。";
-  }
-  if (/401|403|unauthorized|forbidden|mismatch|invalid/.test(lower)) {
-    return "身份验证未通过，请重试或选择其他登录方式。";
-  }
-  // Preserve already-clean Chinese messages that contain no protocol or HTTP jargon.
-  const hasChinese = /[\u4e00-\u9fff]/.test(raw);
-  const hasJargon = /\b(pkce|oidc|oauth|jwt|dsk_|http\s*\d{3}|403|401|500|captcha_required|code_verifier)\b/i.test(
-    raw
-  );
-  if (hasChinese && !hasJargon && raw.trim().length <= 80) {
-    return raw.trim();
-  }
-  return "登录暂时未完成，请稍后重试或点击「打开浏览器安全登录」。";
-}
-
-/**
  * Generates a self-contained, RFC 8252 + ADR-017 compliant white-label PC Desktop Login HTML view:
  * - Zero embedded raw password/SMS forms (eliminates `403 captcha_required` deadlocks).
  * - Primary CTA: 「打开浏览器安全登录」 (`window.fyraDesktop.auth.signInPkce()`).
@@ -93,7 +41,7 @@ export function formatFriendlyDesktopAuthError(err: unknown): string {
  * - Built-in 「手机扫码直登」 panel rendering real scannable ISO/IEC 18004 SVG QR codes
  *   with compact bottom-right countdown + refresh, 2-digit anti-phishing confirm code,
  *   and 8-char pairing code with 1-click copy.
- * - Automatic light/dark theme adaptation and human-centered Chinese error messages.
+ * - Automatic light/dark theme adaptation and ADR-017 §5 zero-jargon bilingual error messages.
  */
 export function buildDesktopLoginHtml(
   config: DesktopLiteConfig,
@@ -546,44 +494,7 @@ export function buildDesktopLoginHtml(
   let countdownTimer = null;
   let copyResetTimer = null;
 
-  function toFriendlyError(err) {
-    const raw = err && typeof err.message === "string" ? err.message : (typeof err === "string" ? err : "");
-    const lower = raw.toLowerCase();
-    if (!raw.trim()) return "登录暂时未完成，请稍后重试。";
-    if (/captcha_required|人机验证/.test(lower) || /人机验证/.test(raw)) {
-      return "需要完成安全验证，请点击「打开浏览器安全登录」继续。";
-    }
-    if (/timed?\\s*out|timeout|超时/.test(lower) || /超时/.test(raw)) {
-      return "等待登录超时，请重新点击登录按钮。";
-    }
-    if (/superseded/.test(lower)) {
-      return "已发起新的登录请求，请在新打开的页面中完成确认。";
-    }
-    if (/window was closed|cancel|cancelled|canceled|取消/.test(lower) || /取消/.test(raw)) {
-      return "本次登录已取消，您可以随时重新发起登录。";
-    }
-    if (/reject|拒绝/.test(lower) || /拒绝/.test(raw)) {
-      return "手机端已取消本次登录确认，请刷新二维码后重试。";
-    }
-    if (/expired|410|已过期/.test(lower) || /已过期/.test(raw)) {
-      return "二维码已过期，请点击刷新获取新的二维码。";
-    }
-    if (/not allowlisted|安全桥接|fyraDesktop/i.test(raw)) {
-      return "当前页面未获得桌面端安全授权，请从桌面应用重新打开。";
-    }
-    if (/econnrefused|enotfound|etimedout|network|fetch failed|offline|socket|dns/.test(lower)) {
-      return "暂时无法连接到登录服务，请检查网络或企业代理后重试。";
-    }
-    if (/401|403|unauthorized|forbidden|mismatch|invalid/.test(lower)) {
-      return "身份验证未通过，请重试或选择其他登录方式。";
-    }
-    const hasChinese = /[\\u4e00-\\u9fff]/.test(raw);
-    const hasJargon = /\\b(pkce|oidc|oauth|jwt|dsk_|http\\s*\\d{3}|403|401|500|captcha_required|code_verifier)\\b/i.test(raw);
-    if (hasChinese && !hasJargon && raw.trim().length <= 80) {
-      return raw.trim();
-    }
-    return "登录暂时未完成，请稍后重试。";
-  }
+  ${buildInlineFriendlyErrorScript()}
 
   function showError(msg) {
     if (!msg) {

@@ -6,7 +6,7 @@
   "version": "1.0.0",
   "startUrl": "https://fyrax.bimcc.com/?singleAppMode=1",
   "fyraxbaseOrigin": "https://fyrax.bimcc.com",
-  "harnessServerUrl": "https://fyra.bimcc.com:8451/api/dsh/v1",
+  "harnessServerUrl": "https://fyrax.bimcc.com/api/dsh/v1",
   "allowedOrigins": [
     "https://*.bimcc.*"
   ],

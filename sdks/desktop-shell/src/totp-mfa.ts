@@ -113,7 +113,7 @@ export function parseMfaRequiredResponse(
  * step-up verification, TOTP enrollment, and unbinding.
  */
 export class DesktopTotpMfaManager {
-  private readonly fyraxbaseOrigin: string;
+  private fyraxbaseOrigin: string;
   private readonly sessionStore: SecureSessionStore;
   private readonly fetchImpl: typeof fetch;
   private readonly now: () => Date;
@@ -127,6 +127,14 @@ export class DesktopTotpMfaManager {
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.now = options.now ?? (() => new Date());
     this.onSessionChange = options.onSessionChange;
+  }
+
+  setFyraxbaseOrigin(nextOrigin: string): void {
+    const cleaned = nextOrigin.trim().replace(/\/+$/, "");
+    if (cleaned && cleaned !== this.fyraxbaseOrigin) {
+      this.dispose();
+      this.fyraxbaseOrigin = cleaned;
+    }
   }
 
   private isExpired(expiresAt: string): boolean {

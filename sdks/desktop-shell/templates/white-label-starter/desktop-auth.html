@@ -361,25 +361,76 @@
   let activePairingCode = "";
   let countdownTimer = null;
 
-  function toFriendlyError(err) {
-    const raw = err && typeof err.message === "string" ? err.message : (typeof err === "string" ? err : "");
-    const lower = raw.toLowerCase();
-    if (/captcha_required|人机验证/.test(lower) || /人机验证/.test(raw)) {
-      return "需要完成安全验证，请点击「打开浏览器安全登录」继续。";
+  function toFriendlyError(err, locale) {
+    const isEn = typeof locale === "string" && locale.toLowerCase().startsWith("en");
+    const pick = (zh, en) => (isEn ? en : zh);
+    const raw = typeof err === "string"
+      ? err
+      : (err && typeof err === "object"
+          ? ((typeof err.code === "string" ? err.code + " " : "") + (typeof err.message === "string" ? err.message : ""))
+          : "");
+    const text = raw.trim();
+    if (!text) {
+      return pick("登录暂时未完成，请稍后重试或点击「打开浏览器安全登录」。", "Sign-in could not be completed right now. Please try again or sign in with your browser.");
     }
-    if (/timed?\s*out|timeout|超时/.test(lower) || /超时/.test(raw)) {
-      return "等待登录超时，请重新点击登录按钮。";
+    if (/platform[-_\s]?only|仅(?:限)?平台|平台(?:专用|管理)?账号/i.test(text)) {
+      return pick("该账号为平台管理账号，暂不支持直接登录当前工作台。请切换到成员账号登录，或前往平台管理入口使用。", "This is a platform administrator account and cannot sign in to this workspace directly. Please switch to a member account or use the admin portal.");
     }
-    if (/window was closed|cancel|cancelled|canceled|取消/.test(lower) || /取消/.test(raw)) {
-      return "本次登录已取消，您可以随时重新发起登录。";
+    if (/租户上下文|租户域|tenant[\s_-]*(?:context|domain|scope)|no[\s_-]*tenant/i.test(text)) {
+      return pick("当前账号尚未加入对应组织，暂时无法进入该工作台。请核对登录账号，或联系管理员为您开通组织访问权限。", "Your account is not linked to an active organization for this workspace. Please check your account or ask an administrator for access.");
     }
-    if (/expired|410|已过期/.test(lower) || /已过期/.test(raw)) {
-      return "二维码已过期，请点击刷新获取新二维码。";
+    if (/captcha[\s_-]*required|人机验证|需要(?:图形)?验证码/i.test(text)) {
+      return pick("为保障账号安全，请前往浏览器完成图形验证码验证后再继续登录。", "For your security, please continue in your browser and complete the image verification challenge.");
     }
-    if (/econnrefused|enotfound|network|fetch failed|offline/.test(lower)) {
-      return "暂时无法连接到登录服务，请检查网络或代理设置后重试。";
+    if (/phone[\s_-]*not[\s_-]*(?:registered|found|bound)/i.test(text)) {
+      return pick("该手机号尚未绑定账号，请检查号码是否正确，或改用账号密码登录、注册新账号。", "This phone number is not linked to an account yet. Check the number, sign in with password, or create a new account.");
     }
-    return "登录暂时未完成，请稍后重试。";
+    if (/sms.*expir/i.test(text)) {
+      return pick("短信验证码已过期，请点击“获取验证码”重新获取。", "This SMS verification code has expired. Please request a new code.");
+    }
+    if (/sms.*(?:invalid|wrong)/i.test(text)) {
+      return pick("短信验证码不正确，请核对最新收到的 6 位验证码后重试。", "The SMS verification code is incorrect. Please check the latest 6-digit code and try again.");
+    }
+    if (/superseded|新.*请求/i.test(text)) {
+      return pick("已发起新的登录请求，请在新打开的页面中完成确认。", "A new sign-in request was started. Please continue in the newly opened page.");
+    }
+    if (/window was closed|cancelled|canceled|\bcancel\b|本次登录已取消/i.test(text)) {
+      return pick("本次登录已取消，您可以随时重新发起登录。", "Sign-in was cancelled. You can start again whenever you are ready.");
+    }
+    if (/qr.*(?:reject|declin)|手机端已取消|拒绝/i.test(text)) {
+      return pick("手机端已取消本次登录授权，如需继续请刷新二维码重新扫码。", "Sign-in was declined on your mobile device. Refresh the QR code if you would like to try again.");
+    }
+    if (/qr.*expir|二维码已过期|已过期|\b410\b/i.test(text)) {
+      return pick("二维码已过期，请点击“刷新二维码”后重新扫码。", "This QR code has expired. Click \"Refresh QR\" to generate a new one.");
+    }
+    if (/(?:totp|mfa).*expir/i.test(text)) {
+      return pick("两步验证已超时，请返回重新输入账号密码后再验证。", "Your two-factor verification session timed out. Please return and sign in again.");
+    }
+    if (/(?:totp|mfa).*(?:invalid|wrong|mismatch)/i.test(text)) {
+      return pick("动态验证码不正确，请确认手机时间已自动同步，并输入身份验证器中最新的 6 位数字。", "That verification code is incorrect. Make sure your phone clock is set automatically and enter the latest 6-digit code.");
+    }
+    if (/account.*lock/i.test(text)) {
+      return pick("密码连续输错次数过多，账号已临时保护性锁定。请稍后再试，或点击“忘记密码”重置后登录。", "Your account has been temporarily locked after too many unsuccessful attempts. Please try again later or reset your password.");
+    }
+    if (/account.*(?:disabled|suspended)/i.test(text)) {
+      return pick("该账号已被停用或暂停访问，暂无法登录。如需恢复使用，请联系企业管理员。", "This account has been disabled or suspended. Please contact your administrator to restore access.");
+    }
+    if (/invalid_credentials|账号或密码/i.test(text)) {
+      return pick("账号或密码不正确，请核对后重新输入；如忘记密码可点击下方“忘记密码”找回。", "Incorrect account or password. Please check your details and try again, or use \"Forgot password?\" to reset it.");
+    }
+    if (/waiting for browser|browser authorization|等待登录超时/i.test(text)) {
+      return pick("等待浏览器完成登录已超时，请重新点击「打开浏览器安全登录」按钮。", "Waiting for browser sign-in timed out. Please click Sign in with Browser again.");
+    }
+    if (/rate[\s_-]*limit|too many requests|\b429\b/i.test(text)) {
+      return pick("操作过于频繁，请稍候片刻后再试。", "Too many requests in a short time. Please wait a moment and try again.");
+    }
+    if (/\boidc\b|\bpkce\b|\bs256\b|\bjwks\b|\bidp\b|\bbearer\b|code_challenge|code_verifier|redirect_uri|embed[-_]?ticket|state[\s_-]*mismatch|invalid_grant|session[\s_-]*expir/i.test(text)) {
+      return pick("登录状态已失效或过期，请重新点击登录。", "Your sign-in session has expired or is no longer valid. Please sign in again.");
+    }
+    if (/econnrefused|enotfound|etimedout|failed to fetch|networkerror|network|fetch failed|offline|socket|dns|timed?\s*out|timeout|超时/i.test(text)) {
+      return pick("网络连接异常或服务暂时繁忙，请检查网络设置并稍后重试。", "Unable to reach the sign-in service or it is temporarily busy. Please check your connection and try again shortly.");
+    }
+    return pick("登录暂时未完成，请稍后重试或点击「打开浏览器安全登录」。", "Sign-in could not be completed right now. Please try again or sign in with your browser.");
   }
 
   function showError(msg) {

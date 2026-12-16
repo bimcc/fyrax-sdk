@@ -28,8 +28,22 @@ export const DESKTOP_LITE_IPC_CHANNELS = Object.freeze({
   AUTH_TOTP_DISABLE: "fyraDesktop:auth:totpDisable",
   AUTH_LIST_DESKTOP_SESSIONS: "fyraDesktop:auth:listDesktopSessions",
   AUTH_REVOKE_DESKTOP_SESSION: "fyraDesktop:auth:revokeDesktopSession",
+  AUTH_ISSUE_EMBED_TICKET: "fyraDesktop:auth:issueEmbedTicket",
+  AUTH_EXCHANGE_APP_TOKEN: "fyraDesktop:auth:exchangeAppToken",
   AUTH_SIGN_OUT: "fyraDesktop:auth:signOut",
   AUTH_SESSION_CHANGED: "fyraDesktop:auth:sessionChanged",
+  AUTH_SESSION_LOGOUT: "fyraDesktop:auth:sessionLogout",
+  SERVER_GET_STATE: "fyraDesktop:server:getState",
+  SERVER_SELECT: "fyraDesktop:server:select",
+  SERVER_ADD_CUSTOM: "fyraDesktop:server:addCustom",
+  SERVER_REMOVE_CUSTOM: "fyraDesktop:server:removeCustom",
+  SERVER_CHANGED: "fyraDesktop:server:changed",
+  PORTAL_GET_CATALOG: "fyraDesktop:portal:getCatalog",
+  PORTAL_REFRESH_CATALOG: "fyraDesktop:portal:refreshCatalog",
+  HARNESS_GET_CONFIG: "fyraDesktop:harness:getConfig",
+  HARNESS_BUILD_CONTEXT_HEADERS: "fyraDesktop:harness:buildContextHeaders",
+  UPDATER_GET_STATE: "fyraDesktop:updater:getState",
+  UPDATER_CHECK_FOR_UPDATES: "fyraDesktop:updater:checkForUpdates",
   SHELL_OPEN_EXTERNAL: "fyraDesktop:shell:openExternal",
   SHELL_NOTIFY: "fyraDesktop:shell:notify",
   SHELL_PICK_FILES: "fyraDesktop:shell:pickFiles",
@@ -48,7 +62,11 @@ export type DesktopLiteAuthWindowMode = "system-browser" | "embedded-window";
 
 export type DesktopLitePkceProvider = "wecom" | "wechat" | "feishu";
 
-export type DesktopLitePkceTab = "password" | "sms" | "qr";
+export type DesktopLitePkceTab = "password" | "sms" | "qr" | "register";
+
+export type DesktopLitePkcePrompt = "login" | "select_account";
+
+export type DesktopLiteLocale = "zh-CN" | "en-US";
 
 export type DesktopLiteSessionStorageMode = "os-encrypted" | "memory-only";
 
@@ -83,11 +101,15 @@ export interface DesktopLiteUserSnapshot {
   avatarUrl?: string;
   tenantId?: string;
   tenantCode?: string;
+  tenantName?: string;
   tenantKind?: string;
   workspaceId?: string;
+  workspaceCode?: string;
+  workspaceName?: string;
   scope?: string;
   roles: string[];
   permissions: string[];
+  actions?: string[];
 }
 
 /**
@@ -117,7 +139,11 @@ export interface DesktopLiteSessionSnapshot {
   expiresAt?: string;
   tenantId?: string;
   tenantCode?: string;
+  tenantName?: string;
   workspaceId?: string;
+  workspaceCode?: string;
+  workspaceName?: string;
+  actions?: string[];
   user: DesktopLiteUserSnapshot | null;
   storageMode: DesktopLiteSessionStorageMode;
   updatedAt: string;
@@ -154,6 +180,8 @@ export interface DesktopLitePkceSignInOptions {
   provider?: DesktopLitePkceProvider;
   /** Optional initial login tab shortcut appended cleanly to `/desktop-auth?tab=...`. */
   tab?: DesktopLitePkceTab;
+  /** Optional OIDC prompt parameter (`"login"` or `"select_account"`). Auto-set to `"login"` after explicit sign-out. */
+  prompt?: DesktopLitePkcePrompt;
   /**
    * Auth presentation mode:
    * - `"system-browser"` (default per RFC 8252): opens the user's system browser.
@@ -362,6 +390,205 @@ export interface DesktopLitePickFilesResult {
   filePaths: string[];
 }
 
+export interface DesktopLiteSessionLogoutEvent {
+  protocol: "fyra.mfe.v1";
+  type: "fyra:mfe:event";
+  topic: "session.logout";
+  event: "session.logout";
+  payload: {
+    reason: "sign_out" | "server_switch" | "session_revoked";
+    timestamp: string;
+  };
+}
+
+export interface DesktopLiteIssueEmbedTicketInput {
+  clientId?: string;
+  appKey?: string;
+  workspaceId?: string;
+  moduleKey?: string;
+}
+
+export interface DesktopLiteEmbedTicketResult {
+  ticket: string;
+  clientId: string;
+  appKey?: string;
+  moduleKey?: string;
+  launchUrl?: string;
+  embedMode: "redirect" | "iframe";
+  allowedOrigins?: string[];
+  expiresIn: number;
+  expiresAt: string;
+}
+
+export interface DesktopLiteExchangeAppTokenInput {
+  targetClientId?: string;
+  clientId?: string;
+  appKey?: string;
+  tenantId?: string;
+  workspaceId?: string;
+  scope?: string;
+}
+
+export interface DesktopLiteAppTokenResult {
+  accessToken: string;
+  tokenType: "Bearer";
+  expiresIn: number;
+  expiresAt: string;
+  audience: string;
+  tenantId?: string;
+  workspaceId?: string;
+}
+
+export interface DesktopLiteServerProfilePublic {
+  id: string;
+  name: string;
+  builtin: boolean;
+  hideUrl: boolean;
+  active: boolean;
+  fyraxbaseOrigin?: string;
+  startUrl?: string;
+  harnessServerUrl?: string;
+  createdAt?: string;
+}
+
+export interface DesktopLiteServerProfilesState {
+  activeServerId: string;
+  activeServerName: string;
+  hideOfficialPreset: boolean;
+  profiles: DesktopLiteServerProfilePublic[];
+  updatedAt: string;
+}
+
+export interface DesktopLiteAddCustomServerInput {
+  name: string;
+  fyraxbaseOrigin: string;
+  startUrl?: string;
+  harnessServerUrl?: string;
+}
+
+export interface DesktopLitePortalAppSurface {
+  enabled: boolean;
+  launchUrl?: string;
+  entryUrl?: string;
+  mode?: string;
+}
+
+export interface DesktopLitePortalAppDesktopSurface extends DesktopLitePortalAppSurface {
+  protocolUrl?: string;
+  downloadUrl?: string;
+}
+
+export interface DesktopLitePortalApp {
+  appKey: string;
+  name: string;
+  subtitle?: string;
+  category?: string;
+  categoryLabel?: string;
+  icon?: string;
+  accent?: string;
+  launchUrl: string;
+  origin: string;
+  oidcClientId?: string;
+  embedMode?: string;
+  embedEntryQuery?: string;
+  mcpEndpoints: string[];
+  workspaceMode?: string;
+  passWorkspaceParam?: boolean;
+  tags?: string[];
+  surfaces: {
+    web?: DesktopLitePortalAppSurface;
+    desktop: DesktopLitePortalAppDesktopSurface;
+    mobile?: DesktopLitePortalAppSurface;
+  };
+}
+
+export interface DesktopLitePortalCatalogResult {
+  enabled: boolean;
+  version: number;
+  updatedAt?: string;
+  fetchedAt: string;
+  brandName?: string;
+  brandTagline?: string;
+  desktopDownloadUrl?: string;
+  allowedOrigins: string[];
+  apps: DesktopLitePortalApp[];
+}
+
+export interface DesktopLiteHarnessConfig {
+  enabled: boolean;
+  harnessServerUrl: string;
+  fyraxbaseOrigin: string;
+  appId: string;
+  tenantId?: string;
+  tenantCode?: string;
+  tenantName?: string;
+  workspaceId?: string;
+  workspaceCode?: string;
+  workspaceName?: string;
+}
+
+export interface DesktopLiteHarnessContextInput {
+  workspaceId?: string;
+  workspaceCode?: string;
+  workspaceName?: string;
+  appId?: string;
+  tenantId?: string;
+  tenantName?: string;
+}
+
+export interface DesktopLiteHarnessScopeContext {
+  workspace_id?: string;
+  workspace_code?: string;
+  workspace_name?: string;
+  tenant_id?: string;
+  tenant_name?: string;
+  app_id?: string;
+}
+
+export interface DesktopLiteHarnessContextResult {
+  headers: Record<string, string>;
+  scope_context: DesktopLiteHarnessScopeContext;
+}
+
+export type DesktopLiteUpdaterStatus =
+  | "idle"
+  | "checking"
+  | "available"
+  | "up-to-date"
+  | "error";
+
+export interface DesktopLiteUpdateReleaseInfo {
+  id?: string;
+  appKey?: string;
+  packageName: string;
+  version: string;
+  platform: string;
+  arch: string;
+  channel: string;
+  filename?: string;
+  size?: number;
+  sha256?: string;
+  sha512?: string;
+  downloadUrl?: string;
+  notes?: { zh?: string; en?: string };
+  publishedAt?: string;
+}
+
+export interface DesktopLiteUpdaterState {
+  status: DesktopLiteUpdaterStatus;
+  enabled: boolean;
+  currentVersion: string;
+  packageName: string;
+  platform: string;
+  arch: string;
+  channel: string;
+  feedUrl: string;
+  updateAvailable: boolean;
+  checkedAt?: string;
+  release?: DesktopLiteUpdateReleaseInfo;
+  error?: string;
+}
+
 export interface FyraDesktopAuthBridge {
   getSession(): Promise<DesktopLiteSessionSnapshot>;
   signInPassword(input: DesktopLitePasswordSignInInput): Promise<DesktopLiteSessionSnapshot>;
@@ -387,8 +614,36 @@ export interface FyraDesktopAuthBridge {
   disableTotp(input: DesktopLiteDisableTotpInput): Promise<DesktopLiteDisableTotpResult>;
   listDesktopSessions(): Promise<DesktopLiteDeviceSessionsResult>;
   revokeDesktopSession(sessionId: string): Promise<DesktopLiteRevokeSessionResult>;
+  issueEmbedTicket(input: DesktopLiteIssueEmbedTicketInput): Promise<DesktopLiteEmbedTicketResult>;
+  exchangeAppToken(input: DesktopLiteExchangeAppTokenInput): Promise<DesktopLiteAppTokenResult>;
   signOut(): Promise<DesktopLiteSessionSnapshot>;
   onSessionChange(callback: (session: DesktopLiteSessionSnapshot) => void): () => void;
+  onSessionLogout(callback: (event: DesktopLiteSessionLogoutEvent) => void): () => void;
+}
+
+export interface FyraDesktopServerBridge {
+  getState(): Promise<DesktopLiteServerProfilesState>;
+  selectServer(id: string): Promise<DesktopLiteServerProfilesState>;
+  addCustomServer(input: DesktopLiteAddCustomServerInput): Promise<DesktopLiteServerProfilesState>;
+  removeCustomServer(id: string): Promise<DesktopLiteServerProfilesState>;
+  onServerChange(callback: (state: DesktopLiteServerProfilesState) => void): () => void;
+}
+
+export interface FyraDesktopPortalBridge {
+  getCatalog(options?: { forceRefresh?: boolean }): Promise<DesktopLitePortalCatalogResult>;
+  refreshCatalog(): Promise<DesktopLitePortalCatalogResult>;
+}
+
+export interface FyraDesktopHarnessBridge {
+  getConfig(): Promise<DesktopLiteHarnessConfig>;
+  buildContextHeaders(
+    input?: DesktopLiteHarnessContextInput
+  ): Promise<DesktopLiteHarnessContextResult>;
+}
+
+export interface FyraDesktopUpdaterBridge {
+  getState(): Promise<DesktopLiteUpdaterState>;
+  checkForUpdates(): Promise<DesktopLiteUpdaterState>;
 }
 
 export interface FyraDesktopShellBridge {
@@ -408,6 +663,10 @@ export interface FyraDesktopBridge {
   readonly schemaVersion: typeof DESKTOP_LITE_BRIDGE_SCHEMA_VERSION;
   getAppInfo(): Promise<DesktopLiteAppInfo>;
   readonly auth: FyraDesktopAuthBridge;
+  readonly server: FyraDesktopServerBridge;
+  readonly portal: FyraDesktopPortalBridge;
+  readonly harness: FyraDesktopHarnessBridge;
+  readonly updater: FyraDesktopUpdaterBridge;
   readonly shell: FyraDesktopShellBridge;
   readonly window: FyraDesktopWindowBridge;
 }

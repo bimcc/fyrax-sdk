@@ -195,60 +195,118 @@ export function readFirstObject(
   return undefined;
 }
 
+function readStringArray(
+  sources: ReadonlyArray<Record<string, unknown> | undefined>,
+  keys: readonly string[]
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const src of sources) {
+    if (!src) continue;
+    for (const key of keys) {
+      const val = src[key];
+      if (!Array.isArray(val)) continue;
+      for (const item of val) {
+        const cleaned = String(item ?? "").trim();
+        if (cleaned && !seen.has(cleaned)) {
+          seen.add(cleaned);
+          out.push(cleaned);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 export function extractUserSnapshot(
   payload: Record<string, unknown>,
   fallbackUsername = ""
 ): DesktopLiteUserSnapshot {
   const sessionObj = readFirstObject(payload, ["session", "desktop_session", "desktopSession"]);
   const userObj =
-    readFirstObject(payload, ["user", "actor"]) ??
-    readFirstObject(sessionObj, ["user", "actor"]) ??
+    readFirstObject(payload, ["user"]) ??
+    readFirstObject(sessionObj, ["user"]) ??
+    readFirstObject(payload, ["actor"]) ??
+    readFirstObject(sessionObj, ["actor"]) ??
     sessionObj ??
     {};
+  const actorObj =
+    readFirstObject(payload, ["actor"]) ?? readFirstObject(sessionObj, ["actor"]);
+  const tenantObj =
+    readFirstObject(payload, ["tenant", "activeTenant", "active_tenant"]) ??
+    readFirstObject(userObj, ["tenant", "activeTenant", "active_tenant"]) ??
+    readFirstObject(sessionObj, ["tenant"]);
+  const workspaceObj =
+    readFirstObject(payload, ["workspace", "activeWorkspace", "active_workspace", "currentWorkspace", "current_workspace"]) ??
+    readFirstObject(userObj, ["workspace", "activeWorkspace", "active_workspace", "currentWorkspace", "current_workspace"]) ??
+    readFirstObject(sessionObj, ["workspace", "activeWorkspace", "active_workspace"]);
 
   const username =
     readFirstNonEmptyString(userObj, ["username", "user_name", "account_name", "accountName"]) ??
+    readFirstNonEmptyString(actorObj, ["username", "user_name"]) ??
     readFirstNonEmptyString(payload, ["username", "user_name"]) ??
+    readFirstNonEmptyString(sessionObj, ["username", "user_name"]) ??
     fallbackUsername;
   const displayName =
-    readFirstNonEmptyString(userObj, ["displayName", "display_name", "name"]) ?? username;
+    readFirstNonEmptyString(userObj, ["displayName", "display_name", "name"]) ??
+    readFirstNonEmptyString(actorObj, ["displayName", "display_name", "name"]) ??
+    username;
   const id =
     readFirstNonEmptyString(userObj, ["id", "subjectId", "subject_id", "userId", "user_id"]) ??
+    readFirstNonEmptyString(actorObj, ["id", "subjectId", "subject_id", "userId", "user_id"]) ??
     readFirstNonEmptyString(payload, ["subjectId", "subject_id", "userId", "user_id"]) ??
+    readFirstNonEmptyString(sessionObj, ["subjectId", "subject_id", "userId", "user_id"]) ??
     "";
   const tenantId =
+    readFirstNonEmptyString(tenantObj, ["id", "tenantId", "tenant_id"]) ??
     readFirstNonEmptyString(userObj, ["tenantId", "tenant_id", "active_tenant_id", "activeTenantId"]) ??
     readFirstNonEmptyString(payload, ["tenantId", "tenant_id", "active_tenant_id", "activeTenantId"]) ??
     readFirstNonEmptyString(sessionObj, ["tenantId", "tenant_id"]);
   const tenantCode =
+    readFirstNonEmptyString(tenantObj, ["code", "tenantCode", "tenant_code"]) ??
     readFirstNonEmptyString(userObj, ["tenantCode", "tenant_code"]) ??
     readFirstNonEmptyString(payload, ["tenantCode", "tenant_code"]) ??
     readFirstNonEmptyString(sessionObj, ["tenantCode", "tenant_code"]);
-  const tenantKind = readFirstNonEmptyString(userObj, ["tenantKind", "tenant_kind"]);
+  const tenantName =
+    readFirstNonEmptyString(tenantObj, ["name", "tenantName", "tenant_name", "displayName"]) ??
+    readFirstNonEmptyString(userObj, ["tenantName", "tenant_name"]) ??
+    readFirstNonEmptyString(payload, ["tenantName", "tenant_name"]) ??
+    readFirstNonEmptyString(sessionObj, ["tenantName", "tenant_name"]);
+  const tenantKind =
+    readFirstNonEmptyString(tenantObj, ["tenantKind", "tenant_kind", "kind"]) ??
+    readFirstNonEmptyString(userObj, ["tenantKind", "tenant_kind"]) ??
+    readFirstNonEmptyString(payload, ["tenantKind", "tenant_kind"]);
   const workspaceId =
-    readFirstNonEmptyString(userObj, ["workspaceId", "workspace_id", "active_workspace_id"]) ??
-    readFirstNonEmptyString(payload, ["workspaceId", "workspace_id", "active_workspace_id"]) ??
+    readFirstNonEmptyString(workspaceObj, ["id", "workspaceId", "workspace_id"]) ??
+    readFirstNonEmptyString(userObj, ["workspaceId", "workspace_id", "active_workspace_id", "activeWorkspaceId"]) ??
+    readFirstNonEmptyString(payload, ["workspaceId", "workspace_id", "active_workspace_id", "activeWorkspaceId"]) ??
     readFirstNonEmptyString(sessionObj, ["workspaceId", "workspace_id"]);
+  const workspaceCode =
+    readFirstNonEmptyString(workspaceObj, ["code", "workspaceCode", "workspace_code", "key", "projectKey"]) ??
+    readFirstNonEmptyString(userObj, ["workspaceCode", "workspace_code"]) ??
+    readFirstNonEmptyString(payload, ["workspaceCode", "workspace_code"]) ??
+    readFirstNonEmptyString(sessionObj, ["workspaceCode", "workspace_code"]);
+  const workspaceName =
+    readFirstNonEmptyString(workspaceObj, ["name", "workspaceName", "workspace_name", "displayName"]) ??
+    readFirstNonEmptyString(userObj, ["workspaceName", "workspace_name"]) ??
+    readFirstNonEmptyString(payload, ["workspaceName", "workspace_name"]) ??
+    readFirstNonEmptyString(sessionObj, ["workspaceName", "workspace_name"]);
   const scope =
-    readFirstNonEmptyString(userObj, ["scope"]) ?? readFirstNonEmptyString(sessionObj, ["scope"]);
-  const email = readFirstNonEmptyString(userObj, ["email"]);
-  const phone = readFirstNonEmptyString(userObj, ["phone"]);
-  const avatarUrl = readFirstNonEmptyString(userObj, ["avatarUrl", "avatar_url"]);
+    readFirstNonEmptyString(userObj, ["scope"]) ??
+    readFirstNonEmptyString(payload, ["scope"]) ??
+    readFirstNonEmptyString(sessionObj, ["scope"]);
+  const email = readFirstNonEmptyString(userObj, ["email"]) ?? readFirstNonEmptyString(actorObj, ["email"]);
+  const phone = readFirstNonEmptyString(userObj, ["phone"]) ?? readFirstNonEmptyString(actorObj, ["phone"]);
+  const avatarUrl =
+    readFirstNonEmptyString(userObj, ["avatarUrl", "avatar_url"]) ??
+    readFirstNonEmptyString(actorObj, ["avatarUrl", "avatar_url"]);
 
-  const rawRoles = Array.isArray(userObj.roles)
-    ? userObj.roles
-    : Array.isArray(payload.roles)
-      ? payload.roles
-      : Array.isArray(sessionObj?.roles)
-        ? sessionObj.roles
-        : [];
-  const rawPermissions = Array.isArray(userObj.permissions)
-    ? userObj.permissions
-    : Array.isArray(payload.permissions)
-      ? payload.permissions
-      : Array.isArray(sessionObj?.permissions)
-        ? sessionObj.permissions
-        : [];
+  const roles = readStringArray([userObj, actorObj, payload, sessionObj], ["roles"]);
+  const permissions = readStringArray([userObj, actorObj, payload, sessionObj], ["permissions"]);
+  const actions = readStringArray(
+    [userObj, actorObj, payload, sessionObj, tenantObj, workspaceObj],
+    ["actions", "allowedActions", "allowed_actions"]
+  );
 
   return {
     id,
@@ -259,11 +317,15 @@ export function extractUserSnapshot(
     ...(avatarUrl ? { avatarUrl } : {}),
     ...(tenantId ? { tenantId } : {}),
     ...(tenantCode ? { tenantCode } : {}),
+    ...(tenantName ? { tenantName } : {}),
     ...(tenantKind ? { tenantKind } : {}),
     ...(workspaceId ? { workspaceId } : {}),
+    ...(workspaceCode ? { workspaceCode } : {}),
+    ...(workspaceName ? { workspaceName } : {}),
     ...(scope ? { scope } : {}),
-    roles: rawRoles.map((r) => String(r)),
-    permissions: rawPermissions.map((p) => String(p)),
+    roles,
+    permissions,
+    ...(actions.length > 0 ? { actions } : {}),
   };
 }
 
@@ -374,12 +436,67 @@ export async function buildStoredDesktopSession(
     throw new Error("FyraBase authentication response did not include a session token or cookie.");
   }
 
-  let enrichedPayload = payload;
-  const hasEmbeddedIdentity = Boolean(
-    readFirstObject(payload, ["user", "actor"]) ||
-      readFirstNonEmptyString(sessionObj, ["username", "user_name"])
-  );
-  if (!hasEmbeddedIdentity && (accessToken || options.cookieHeader)) {
+  let enrichedPayload: Record<string, unknown> = { ...payload };
+  const authHeaders: FyraxbaseAuthHeaders = {
+    accessToken,
+    cookieHeader: options.cookieHeader,
+  };
+
+  const mergeEnrichment = (
+    base: Record<string, unknown>,
+    extra: Record<string, unknown>
+  ): Record<string, unknown> => {
+    const baseUser = readFirstObject(base, ["user"]);
+    const extraUser = readFirstObject(extra, ["user"]);
+    const baseSession = readFirstObject(base, ["session", "desktop_session", "desktopSession"]);
+    const extraSession = readFirstObject(extra, ["session", "desktop_session", "desktopSession"]);
+    const baseTenant = readFirstObject(base, ["tenant"]);
+    const extraTenant = readFirstObject(extra, ["tenant"]);
+    const baseWorkspace = readFirstObject(base, [
+      "workspace",
+      "activeWorkspace",
+      "active_workspace",
+      "currentWorkspace",
+      "current_workspace",
+    ]);
+    const extraWorkspace = readFirstObject(extra, [
+      "workspace",
+      "activeWorkspace",
+      "active_workspace",
+      "currentWorkspace",
+      "current_workspace",
+    ]);
+    const baseActor = readFirstObject(base, ["actor"]);
+    const extraActor = readFirstObject(extra, ["actor"]);
+
+    const merged: Record<string, unknown> = {
+      ...base,
+      ...extra,
+    };
+    if (baseUser || extraUser) {
+      merged.user = { ...(baseUser ?? {}), ...(extraUser ?? {}) };
+    }
+    if (baseSession || extraSession) {
+      // Preserve primary auth response sessionId/expiresAt over generic /auth/me session summary.
+      merged.session = { ...(extraSession ?? {}), ...(baseSession ?? {}) };
+    }
+    if (baseTenant || extraTenant) {
+      merged.tenant = { ...(baseTenant ?? {}), ...(extraTenant ?? {}) };
+    }
+    if (baseWorkspace || extraWorkspace) {
+      merged.workspace = { ...(baseWorkspace ?? {}), ...(extraWorkspace ?? {}) };
+    }
+    if (baseActor || extraActor) {
+      merged.actor = { ...(baseActor ?? {}), ...(extraActor ?? {}) };
+    }
+    const mergedActions = readStringArray([base, extra], ["actions", "allowedActions", "allowed_actions"]);
+    if (mergedActions.length > 0) {
+      merged.actions = mergedActions;
+    }
+    return merged;
+  };
+
+  if (accessToken || options.cookieHeader) {
     try {
       const me = await requestFyraxbaseJson(
         options.fyraxbaseOrigin,
@@ -387,14 +504,25 @@ export async function buildStoredDesktopSession(
         "GET",
         "/api/v1/auth/me",
         undefined,
-        {
-          accessToken,
-          cookieHeader: options.cookieHeader,
-        }
+        authHeaders
       );
-      enrichedPayload = { ...payload, ...me.data };
+      enrichedPayload = mergeEnrichment(enrichedPayload, me.data);
     } catch {
-      // Fallback to fields returned directly from the auth response.
+      // Best-effort enrichment: fallback to primary auth payload when /auth/me is unavailable.
+    }
+
+    try {
+      const tenantCurrent = await requestFyraxbaseJson(
+        options.fyraxbaseOrigin,
+        options.fetchImpl,
+        "GET",
+        "/api/v1/tenant/current",
+        undefined,
+        authHeaders
+      );
+      enrichedPayload = mergeEnrichment(enrichedPayload, tenantCurrent.data);
+    } catch {
+      // Best-effort enrichment: fallback cleanly when /tenant/current is unavailable.
     }
   }
 
@@ -403,12 +531,23 @@ export async function buildStoredDesktopSession(
     "desktop_session",
     "desktopSession",
   ]);
+  const enrichedTenantObj = readFirstObject(enrichedPayload, ["tenant"]);
+  const enrichedWorkspaceObj = readFirstObject(enrichedPayload, [
+    "workspace",
+    "activeWorkspace",
+    "active_workspace",
+    "currentWorkspace",
+    "current_workspace",
+  ]);
 
   const sessionId =
+    readFirstNonEmptyString(sessionObj, ["sessionId", "session_id", "id"]) ??
     readFirstNonEmptyString(enrichedSessionObj, ["sessionId", "session_id", "id"]) ??
     readFirstNonEmptyString(enrichedPayload, ["sessionId", "session_id"]);
 
   let expiresAt =
+    readFirstNonEmptyString(payload, ["expiresAt", "expires_at"]) ??
+    readFirstNonEmptyString(sessionObj, ["expiresAt", "expires_at"]) ??
     readFirstNonEmptyString(enrichedPayload, ["expiresAt", "expires_at"]) ??
     readFirstNonEmptyString(enrichedSessionObj, ["expiresAt", "expires_at"]);
 
@@ -421,17 +560,36 @@ export async function buildStoredDesktopSession(
 
   const user = extractUserSnapshot(enrichedPayload, options.fallbackUsername ?? "");
   const tenantId =
+    readFirstNonEmptyString(enrichedTenantObj, ["id", "tenantId", "tenant_id"]) ??
     readFirstNonEmptyString(enrichedSessionObj, ["tenantId", "tenant_id"]) ??
     readFirstNonEmptyString(enrichedPayload, ["active_tenant_id", "activeTenantId", "tenantId", "tenant_id"]) ??
     user.tenantId;
   const tenantCode =
+    readFirstNonEmptyString(enrichedTenantObj, ["code", "tenantCode", "tenant_code"]) ??
     readFirstNonEmptyString(enrichedSessionObj, ["tenantCode", "tenant_code"]) ??
     readFirstNonEmptyString(enrichedPayload, ["tenantCode", "tenant_code"]) ??
     user.tenantCode;
+  const tenantName =
+    readFirstNonEmptyString(enrichedTenantObj, ["name", "tenantName", "tenant_name"]) ??
+    readFirstNonEmptyString(enrichedSessionObj, ["tenantName", "tenant_name"]) ??
+    readFirstNonEmptyString(enrichedPayload, ["tenantName", "tenant_name"]) ??
+    user.tenantName;
   const workspaceId =
+    readFirstNonEmptyString(enrichedWorkspaceObj, ["id", "workspaceId", "workspace_id"]) ??
     readFirstNonEmptyString(enrichedSessionObj, ["workspaceId", "workspace_id"]) ??
-    readFirstNonEmptyString(enrichedPayload, ["workspaceId", "workspace_id"]) ??
+    readFirstNonEmptyString(enrichedPayload, ["workspaceId", "workspace_id", "active_workspace_id", "activeWorkspaceId"]) ??
     user.workspaceId;
+  const workspaceCode =
+    readFirstNonEmptyString(enrichedWorkspaceObj, ["code", "workspaceCode", "workspace_code", "key"]) ??
+    readFirstNonEmptyString(enrichedSessionObj, ["workspaceCode", "workspace_code"]) ??
+    readFirstNonEmptyString(enrichedPayload, ["workspaceCode", "workspace_code"]) ??
+    user.workspaceCode;
+  const workspaceName =
+    readFirstNonEmptyString(enrichedWorkspaceObj, ["name", "workspaceName", "workspace_name"]) ??
+    readFirstNonEmptyString(enrichedSessionObj, ["workspaceName", "workspace_name"]) ??
+    readFirstNonEmptyString(enrichedPayload, ["workspaceName", "workspace_name"]) ??
+    user.workspaceName;
+  const actions = user.actions;
 
   return {
     schemaVersion: STORED_DESKTOP_SESSION_SCHEMA_VERSION,
@@ -444,7 +602,11 @@ export async function buildStoredDesktopSession(
     ...(expiresAt ? { expiresAt } : {}),
     ...(tenantId ? { tenantId } : {}),
     ...(tenantCode ? { tenantCode } : {}),
+    ...(tenantName ? { tenantName } : {}),
     ...(workspaceId ? { workspaceId } : {}),
+    ...(workspaceCode ? { workspaceCode } : {}),
+    ...(workspaceName ? { workspaceName } : {}),
+    ...(actions && actions.length > 0 ? { actions } : {}),
     user,
     updatedAt: now.toISOString(),
   };

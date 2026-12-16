@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "fyra.app-manifest.v1",
+  "appKey": "legacy-quality-php",
+  "name": "工程质量与安全巡检系统",
+  "version": "1.0.0",
+  "subtitle": "Vue 3 + PHP 存量工程业务系统双模接入样板",
+  "description": "Reference Vue 3 + PHP legacy system integrating module-level FyraX iframe embedding (quality & safety), embed-ticket SSO, read-only PHP MCP tools, and standalone FyraHarness Trusted-BFF AI chat.",
+  "category": "construction",
+  "categoryLabel": "工程质量安全",
+  "icon": "shield-check",
+  "accent": "#2563EB",
+  "integrationMode": "manifest_oidc",
+  "containerMode": "embedded_iframe",
+  "embedMode": "iframe",
+  "workspaceMode": "required",
+  "passWorkspaceParam": true,
+  "documentModes": ["personal_cloud", "workspace_governed"],
+  "governanceModel": "domain_governed",
+  "tags": ["vue3", "php", "quality", "safety", "mcp"],
+  "surfaces": {
+    "web": {
+      "enabled": true,
+      "launchUrl": "https://quality.example.com/app",
+      "entryUrl": "https://quality.example.com/app?embed=1&module=quality",
+      "mode": "iframe"
+    },
+    "desktop": {
+      "enabled": true,
+      "launchUrl": "https://quality.example.com/app",
+      "entryUrl": "https://quality.example.com/app?embed=1&module=quality&surface=desktop",
+      "mode": "iframe"
+    },
+    "mobile": {
+      "enabled": true,
+      "launchUrl": "https://quality.example.com/app",
+      "entryUrl": "https://quality.example.com/app?embed=1&module=quality&surface=mobile",
+      "mode": "responsive_web"
+    }
+  },
+  "launchUrl": "https://quality.example.com/app",
+  "allowedOrigins": ["https://quality.example.com"],
+  "redirectUris": ["https://quality.example.com/auth/callback"],
+  "oidc": {
+    "clientId": "legacy-quality-php",
+    "clientType": "confidential",
+    "redirectUris": ["https://quality.example.com/auth/callback"],
+    "allowedScopes": ["openid", "profile", "email"],
+    "grantTypes": ["authorization_code", "refresh_token"],
+    "allowedOrigins": ["https://quality.example.com"]
+  },
+  "capabilities": ["spa-navigate", "dirty-guard", "mcp-tools"],
+  "container": {
+    "protocol": "fyra.mfe.v1",
+    "supportsSpaNavigate": true,
+    "supportsSetDirty": true,
+    "embedParam": "embed=1",
+    "allowedHostOrigins": ["https://fyrax.bimcc.com"]
+  },
+  "modules": [
+    {
+      "moduleKey": "quality",
+      "name": "质量巡检台账",
+      "description": "按标段与工序查看质量巡检记录与整改闭环状态。",
+      "path": "/quality",
+      "icon": "clipboard-check",
+      "embedMode": "iframe",
+      "requiredPermission": "quality.inspections.read",
+      "sortOrder": 10,
+      "keepAlive": true
+    },
+    {
+      "moduleKey": "safety",
+      "name": "安全隐患治理",
+      "description": "查看施工现场安全隐患台账、责任人与复核进度。",
+      "path": "/safety",
+      "icon": "hard-hat",
+      "embedMode": "iframe",
+      "requiredPermission": "safety.hazards.read",
+      "sortOrder": 20,
+      "keepAlive": true
+    }
+  ],
+  "ai": {
+    "presetId": "quality-inspection-assistant",
+    "agentPreset": "quality-inspection-assistant",
+    "mcpEndpoint": "https://quality.example.com/api/mcp.php",
+    "mcpEndpoints": ["https://quality.example.com/api/mcp.php"],
+    "readonlyOnly": true,
+    "dataClass": "internal"
+  }
+}

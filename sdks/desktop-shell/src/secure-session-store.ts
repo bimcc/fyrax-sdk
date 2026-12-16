@@ -26,7 +26,11 @@ export interface StoredDesktopSession {
   expiresAt?: string;
   tenantId?: string;
   tenantCode?: string;
+  tenantName?: string;
   workspaceId?: string;
+  workspaceCode?: string;
+  workspaceName?: string;
+  actions?: string[];
   user: DesktopLiteUserSnapshot;
   updatedAt: string;
 }
@@ -44,6 +48,9 @@ interface EncryptedEnvelopeV1 {
 }
 
 function sanitizeUserSnapshot(user: DesktopLiteUserSnapshot): DesktopLiteUserSnapshot {
+  const actions = Array.isArray(user.actions)
+    ? Array.from(new Set(user.actions.map((a) => String(a).trim()).filter(Boolean)))
+    : undefined;
   return {
     id: String(user.id ?? ""),
     username: String(user.username ?? ""),
@@ -53,15 +60,26 @@ function sanitizeUserSnapshot(user: DesktopLiteUserSnapshot): DesktopLiteUserSna
     ...(typeof user.avatarUrl === "string" && user.avatarUrl ? { avatarUrl: user.avatarUrl } : {}),
     ...(typeof user.tenantId === "string" && user.tenantId ? { tenantId: user.tenantId } : {}),
     ...(typeof user.tenantCode === "string" && user.tenantCode ? { tenantCode: user.tenantCode } : {}),
+    ...(typeof user.tenantName === "string" && user.tenantName ? { tenantName: user.tenantName } : {}),
     ...(typeof user.tenantKind === "string" && user.tenantKind ? { tenantKind: user.tenantKind } : {}),
     ...(typeof user.workspaceId === "string" && user.workspaceId ? { workspaceId: user.workspaceId } : {}),
+    ...(typeof user.workspaceCode === "string" && user.workspaceCode
+      ? { workspaceCode: user.workspaceCode }
+      : {}),
+    ...(typeof user.workspaceName === "string" && user.workspaceName
+      ? { workspaceName: user.workspaceName }
+      : {}),
     ...(typeof user.scope === "string" && user.scope ? { scope: user.scope } : {}),
     roles: Array.isArray(user.roles) ? user.roles.map((r) => String(r)) : [],
     permissions: Array.isArray(user.permissions) ? user.permissions.map((p) => String(p)) : [],
+    ...(actions && actions.length > 0 ? { actions } : {}),
   };
 }
 
 function cloneStoredSession(session: StoredDesktopSession): StoredDesktopSession {
+  const actions = Array.isArray(session.actions)
+    ? Array.from(new Set(session.actions.map((a) => String(a).trim()).filter(Boolean)))
+    : undefined;
   return {
     schemaVersion: STORED_DESKTOP_SESSION_SCHEMA_VERSION,
     authenticated: true,
@@ -87,9 +105,19 @@ function cloneStoredSession(session: StoredDesktopSession): StoredDesktopSession
     ...(typeof session.tenantCode === "string" && session.tenantCode
       ? { tenantCode: session.tenantCode }
       : {}),
+    ...(typeof session.tenantName === "string" && session.tenantName
+      ? { tenantName: session.tenantName }
+      : {}),
     ...(typeof session.workspaceId === "string" && session.workspaceId
       ? { workspaceId: session.workspaceId }
       : {}),
+    ...(typeof session.workspaceCode === "string" && session.workspaceCode
+      ? { workspaceCode: session.workspaceCode }
+      : {}),
+    ...(typeof session.workspaceName === "string" && session.workspaceName
+      ? { workspaceName: session.workspaceName }
+      : {}),
+    ...(actions && actions.length > 0 ? { actions } : {}),
     user: sanitizeUserSnapshot(session.user),
     updatedAt: session.updatedAt,
   };
@@ -147,6 +175,15 @@ export function toPublicSessionSnapshot(
     };
   }
 
+  const sanitizedUser = sanitizeUserSnapshot(session.user);
+  const actions =
+    Array.isArray(session.actions) && session.actions.length > 0
+      ? Array.from(new Set(session.actions.map((a) => String(a).trim()).filter(Boolean)))
+      : sanitizedUser.actions;
+  const tenantName = session.tenantName || sanitizedUser.tenantName;
+  const workspaceCode = session.workspaceCode || sanitizedUser.workspaceCode;
+  const workspaceName = session.workspaceName || sanitizedUser.workspaceName;
+
   return {
     authenticated: true,
     authMethod: session.authMethod,
@@ -154,8 +191,12 @@ export function toPublicSessionSnapshot(
     ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
     ...(session.tenantId ? { tenantId: session.tenantId } : {}),
     ...(session.tenantCode ? { tenantCode: session.tenantCode } : {}),
+    ...(tenantName ? { tenantName } : {}),
     ...(session.workspaceId ? { workspaceId: session.workspaceId } : {}),
-    user: sanitizeUserSnapshot(session.user),
+    ...(workspaceCode ? { workspaceCode } : {}),
+    ...(workspaceName ? { workspaceName } : {}),
+    ...(actions && actions.length > 0 ? { actions } : {}),
+    user: sanitizedUser,
     storageMode,
     updatedAt: session.updatedAt,
   };

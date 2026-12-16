@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { hostname as osHostname } from "node:os";
@@ -7,19 +7,30 @@ import { fileURLToPath } from "node:url";
 import {
   DESKTOP_LITE_BRIDGE_SCHEMA_VERSION,
   DESKTOP_LITE_IPC_CHANNELS,
+  type DesktopLiteAddCustomServerInput,
   type DesktopLiteAppInfo,
+  type DesktopLiteAppTokenResult,
   type DesktopLiteAuthWindowMode,
   type DesktopLiteCancelQrResult,
   type DesktopLiteDeviceSessionsResult,
   type DesktopLiteDisableTotpInput,
   type DesktopLiteDisableTotpResult,
+  type DesktopLiteEmbedTicketResult,
+  type DesktopLiteExchangeAppTokenInput,
+  type DesktopLiteHarnessConfig,
+  type DesktopLiteHarnessContextInput,
+  type DesktopLiteHarnessContextResult,
+  type DesktopLiteHarnessScopeContext,
+  type DesktopLiteIssueEmbedTicketInput,
   type DesktopLiteNotifyInput,
   type DesktopLitePasswordSignInInput,
   type DesktopLitePickFilesOptions,
   type DesktopLitePickFilesResult,
+  type DesktopLitePkcePrompt,
   type DesktopLitePkceProvider,
   type DesktopLitePkceSignInOptions,
   type DesktopLitePkceTab,
+  type DesktopLitePortalCatalogResult,
   type DesktopLiteQrChallengeCreateOptions,
   type DesktopLiteQrChallengeSnapshot,
   type DesktopLiteQrExchangeInput,
@@ -29,16 +40,19 @@ import {
   type DesktopLiteRevokeSessionResult,
   type DesktopLiteSendSmsCodeInput,
   type DesktopLiteSendSmsCodeResult,
+  type DesktopLiteServerProfilesState,
+  type DesktopLiteSessionLogoutEvent,
   type DesktopLiteSessionSnapshot,
   type DesktopLiteSmsSignInInput,
   type DesktopLiteTotpEnrollResult,
   type DesktopLiteTotpVerifyEnrollmentInput,
   type DesktopLiteTotpVerifyEnrollmentResult,
+  type DesktopLiteUpdaterState,
   type DesktopLiteVerifyTotpInput,
   type DesktopLiteVerifyTotpResult,
 } from "./bridge-types.js";
 import {
-  isOriginAllowed,
+  isOriginMatchedByList,
   isSafeExternalUrl,
   validateDesktopLiteConfig,
   type DesktopLiteConfig,
@@ -49,17 +63,20 @@ import type {
   ElectronBrowserWindowLike,
   ElectronIpcMainInvokeEventLike,
   ElectronModuleLike,
+  ElectronSessionLike,
   ElectronTrayInstanceLike,
+  ElectronWebFrameLike,
 } from "./electron-types.js";
 import {
   buildStoredDesktopSession,
   createPkceChallengePair,
-  extractUserSnapshot,
   isCaptchaRequiredError,
+  readFirstNonEmptyString,
   requestFyraxbaseJson as sendFyraxbaseJson,
   toCaptchaBrowserRequiredError,
   type PkceChallengePair,
 } from "./http-client.js";
+import { PortalCatalogManager } from "./portal-catalog.js";
 import {
   DesktopQrAuthEngine,
   createDesktopQrLoginChallenge,
@@ -67,12 +84,10 @@ import {
   pollDesktopQrLoginStatus,
   type DesktopQrHelperOptions,
 } from "./qr-auth.js";
-import {
-  STORED_DESKTOP_SESSION_SCHEMA_VERSION,
-  SecureSessionStore,
-  type StoredDesktopSession,
-} from "./secure-session-store.js";
+import { SecureSessionStore } from "./secure-session-store.js";
+import { ServerProfileStore } from "./server-profiles.js";
 import { DesktopTotpMfaManager, parseMfaRequiredResponse } from "./totp-mfa.js";
+import { DesktopUpdaterManager } from "./updater.js";
 
 export {
   createDesktopQrLoginChallenge,
@@ -174,24 +189,35 @@ export interface CreateDesktopLiteAppOptions {
   preloadPath?: string;
   /** Explicit encrypted session file path (defaults to `<userData>/fyrax-desktop-lite-session.enc.json`). */
   sessionFilePath?: string;
+  /** Explicit server profiles file path (defaults to `<userData>/server-profiles.json`). */
+  serverProfilesFilePath?: string;
+  /** Optional extra Electron session partitions tracked for cookie/storage cleanup on sign-out & server switch. */
+  trackedPartitions?: string[];
   /** Hook invoked when a validated `<deepLinkScheme>://` URL arrives. */
   onDeepLink?: (url: string) => void;
-  /** Optional auto-update check hook invoked when `config.autoUpdate.enabled === true`. */
+  /** Optional auto-update check hook invoked when `config.autoUpdate.enabled === true` or on `updater.checkForUpdates()`. */
   onAutoUpdateCheck?: (config: DesktopLiteConfig) => Promise<void> | void;
   /** Optional logger (defaults to console). */
   logger?: DesktopLiteLogger;
   /** When true, creates BrowserWindow with `show: false` (headless smoke / CI verification). */
   headless?: boolean;
-  /** Override platform reported by `getAppInfo()` (defaults to `process.platform`). */
+  /** Override platform reported by `getAppInfo()` & updater (defaults to `process.platform`). */
   platform?: string;
+  /** Override architecture reported to updater (defaults to `process.arch`). */
+  arch?: string;
 }
 
 export interface DesktopLiteAppController {
   readonly config: DesktopLiteConfig;
   start(): Promise<ElectronBrowserWindowLike | null>;
   getMainWindow(): ElectronBrowserWindowLike | null;
+  getChildWindows(): ElectronBrowserWindowLike[];
   getSessionStore(): SecureSessionStore | null;
+  getServerProfileStore(): ServerProfileStore | null;
+  getPortalCatalogManager(): PortalCatalogManager | null;
+  getUpdaterManager(): DesktopUpdaterManager | null;
   getQrAuthEngine(): DesktopQrAuthEngine | null;
+  getActiveAllowedOrigins(): string[];
   getSessionSnapshot(): DesktopLiteSessionSnapshot;
   handleDeepLink(rawUrl: string): Promise<boolean>;
   dispose(): Promise<void>;
@@ -204,11 +230,12 @@ interface PendingPkceAuth {
   cleanup: () => void;
 }
 
-const DEFAULT_PKCE_TIMEOUT_MS = 180_000;
+const DEFAULT_PKCE_TIMEOUT_MS = 600_000;
 const MAX_PKCE_TIMEOUT_MS = 600_000;
 
 const VALID_PKCE_PROVIDERS = new Set<DesktopLitePkceProvider>(["wecom", "wechat", "feishu"]);
-const VALID_PKCE_TABS = new Set<DesktopLitePkceTab>(["password", "sms", "qr"]);
+const VALID_PKCE_TABS = new Set<DesktopLitePkceTab>(["password", "sms", "qr", "register"]);
+const VALID_PKCE_PROMPTS = new Set<DesktopLitePkcePrompt>(["login", "select_account"]);
 const VALID_AUTH_WINDOW_MODES = new Set<DesktopLiteAuthWindowMode>([
   "system-browser",
   "embedded-window",
@@ -238,14 +265,31 @@ function normalizeOptionalPkceTab(raw: unknown): DesktopLitePkceTab | undefined 
     return undefined;
   }
   if (typeof raw !== "string") {
-    throw new Error('PKCE option "tab" must be a string ("password", "sms", or "qr").');
+    throw new Error('PKCE option "tab" must be a string ("password", "sms", "qr", or "register").');
   }
   const normalized = raw.trim().toLowerCase() as DesktopLitePkceTab;
   if (!normalized) {
     return undefined;
   }
   if (!VALID_PKCE_TABS.has(normalized)) {
-    throw new Error(`Unsupported PKCE tab "${raw}". Allowed tabs: password, sms, qr.`);
+    throw new Error(`Unsupported PKCE tab "${raw}". Allowed tabs: password, sms, qr, register.`);
+  }
+  return normalized;
+}
+
+function normalizeOptionalPkcePrompt(raw: unknown): DesktopLitePkcePrompt | undefined {
+  if (raw === undefined || raw === null || raw === "") {
+    return undefined;
+  }
+  if (typeof raw !== "string") {
+    throw new Error('PKCE option "prompt" must be "login" or "select_account".');
+  }
+  const normalized = raw.trim().toLowerCase() as DesktopLitePkcePrompt;
+  if (!normalized) {
+    return undefined;
+  }
+  if (!VALID_PKCE_PROMPTS.has(normalized)) {
+    throw new Error(`Unsupported PKCE prompt "${raw}". Allowed prompts: login, select_account.`);
   }
   return normalized;
 }
@@ -271,9 +315,14 @@ function normalizeOptionalAuthWindowMode(raw: unknown): DesktopLiteAuthWindowMod
   return normalized;
 }
 
+/**
+ * ADR-017 §2.3 Strict Embedded Auth Window Navigation Guard:
+ * Permits ONLY `activeFyraxbaseOrigin`, explicitly configured `allowedAuthOrigins`,
+ * and the current ephemeral loopback callback origin — NEVER arbitrary `https://` hosts.
+ */
 function isSafeEmbeddedAuthNavigationUrl(
   rawUrl: string,
-  config: DesktopLiteConfig,
+  allowedAuthOrigins: readonly string[],
   allowedLoopbackOrigin?: string
 ): boolean {
   if (!isSafeExternalUrl(rawUrl)) {
@@ -285,18 +334,10 @@ function isSafeEmbeddedAuthNavigationUrl(
   } catch {
     return false;
   }
-  const proto = parsed.protocol.toLowerCase();
-  if (proto === "https:") {
-    // Allow first-party /desktop-auth, FyraBase, and enterprise SSO/IdP HTTPS redirects inside the zero-preload sandbox.
-    return Boolean(parsed.hostname);
+  if (allowedLoopbackOrigin && parsed.origin === allowedLoopbackOrigin) {
+    return true;
   }
-  if (proto === "http:") {
-    if (allowedLoopbackOrigin && parsed.origin === allowedLoopbackOrigin) {
-      return true;
-    }
-    return isOriginAllowed(rawUrl, config);
-  }
-  return false;
+  return isOriginMatchedByList(rawUrl, allowedAuthOrigins);
 }
 
 function timingSafeEqualStrings(a: string, b: string): boolean {
@@ -317,17 +358,106 @@ function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
+function sanitizeHeaderValue(raw: unknown, maxLen = 128): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const cleaned = raw.replace(/[\r\n\u0000-\u001f\u007f]/g, "").trim().slice(0, maxLen);
+  return cleaned || undefined;
+}
+
+function extractSafeOrigin(rawUrl: unknown): string | null {
+  if (typeof rawUrl !== "string" || !isSafeExternalUrl(rawUrl)) {
+    return null;
+  }
+  try {
+    return new URL(rawUrl.trim()).origin;
+  } catch {
+    return null;
+  }
+}
+
+async function clearElectronSessionData(sessionLike: ElectronSessionLike | undefined): Promise<void> {
+  if (!sessionLike) {
+    return;
+  }
+  try {
+    await sessionLike.clearStorageData?.({
+      storages: [
+        "cookies",
+        "localstorage",
+        "sessionstorage",
+        "indexdb",
+        "caches",
+        "serviceworkers",
+      ],
+    });
+  } catch {
+    // Best-effort cleanup.
+  }
+  try {
+    await sessionLike.clearCache?.();
+  } catch {
+    // Best-effort cleanup.
+  }
+  try {
+    await sessionLike.clearAuthCache?.();
+  } catch {
+    // Best-effort cleanup.
+  }
+  try {
+    if (sessionLike.cookies?.get && sessionLike.cookies?.remove) {
+      const cookies = await sessionLike.cookies.get({});
+      if (Array.isArray(cookies)) {
+        for (const cookie of cookies) {
+          if (!cookie || typeof cookie.name !== "string" || !cookie.name) continue;
+          const domain = (cookie.domain ?? "").replace(/^\./, "");
+          const cookiePath = cookie.path || "/";
+          const cookieUrl =
+            cookie.url ||
+            (domain ? `${cookie.secure ? "https" : "http"}://${domain}${cookiePath}` : "");
+          if (!cookieUrl) continue;
+          try {
+            await sessionLike.cookies.remove(cookieUrl, cookie.name);
+          } catch {
+            // Continue removing remaining cookies.
+          }
+        }
+      }
+      await sessionLike.cookies.flushStore?.();
+    }
+  } catch {
+    // Best-effort cookie purge.
+  }
+}
+
+function collectSubframes(mainFrame: ElectronWebFrameLike | undefined): ElectronWebFrameLike[] {
+  if (!mainFrame) return [];
+  if (Array.isArray(mainFrame.framesInSubtree)) {
+    return mainFrame.framesInSubtree;
+  }
+  const out: ElectronWebFrameLike[] = [];
+  const visit = (frame: ElectronWebFrameLike) => {
+    out.push(frame);
+    if (Array.isArray(frame.frames)) {
+      for (const child of frame.frames) {
+        visit(child);
+      }
+    }
+  };
+  visit(mainFrame);
+  return out;
+}
+
 /**
  * Generates a self-contained branded offline recovery page rendered via data URL on `did-fail-load`.
  * Never leaks internal stack traces, filesystem paths, or tokens.
  */
 export function buildOfflineRecoveryHtml(
   config: DesktopLiteConfig,
-  details: { errorCode?: number } = {}
+  details: { errorCode?: number; startUrlOverride?: string } = {}
 ): string {
   const safeBrand = escapeHtml(config.brandName);
   const safeSubtitle = escapeHtml(config.productSubtitle || "Fyra Desktop Lite");
-  const safeStartUrl = escapeHtml(config.startUrl);
+  const safeStartUrl = escapeHtml(details.startUrlOverride || config.startUrl);
   const safeErrorCode =
     typeof details.errorCode === "number" && Number.isFinite(details.errorCode)
       ? `ERR_${Math.abs(Math.trunc(details.errorCode))}`
@@ -468,17 +598,6 @@ function resolveDefaultPreloadPath(): string {
   return resolve(here, "..", "dist", "preload.cjs");
 }
 
-function assertAuthorizedSender(
-  event: ElectronIpcMainInvokeEventLike | undefined,
-  config: DesktopLiteConfig
-): string {
-  const senderUrl = event?.senderFrame?.url || event?.sender?.getURL?.() || "";
-  if (!senderUrl || !isOriginAllowed(senderUrl, config)) {
-    throw new Error("IPC caller origin is not allowlisted.");
-  }
-  return senderUrl;
-}
-
 function sanitizeFileFilters(
   filters: DesktopLitePickFilesOptions["filters"]
 ): Array<{ name: string; extensions: string[] }> | undefined {
@@ -511,17 +630,83 @@ export function createDesktopLiteApp(
   const logger: DesktopLiteLogger = options.logger ?? console;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
   const platform = options.platform ?? process.platform;
+  const arch = options.arch ?? process.arch;
 
   let electronRef: ElectronModuleLike | null = null;
   let mainWindow: ElectronBrowserWindowLike | null = null;
+  const childWindows = new Set<ElectronBrowserWindowLike>();
   let activeAuthWindow: ElectronBrowserWindowLike | null = null;
   let sessionStore: SecureSessionStore | null = null;
+  let serverProfileStore: ServerProfileStore | null = null;
+  let portalCatalogManager: PortalCatalogManager | null = null;
+  let updaterManager: DesktopUpdaterManager | null = null;
   let qrAuthEngine: DesktopQrAuthEngine | null = null;
   let totpMfaManager: DesktopTotpMfaManager | null = null;
   let trayRef: ElectronTrayInstanceLike | null = null;
   let pendingPkce: PendingPkceAuth | null = null;
   let registeredChannels: string[] = [];
   let started = false;
+  let forceReauthPrompt = false;
+
+  const dynamicAllowedOrigins = new Set<string>();
+  const trackedPartitions = new Set<string>(
+    (options.trackedPartitions ?? []).filter((p): p is string => typeof p === "string" && Boolean(p.trim()))
+  );
+  const oidcEndSessionCache = new Map<string, string | null>();
+
+  function getActiveFyraxbaseOrigin(): string {
+    return serverProfileStore?.getActiveProfile().fyraxbaseOrigin ?? config.fyraxbaseOrigin;
+  }
+
+  function getActiveStartUrl(): string {
+    return serverProfileStore?.getActiveProfile().startUrl ?? config.startUrl;
+  }
+
+  function getActiveHarnessServerUrl(): string {
+    return serverProfileStore?.getActiveProfile().harnessServerUrl ?? config.harnessServerUrl;
+  }
+
+  function getActiveAllowedOrigins(): string[] {
+    const activeProfile = serverProfileStore?.getActiveProfile();
+    const out = new Set<string>();
+    if (!activeProfile || activeProfile.builtin) {
+      for (const entry of config.allowedOrigins) {
+        out.add(entry);
+      }
+    }
+    if (activeProfile) {
+      out.add(activeProfile.fyraxbaseOrigin);
+      const startOrigin = extractSafeOrigin(activeProfile.startUrl);
+      if (startOrigin) out.add(startOrigin);
+      const harnessOrigin = extractSafeOrigin(activeProfile.harnessServerUrl);
+      if (harnessOrigin) out.add(harnessOrigin);
+    }
+    for (const dyn of dynamicAllowedOrigins) {
+      out.add(dyn);
+    }
+    return Array.from(out);
+  }
+
+  function registerDynamicOrigins(origins: readonly string[]): void {
+    for (const raw of origins) {
+      const safeOrigin = extractSafeOrigin(raw);
+      if (safeOrigin) {
+        dynamicAllowedOrigins.add(safeOrigin);
+      }
+    }
+  }
+
+  function isRuntimeOriginAllowed(url: string): boolean {
+    return isOriginMatchedByList(url, getActiveAllowedOrigins());
+  }
+
+  function assertAuthorizedSender(event: ElectronIpcMainInvokeEventLike | undefined): string {
+    const senderUrl = event?.senderFrame?.url || event?.sender?.getURL?.() || "";
+    if (!senderUrl || !isRuntimeOriginAllowed(senderUrl)) {
+      throw new Error("IPC caller origin is not allowlisted.");
+    }
+    return senderUrl;
+  }
 
   async function requestFyraxbaseJson(
     method: "GET" | "POST" | "DELETE" | "PATCH",
@@ -530,7 +715,7 @@ export function createDesktopLiteApp(
     authHeaders?: { accessToken?: string; cookieHeader?: string }
   ): Promise<{ status: number; data: Record<string, unknown>; cookieHeader?: string }> {
     const res = await sendFyraxbaseJson(
-      config.fyraxbaseOrigin,
+      getActiveFyraxbaseOrigin(),
       fetchImpl,
       method,
       apiPath,
@@ -540,7 +725,7 @@ export function createDesktopLiteApp(
     return { status: res.status, data: res.data, cookieHeader: res.cookieHeader };
   }
 
-  function broadcastSessionSnapshot(snapshot: DesktopLiteSessionSnapshot): void {
+  function broadcastToAuthorizedWindows(channel: string, payload: unknown): void {
     if (!electronRef) {
       return;
     }
@@ -549,25 +734,220 @@ export function createDesktopLiteApp(
         continue;
       }
       const currentUrl = win.webContents.getURL();
-      if (currentUrl && isOriginAllowed(currentUrl, config)) {
-        win.webContents.send(DESKTOP_LITE_IPC_CHANNELS.AUTH_SESSION_CHANGED, snapshot);
+      if (currentUrl && isRuntimeOriginAllowed(currentUrl)) {
+        win.webContents.send(channel, payload);
       }
     }
   }
 
+  function broadcastSessionSnapshot(snapshot: DesktopLiteSessionSnapshot): void {
+    broadcastToAuthorizedWindows(DESKTOP_LITE_IPC_CHANNELS.AUTH_SESSION_CHANGED, snapshot);
+  }
+
   function broadcastQrStatusEvent(event: DesktopLiteQrStatusEvent): void {
+    broadcastToAuthorizedWindows(DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_STATUS_CHANGED, event);
+  }
+
+  function broadcastServerState(state: DesktopLiteServerProfilesState): void {
+    broadcastToAuthorizedWindows(DESKTOP_LITE_IPC_CHANNELS.SERVER_CHANGED, state);
+  }
+
+  /**
+   * Broadcasts `fyra.mfe.v1` `session.logout` to all open windows and subframes using exact
+   * target origins (NEVER `"*"`) BEFORE revoking the server session or wiping storage.
+   */
+  async function broadcastMfeSessionLogout(
+    reason: DesktopLiteSessionLogoutEvent["payload"]["reason"]
+  ): Promise<void> {
     if (!electronRef) {
       return;
     }
+    const logoutEvent: DesktopLiteSessionLogoutEvent = {
+      protocol: "fyra.mfe.v1",
+      type: "fyra:mfe:event",
+      topic: "session.logout",
+      event: "session.logout",
+      payload: {
+        reason,
+        timestamp: new Date().toISOString(),
+      },
+    };
+    const serializedEvent = JSON.stringify(logoutEvent);
+
     for (const win of electronRef.BrowserWindow.getAllWindows()) {
       if (win.isDestroyed() || win === activeAuthWindow) {
         continue;
       }
       const currentUrl = win.webContents.getURL();
-      if (currentUrl && isOriginAllowed(currentUrl, config)) {
-        win.webContents.send(DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_STATUS_CHANGED, event);
+      if (currentUrl && isRuntimeOriginAllowed(currentUrl)) {
+        win.webContents.send(DESKTOP_LITE_IPC_CHANNELS.AUTH_SESSION_LOGOUT, logoutEvent);
+        const topOrigin = extractSafeOrigin(currentUrl);
+        if (topOrigin && win.webContents.executeJavaScript) {
+          try {
+            await win.webContents.executeJavaScript(
+              `window.postMessage(${serializedEvent}, ${JSON.stringify(topOrigin)});`,
+              false
+            );
+          } catch {
+            // Ignore frame execution failures during teardown.
+          }
+        }
+      }
+
+      const frames = collectSubframes(win.webContents.mainFrame);
+      for (const frame of frames) {
+        const frameOrigin = extractSafeOrigin(frame.url);
+        if (!frameOrigin || !frame.executeJavaScript) {
+          continue;
+        }
+        try {
+          await frame.executeJavaScript(
+            `window.postMessage(${serializedEvent}, ${JSON.stringify(frameOrigin)});`,
+            false
+          );
+        } catch {
+          // Ignore detached or cross-process frame teardown errors.
+        }
       }
     }
+  }
+
+  async function discoverOidcEndSessionEndpoint(origin: string): Promise<string | null> {
+    const cleanOrigin = origin.replace(/\/+$/, "");
+    if (oidcEndSessionCache.has(cleanOrigin)) {
+      return oidcEndSessionCache.get(cleanOrigin) ?? null;
+    }
+    try {
+      const res = await sendFyraxbaseJson(
+        cleanOrigin,
+        fetchImpl,
+        "GET",
+        "/.well-known/openid-configuration",
+        undefined,
+        undefined,
+        { timeoutMs: 4_000 }
+      );
+      const rawEndpoint = readFirstNonEmptyString(res.data, ["end_session_endpoint"]);
+      const safeEndpoint = rawEndpoint && isSafeExternalUrl(rawEndpoint) ? rawEndpoint : null;
+      oidcEndSessionCache.set(cleanOrigin, safeEndpoint);
+      return safeEndpoint;
+    } catch {
+      oidcEndSessionCache.set(cleanOrigin, null);
+      return null;
+    }
+  }
+
+  async function clearAllAppSessionsAndCookies(): Promise<void> {
+    if (!electronRef) {
+      return;
+    }
+    const sessions = new Set<ElectronSessionLike>();
+    if (electronRef.session?.defaultSession) {
+      sessions.add(electronRef.session.defaultSession);
+    }
+    if (electronRef.session?.fromPartition) {
+      for (const partition of trackedPartitions) {
+        try {
+          const partSession = electronRef.session.fromPartition(partition);
+          if (partSession) {
+            sessions.add(partSession);
+          }
+        } catch {
+          // Ignore unavailable partition.
+        }
+      }
+    }
+    for (const win of electronRef.BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && win.webContents.session) {
+        sessions.add(win.webContents.session);
+      }
+    }
+    for (const sess of sessions) {
+      await clearElectronSessionData(sess);
+    }
+  }
+
+  async function performFullSignOut(
+    reason: DesktopLiteSessionLogoutEvent["payload"]["reason"] = "sign_out"
+  ): Promise<DesktopLiteSessionSnapshot> {
+    qrAuthEngine?.cancelChallenge();
+    totpMfaManager?.dispose();
+    if (pendingPkce) {
+      pendingPkce.reject(new Error("Sign-in cancelled due to sign-out."));
+      pendingPkce.cleanup();
+      pendingPkce = null;
+    }
+
+    // 1. Broadcast `fyra.mfe.v1` `session.logout` to all open windows/frames BEFORE revoking server session.
+    await broadcastMfeSessionLogout(reason);
+
+    if (!sessionStore) {
+      forceReauthPrompt = true;
+      await clearAllAppSessionsAndCookies();
+      return {
+        authenticated: false,
+        user: null,
+        storageMode: "memory-only",
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    const existing = sessionStore.loadSession();
+    const activeOrigin = getActiveFyraxbaseOrigin();
+    try {
+      // 2. Revoke server session.
+      if (
+        (existing?.authMethod === "pkce" || existing?.authMethod === "qr") &&
+        existing.sessionId &&
+        (existing.accessToken || existing.cookieHeader)
+      ) {
+        await revokeDesktopSession(existing.sessionId, {
+          fyraxbaseOrigin: activeOrigin,
+          fetchImpl,
+          accessToken: existing.accessToken,
+          cookieHeader: existing.cookieHeader,
+          currentSessionId: existing.sessionId,
+        });
+      } else if (existing?.accessToken || existing?.cookieHeader) {
+        await requestFyraxbaseJson("POST", "/api/v1/auth/logout", undefined, {
+          accessToken: existing.accessToken,
+          cookieHeader: existing.cookieHeader,
+        });
+      }
+
+      // 3. Best-effort OIDC RP-Initiated Logout (`end_session_endpoint`) if advertised.
+      const endSessionUrl = await discoverOidcEndSessionEndpoint(activeOrigin);
+      if (endSessionUrl) {
+        try {
+          const headers: Record<string, string> = { Accept: "application/json, text/html" };
+          if (existing?.accessToken) {
+            headers.Authorization = `Bearer ${existing.accessToken}`;
+          }
+          if (existing?.cookieHeader) {
+            headers.Cookie = existing.cookieHeader;
+          }
+          await fetchImpl(endSessionUrl, {
+            method: "GET",
+            headers,
+            signal: AbortSignal.timeout(4_000),
+          });
+        } catch {
+          // Best-effort OIDC end_session cleanup.
+        }
+      }
+    } catch (err) {
+      logger.warn("[fyrax-desktop-lite] Remote sign-out request failed; clearing local session.", err);
+    } finally {
+      // 4. Clear cookies & storage on defaultSession and tracked app partitions.
+      await clearAllAppSessionsAndCookies();
+      sessionStore.clearSession();
+      // 5. Force interactive prompt=login on the next browser PKCE sign-in to prevent IdP re-login loops.
+      forceReauthPrompt = true;
+    }
+
+    const snapshot = sessionStore.toPublicSessionSnapshot(null);
+    broadcastSessionSnapshot(snapshot);
+    return snapshot;
   }
 
   async function finalizeAuthSession(
@@ -581,7 +961,7 @@ export function createDesktopLiteApp(
     }
 
     const stored = await buildStoredDesktopSession({
-      fyraxbaseOrigin: config.fyraxbaseOrigin,
+      fyraxbaseOrigin: getActiveFyraxbaseOrigin(),
       fetchImpl,
       authMethod,
       payload,
@@ -589,6 +969,7 @@ export function createDesktopLiteApp(
       fallbackUsername,
     });
 
+    forceReauthPrompt = false;
     sessionStore.saveSession(stored);
     const snapshot = sessionStore.toPublicSessionSnapshot(stored);
     broadcastSessionSnapshot(snapshot);
@@ -604,16 +985,19 @@ export function createDesktopLiteApp(
 
     const validatedProvider = normalizeOptionalPkceProvider(pkceOptions.provider);
     const validatedTab = normalizeOptionalPkceTab(pkceOptions.tab);
+    const explicitPrompt = normalizeOptionalPkcePrompt(pkceOptions.prompt);
+    const effectivePrompt = explicitPrompt ?? (forceReauthPrompt ? "login" : undefined);
     const authWindowMode =
       normalizeOptionalAuthWindowMode(pkceOptions.authWindowMode) ?? config.authWindowMode;
 
-    const defaultAuthorizeOrigin = new URL(config.startUrl).origin;
+    const activeFyraxbaseOrigin = getActiveFyraxbaseOrigin();
+    const defaultAuthorizeOrigin = activeFyraxbaseOrigin;
     const authorizeOrigin =
       typeof pkceOptions.authorizeBaseUrl === "string" && pkceOptions.authorizeBaseUrl.trim()
         ? pkceOptions.authorizeBaseUrl.trim().replace(/\/+$/, "")
         : defaultAuthorizeOrigin;
 
-    if (!isOriginAllowed(authorizeOrigin, config)) {
+    if (!isRuntimeOriginAllowed(authorizeOrigin)) {
       throw new Error("PKCE authorizeBaseUrl is not in allowedOrigins.");
     }
 
@@ -643,8 +1027,21 @@ export function createDesktopLiteApp(
     let allowedLoopbackOrigin: string | undefined;
     let loopbackServer: Server | null = null;
     let authWindow: ElectronBrowserWindowLike | null = null;
+    let ephemeralPartition: string | null = null;
+    let ephemeralSessionRef: ElectronSessionLike | undefined;
     let closingAuthWindowProgrammatically = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanupEphemeralAuthSession = () => {
+      const targetSession =
+        ephemeralSessionRef ??
+        (ephemeralPartition ? electronRef?.session?.fromPartition?.(ephemeralPartition) : undefined);
+      ephemeralSessionRef = undefined;
+      ephemeralPartition = null;
+      if (targetSession) {
+        void clearElectronSessionData(targetSession);
+      }
+    };
 
     const cleanupPkce = () => {
       if (timer) {
@@ -670,6 +1067,7 @@ export function createDesktopLiteApp(
           }
         }
       }
+      cleanupEphemeralAuthSession();
       if (pendingPkce?.state === pkce.state) {
         pendingPkce = null;
       }
@@ -752,6 +1150,9 @@ export function createDesktopLiteApp(
     if (validatedTab) {
       authorizeUrl.searchParams.set("tab", validatedTab);
     }
+    if (effectivePrompt) {
+      authorizeUrl.searchParams.set("prompt", effectivePrompt);
+    }
 
     const authorizeUrlStr = authorizeUrl.toString();
     if (!isSafeExternalUrl(authorizeUrlStr)) {
@@ -760,6 +1161,15 @@ export function createDesktopLiteApp(
     }
 
     if (authWindowMode === "embedded-window") {
+      ephemeralPartition = `temp:fyra-auth-${randomUUID()}`;
+      const embeddedAllowedAuthOrigins = Array.from(
+        new Set([
+          activeFyraxbaseOrigin,
+          authorizeOrigin,
+          ...(config.allowedAuthOrigins ?? []),
+        ])
+      );
+
       try {
         const embeddedWin = new electronRef.BrowserWindow({
           width: 520,
@@ -771,6 +1181,7 @@ export function createDesktopLiteApp(
           autoHideMenuBar: true,
           ...(mainWindow && !mainWindow.isDestroyed() ? { parent: mainWindow } : {}),
           webPreferences: {
+            partition: ephemeralPartition,
             contextIsolation: true,
             nodeIntegration: false,
             nodeIntegrationInWorker: false,
@@ -783,6 +1194,9 @@ export function createDesktopLiteApp(
         });
         authWindow = embeddedWin;
         activeAuthWindow = embeddedWin;
+        ephemeralSessionRef =
+          embeddedWin.webContents.session ??
+          electronRef.session?.fromPartition?.(ephemeralPartition);
 
         const deepLinkCallbackPrefix = `${config.deepLinkScheme}://auth/callback`;
         const handleEmbeddedNavigation = (url: string, preventDefault: () => void) => {
@@ -795,7 +1209,9 @@ export function createDesktopLiteApp(
             void handleDeepLink(url);
             return;
           }
-          if (isSafeEmbeddedAuthNavigationUrl(url, config, allowedLoopbackOrigin)) {
+          if (
+            isSafeEmbeddedAuthNavigationUrl(url, embeddedAllowedAuthOrigins, allowedLoopbackOrigin)
+          ) {
             return;
           }
           preventDefault();
@@ -803,7 +1219,9 @@ export function createDesktopLiteApp(
         };
 
         embeddedWin.webContents.setWindowOpenHandler(({ url }) => {
-          if (isSafeEmbeddedAuthNavigationUrl(url, config, allowedLoopbackOrigin)) {
+          if (
+            isSafeEmbeddedAuthNavigationUrl(url, embeddedAllowedAuthOrigins, allowedLoopbackOrigin)
+          ) {
             void Promise.resolve(embeddedWin.loadURL(url)).catch((err) => {
               logger.warn("[fyrax-desktop-lite] Failed to load embedded auth popup URL.", err);
             });
@@ -828,6 +1246,7 @@ export function createDesktopLiteApp(
           if (activeAuthWindow === embeddedWin) {
             activeAuthWindow = null;
           }
+          cleanupEphemeralAuthSession();
           if (!closingAuthWindowProgrammatically && pendingPkce?.state === pkce.state) {
             pendingPkce.reject(new Error("PKCE sign-in cancelled: authentication window was closed."));
           }
@@ -857,43 +1276,54 @@ export function createDesktopLiteApp(
     });
 
     const accessToken =
-      typeof exchanged.data.accessToken === "string" ? exchanged.data.accessToken.trim() : "";
+      readFirstNonEmptyString(exchanged.data, ["accessToken", "access_token", "token"]) ?? "";
     if (!accessToken) {
       throw new Error("FyraBase desktop token exchange did not return an accessToken.");
     }
 
-    const desktopSession =
-      typeof exchanged.data.session === "object" && exchanged.data.session !== null
-        ? (exchanged.data.session as Record<string, unknown>)
-        : {};
-    const user = extractUserSnapshot(desktopSession);
-    const stored: StoredDesktopSession = {
-      schemaVersion: STORED_DESKTOP_SESSION_SCHEMA_VERSION,
-      authenticated: true,
+    // Enrich right after PKCE exchange via /api/v1/auth/me + /api/v1/tenant/current.
+    const stored = await buildStoredDesktopSession({
+      fyraxbaseOrigin: activeFyraxbaseOrigin,
+      fetchImpl,
       authMethod: "pkce",
-      accessToken,
-      ...(typeof desktopSession.sessionId === "string"
-        ? { sessionId: desktopSession.sessionId }
-        : {}),
-      ...(typeof desktopSession.expiresAt === "string"
-        ? { expiresAt: desktopSession.expiresAt }
-        : {}),
-      ...(typeof desktopSession.tenantId === "string"
-        ? { tenantId: desktopSession.tenantId }
-        : user.tenantId
-          ? { tenantId: user.tenantId }
-          : {}),
-      ...(user.tenantCode ? { tenantCode: user.tenantCode } : {}),
-      ...(user.workspaceId ? { workspaceId: user.workspaceId } : {}),
-      user,
-      updatedAt: new Date().toISOString(),
-    };
+      payload: exchanged.data,
+      cookieHeader: exchanged.cookieHeader,
+      requireCredential: true,
+    });
 
+    forceReauthPrompt = false;
     sessionStore.saveSession(stored);
     const snapshot = sessionStore.toPublicSessionSnapshot(stored);
     broadcastSessionSnapshot(snapshot);
     focusMainWindow();
     return snapshot;
+  }
+
+  async function resolveClientIdForApp(
+    explicitClientId?: string,
+    appKey?: string
+  ): Promise<{ clientId: string; appKey?: string }> {
+    const cleanClient = typeof explicitClientId === "string" ? explicitClientId.trim() : "";
+    const cleanAppKey = typeof appKey === "string" ? appKey.trim() : "";
+    if (cleanClient) {
+      return { clientId: cleanClient, ...(cleanAppKey ? { appKey: cleanAppKey } : {}) };
+    }
+    if (cleanAppKey && portalCatalogManager) {
+      let app = portalCatalogManager.findAppByKey(cleanAppKey);
+      if (!app) {
+        try {
+          await portalCatalogManager.getCatalog();
+          app = portalCatalogManager.findAppByKey(cleanAppKey);
+        } catch {
+          // Ignore lookup error and fail closed below.
+        }
+      }
+      if (app?.oidcClientId) {
+        return { clientId: app.oidcClientId, appKey: cleanAppKey };
+      }
+      return { clientId: cleanAppKey, appKey: cleanAppKey };
+    }
+    throw new Error("Either clientId or appKey is required.");
   }
 
   async function handleDeepLink(rawUrl: string): Promise<boolean> {
@@ -948,6 +1378,89 @@ export function createDesktopLiteApp(
     mainWindow.focus();
   }
 
+  function attachWindowGuards(
+    electron: ElectronModuleLike,
+    win: ElectronBrowserWindowLike
+  ): void {
+    const handleNavigationUrl = (url: string, preventDefault: () => void) => {
+      if (isRuntimeOriginAllowed(url)) {
+        return;
+      }
+      preventDefault();
+      if (isSafeExternalUrl(url)) {
+        void electron.shell.openExternal(url).catch((err) => {
+          logger.warn("[fyrax-desktop-lite] Failed to open external URL.", err);
+        });
+      } else {
+        logger.warn(`[fyrax-desktop-lite] Blocked disallowed navigation target: ${url}`);
+      }
+    };
+
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      if (isRuntimeOriginAllowed(url)) {
+        openControlledChildWindow(electron, url);
+      } else if (isSafeExternalUrl(url)) {
+        void electron.shell.openExternal(url).catch((err) => {
+          logger.warn("[fyrax-desktop-lite] Failed to open external popup URL.", err);
+        });
+      } else {
+        logger.warn(`[fyrax-desktop-lite] Blocked disallowed popup URL: ${url}`);
+      }
+      return { action: "deny" };
+    });
+
+    win.webContents.on("will-navigate", (event, url) => {
+      handleNavigationUrl(url, () => event.preventDefault());
+    });
+
+    win.webContents.on("will-redirect", (event, url) => {
+      handleNavigationUrl(url, () => event.preventDefault());
+    });
+  }
+
+  /**
+   * Opens an allowlisted app URL in a controlled sandboxed child `BrowserWindow`
+   * instead of overwriting `mainWindow` (preserving the user's open workbench).
+   */
+  function openControlledChildWindow(
+    electron: ElectronModuleLike,
+    targetUrl: string
+  ): ElectronBrowserWindowLike {
+    const preloadPath = options.preloadPath ?? resolveDefaultPreloadPath();
+    const childWin = new electron.BrowserWindow({
+      width: Math.min(config.window.width, 1200),
+      height: Math.min(config.window.height, 800),
+      minWidth: Math.min(config.window.minWidth, 640),
+      minHeight: Math.min(config.window.minHeight, 480),
+      title: config.brandName,
+      show: !options.headless,
+      autoHideMenuBar: true,
+      webPreferences: {
+        preload: preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        nodeIntegrationInWorker: false,
+        nodeIntegrationInSubFrames: false,
+        sandbox: true,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        webviewTag: false,
+      },
+    });
+
+    childWindows.add(childWin);
+    attachWindowGuards(electron, childWin);
+    childWin.on("closed", () => {
+      childWindows.delete(childWin);
+    });
+
+    void Promise.resolve(childWin.loadURL(targetUrl)).catch((err) => {
+      logger.warn("[fyrax-desktop-lite] Failed to load controlled child window URL.", err);
+    });
+
+    return childWin;
+  }
+
   function registerIpcHandlers(electron: ElectronModuleLike): void {
     const { ipcMain, shell, dialog, Notification } = electron;
 
@@ -956,7 +1469,7 @@ export function createDesktopLiteApp(
       handler: (event: ElectronIpcMainInvokeEventLike, ...args: unknown[]) => unknown
     ) => {
       ipcMain.handle(channel, (event, ...args) => {
-        assertAuthorizedSender(event, config);
+        assertAuthorizedSender(event);
         return handler(event, ...args);
       });
       registeredChannels.push(channel);
@@ -970,8 +1483,8 @@ export function createDesktopLiteApp(
       version: config.version,
       platform,
       mode: "lite",
-      fyraxbaseOrigin: config.fyraxbaseOrigin,
-      harnessServerUrl: config.harnessServerUrl,
+      fyraxbaseOrigin: getActiveFyraxbaseOrigin(),
+      harnessServerUrl: getActiveHarnessServerUrl(),
       deepLinkScheme: config.deepLinkScheme,
       authWindowMode: config.authWindowMode,
       features: { ...config.features },
@@ -1104,7 +1617,6 @@ export function createDesktopLiteApp(
           typeof rawOptions === "object" && rawOptions !== null
             ? (rawOptions as DesktopLiteQrSignInOptions)
             : {};
-        // Cancel superseded pending challenges before starting a new QR session.
         qrAuthEngine.cancelChallenge();
         return qrAuthEngine.createChallenge(qrOptions);
       }
@@ -1120,7 +1632,6 @@ export function createDesktopLiteApp(
       }
     );
 
-    // Backwards-compatible v2.1 grouped QR channels (`qrLogin.createChallenge` / `qrLogin.pollStatus`)
     handleAuthorized(
       DESKTOP_LITE_IPC_CHANNELS.AUTH_QR_CREATE,
       async (_event, rawOptions): Promise<DesktopLiteQrChallengeSnapshot> => {
@@ -1248,7 +1759,7 @@ export function createDesktopLiteApp(
           throw new Error("An authenticated session is required to list online devices.");
         }
         return listDesktopSessions({
-          fyraxbaseOrigin: config.fyraxbaseOrigin,
+          fyraxbaseOrigin: getActiveFyraxbaseOrigin(),
           fetchImpl,
           accessToken: existing.accessToken,
           cookieHeader: existing.cookieHeader,
@@ -1265,14 +1776,17 @@ export function createDesktopLiteApp(
           throw new Error("An authenticated session is required to revoke an online device.");
         }
         const result = await revokeDesktopSession(String(rawSessionId ?? ""), {
-          fyraxbaseOrigin: config.fyraxbaseOrigin,
+          fyraxbaseOrigin: getActiveFyraxbaseOrigin(),
           fetchImpl,
           accessToken: existing.accessToken,
           cookieHeader: existing.cookieHeader,
           currentSessionId: existing.sessionId,
         });
         if (result.revokedCurrentSession && sessionStore) {
+          await broadcastMfeSessionLogout("session_revoked");
+          await clearAllAppSessionsAndCookies();
           sessionStore.clearSession();
+          forceReauthPrompt = true;
           broadcastSessionSnapshot(sessionStore.toPublicSessionSnapshot(null));
         }
         return result;
@@ -1280,46 +1794,353 @@ export function createDesktopLiteApp(
     );
 
     handleAuthorized(
-      DESKTOP_LITE_IPC_CHANNELS.AUTH_SIGN_OUT,
-      async (): Promise<DesktopLiteSessionSnapshot> => {
-        qrAuthEngine?.cancelChallenge();
-        totpMfaManager?.dispose();
-        if (!sessionStore) {
-          return {
-            authenticated: false,
-            user: null,
-            storageMode: "memory-only",
-            updatedAt: new Date().toISOString(),
-          };
+      DESKTOP_LITE_IPC_CHANNELS.AUTH_ISSUE_EMBED_TICKET,
+      async (_event, rawInput): Promise<DesktopLiteEmbedTicketResult> => {
+        const existing = sessionStore?.loadSession();
+        if (!existing || (!existing.accessToken && !existing.cookieHeader)) {
+          throw new Error("An authenticated session is required to issue an embed ticket.");
         }
-        const existing = sessionStore.loadSession();
-        try {
-          if (
-            (existing?.authMethod === "pkce" || existing?.authMethod === "qr") &&
-            existing.sessionId &&
-            (existing.accessToken || existing.cookieHeader)
-          ) {
-            await revokeDesktopSession(existing.sessionId, {
-              fyraxbaseOrigin: config.fyraxbaseOrigin,
-              fetchImpl,
-              accessToken: existing.accessToken,
-              cookieHeader: existing.cookieHeader,
-              currentSessionId: existing.sessionId,
-            });
-          } else if (existing?.accessToken || existing?.cookieHeader) {
-            await requestFyraxbaseJson("POST", "/api/v1/auth/logout", undefined, {
-              accessToken: existing.accessToken,
-              cookieHeader: existing.cookieHeader,
+        const input = (rawInput ?? {}) as Partial<DesktopLiteIssueEmbedTicketInput>;
+        const { clientId, appKey } = await resolveClientIdForApp(input.clientId, input.appKey);
+        const workspaceId = sanitizeHeaderValue(input.workspaceId ?? existing.workspaceId);
+        const moduleKey = sanitizeHeaderValue(input.moduleKey);
+
+        const res = await requestFyraxbaseJson(
+          "POST",
+          "/api/v1/oauth2/embed-tickets",
+          {
+            clientId,
+            ...(appKey ? { appKey } : {}),
+            ...(workspaceId ? { workspaceId } : {}),
+            ...(moduleKey ? { moduleKey } : {}),
+          },
+          {
+            accessToken: existing.accessToken,
+            cookieHeader: existing.cookieHeader,
+          }
+        );
+
+        const ticket = readFirstNonEmptyString(res.data, ["ticket"]);
+        if (!ticket) {
+          throw new Error("FyraBase embed-ticket response did not include a ticket.");
+        }
+
+        const allowedOrigins = Array.isArray(res.data.allowedOrigins)
+          ? res.data.allowedOrigins
+              .map((o) => extractSafeOrigin(o))
+              .filter((o): o is string => Boolean(o))
+          : [];
+        const rawLaunchUrl = readFirstNonEmptyString(res.data, ["launchUrl", "launch_url"]);
+        const launchUrl = rawLaunchUrl && isSafeExternalUrl(rawLaunchUrl) ? rawLaunchUrl : undefined;
+        const discovered = [...allowedOrigins];
+        if (launchUrl) {
+          const launchOrigin = extractSafeOrigin(launchUrl);
+          if (launchOrigin) discovered.push(launchOrigin);
+        }
+        if (discovered.length > 0) {
+          registerDynamicOrigins(discovered);
+        }
+
+        const rawEmbedMode = readFirstNonEmptyString(res.data, ["embedMode", "embed_mode"]);
+        const embedMode: "iframe" | "redirect" =
+          rawEmbedMode === "redirect" ? "redirect" : "iframe";
+        const expiresIn =
+          typeof res.data.expiresIn === "number" && Number.isFinite(res.data.expiresIn)
+            ? Math.trunc(res.data.expiresIn)
+            : typeof res.data.expires_in === "number" && Number.isFinite(res.data.expires_in)
+              ? Math.trunc(res.data.expires_in)
+              : 30;
+        const expiresAt =
+          readFirstNonEmptyString(res.data, ["expiresAt", "expires_at"]) ??
+          new Date(Date.now() + expiresIn * 1000).toISOString();
+
+        return {
+          ticket,
+          clientId: readFirstNonEmptyString(res.data, ["clientId", "client_id"]) ?? clientId,
+          ...(appKey ? { appKey } : {}),
+          ...(moduleKey ? { moduleKey } : {}),
+          ...(launchUrl ? { launchUrl } : {}),
+          embedMode,
+          ...(allowedOrigins.length > 0 ? { allowedOrigins } : {}),
+          expiresIn,
+          expiresAt,
+        };
+      }
+    );
+
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.AUTH_EXCHANGE_APP_TOKEN,
+      async (_event, rawInput): Promise<DesktopLiteAppTokenResult> => {
+        const existing = sessionStore?.loadSession();
+        if (!existing || (!existing.accessToken && !existing.cookieHeader)) {
+          throw new Error("An authenticated session is required to exchange an app token.");
+        }
+        const input = (rawInput ?? {}) as Partial<DesktopLiteExchangeAppTokenInput>;
+        const { clientId: targetClientId } = await resolveClientIdForApp(
+          input.targetClientId ?? input.clientId,
+          input.appKey
+        );
+        const tenantId = sanitizeHeaderValue(input.tenantId ?? existing.tenantId);
+        const workspaceId = sanitizeHeaderValue(input.workspaceId ?? existing.workspaceId);
+        const scope = sanitizeHeaderValue(input.scope, 256);
+
+        const res = await requestFyraxbaseJson(
+          "POST",
+          "/api/v1/auth/desktop/app-token",
+          {
+            targetClientId,
+            ...(tenantId ? { tenantId } : {}),
+            ...(workspaceId ? { workspaceId } : {}),
+            ...(scope ? { scope } : {}),
+          },
+          {
+            accessToken: existing.accessToken,
+            cookieHeader: existing.cookieHeader,
+          }
+        );
+
+        const accessToken = readFirstNonEmptyString(res.data, ["accessToken", "access_token"]);
+        if (!accessToken || accessToken.startsWith("dsk_")) {
+          throw new Error("FyraBase returned an invalid or non-scoped OIDC app access token.");
+        }
+        const expiresIn =
+          typeof res.data.expiresIn === "number" && Number.isFinite(res.data.expiresIn)
+            ? Math.trunc(res.data.expiresIn)
+            : typeof res.data.expires_in === "number" && Number.isFinite(res.data.expires_in)
+              ? Math.trunc(res.data.expires_in)
+              : 900;
+        const expiresAt =
+          readFirstNonEmptyString(res.data, ["expiresAt", "expires_at"]) ??
+          new Date(Date.now() + expiresIn * 1000).toISOString();
+        const audience =
+          readFirstNonEmptyString(res.data, ["audience", "aud"]) ?? targetClientId;
+        const resolvedTenantId =
+          readFirstNonEmptyString(res.data, ["tenantId", "tenant_id"]) ?? tenantId;
+        const resolvedWorkspaceId =
+          readFirstNonEmptyString(res.data, ["workspaceId", "workspace_id"]) ?? workspaceId;
+
+        return {
+          accessToken,
+          tokenType: "Bearer",
+          expiresIn,
+          expiresAt,
+          audience,
+          ...(resolvedTenantId ? { tenantId: resolvedTenantId } : {}),
+          ...(resolvedWorkspaceId ? { workspaceId: resolvedWorkspaceId } : {}),
+        };
+      }
+    );
+
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.AUTH_SIGN_OUT,
+      async (): Promise<DesktopLiteSessionSnapshot> => performFullSignOut("sign_out")
+    );
+
+    // Server Profile Switcher (`window.fyraDesktop.server`)
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.SERVER_GET_STATE,
+      (): DesktopLiteServerProfilesState => {
+        if (!serverProfileStore) {
+          throw new Error("Server profile store is not initialized.");
+        }
+        return serverProfileStore.getPublicState();
+      }
+    );
+
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.SERVER_SELECT,
+      async (_event, rawId): Promise<DesktopLiteServerProfilesState> => {
+        if (!serverProfileStore) {
+          throw new Error("Server profile store is not initialized.");
+        }
+        const targetId = typeof rawId === "string" ? rawId : "";
+        const previousProfile = serverProfileStore.getActiveProfile();
+        // Perform session & cookie teardown against old server before switching active origin!
+        if (previousProfile.id !== targetId.trim()) {
+          // Validate target exists before tearing down current session.
+          const allKnown = serverProfileStore.getPublicState().profiles;
+          if (!allKnown.some((p) => p.id === targetId.trim())) {
+            throw new Error(`Unknown server profile "${targetId}".`);
+          }
+          await performFullSignOut("server_switch");
+          const result = serverProfileStore.selectServer(targetId);
+          dynamicAllowedOrigins.clear();
+          portalCatalogManager?.clearCache();
+          oidcEndSessionCache.clear();
+          qrAuthEngine?.setFyraxbaseOrigin(result.profile.fyraxbaseOrigin);
+          totpMfaManager?.setFyraxbaseOrigin(result.profile.fyraxbaseOrigin);
+          broadcastServerState(result.state);
+          for (const child of Array.from(childWindows)) {
+            if (!child.isDestroyed()) {
+              child.close();
+            }
+          }
+          childWindows.clear();
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            void Promise.resolve(mainWindow.loadURL(result.profile.startUrl)).catch((err) => {
+              logger.warn("[fyrax-desktop-lite] Failed to load startUrl after server switch.", err);
             });
           }
-        } catch (err) {
-          logger.warn("[fyrax-desktop-lite] Remote sign-out request failed; clearing local session.", err);
-        } finally {
-          sessionStore.clearSession();
+          return result.state;
         }
-        const snapshot = sessionStore.toPublicSessionSnapshot(null);
-        broadcastSessionSnapshot(snapshot);
-        return snapshot;
+        return serverProfileStore.getPublicState();
+      }
+    );
+
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.SERVER_ADD_CUSTOM,
+      (_event, rawInput): DesktopLiteServerProfilesState => {
+        if (!serverProfileStore) {
+          throw new Error("Server profile store is not initialized.");
+        }
+        const input = (rawInput ?? {}) as DesktopLiteAddCustomServerInput;
+        const { state } = serverProfileStore.addCustomServer(input);
+        broadcastServerState(state);
+        return state;
+      }
+    );
+
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.SERVER_REMOVE_CUSTOM,
+      async (_event, rawId): Promise<DesktopLiteServerProfilesState> => {
+        if (!serverProfileStore) {
+          throw new Error("Server profile store is not initialized.");
+        }
+        const targetId = typeof rawId === "string" ? rawId : "";
+        const removingActive = serverProfileStore.getActiveProfile().id === targetId.trim();
+        if (removingActive) {
+          await performFullSignOut("server_switch");
+        }
+        const { removedActive, profile, state } = serverProfileStore.removeCustomServer(targetId);
+        if (removedActive) {
+          dynamicAllowedOrigins.clear();
+          portalCatalogManager?.clearCache();
+          oidcEndSessionCache.clear();
+          qrAuthEngine?.setFyraxbaseOrigin(profile.fyraxbaseOrigin);
+          totpMfaManager?.setFyraxbaseOrigin(profile.fyraxbaseOrigin);
+          for (const child of Array.from(childWindows)) {
+            if (!child.isDestroyed()) {
+              child.close();
+            }
+          }
+          childWindows.clear();
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            void Promise.resolve(mainWindow.loadURL(profile.startUrl)).catch((err) => {
+              logger.warn("[fyrax-desktop-lite] Failed to load default server after custom removal.", err);
+            });
+          }
+        }
+        broadcastServerState(state);
+        return state;
+      }
+    );
+
+    // Dynamic Portal Catalog (`window.fyraDesktop.portal`)
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.PORTAL_GET_CATALOG,
+      async (_event, rawOptions): Promise<DesktopLitePortalCatalogResult> => {
+        if (!portalCatalogManager) {
+          throw new Error("Portal catalog manager is not initialized.");
+        }
+        const opts =
+          typeof rawOptions === "object" && rawOptions !== null
+            ? (rawOptions as { forceRefresh?: boolean })
+            : {};
+        return portalCatalogManager.getCatalog({ forceRefresh: Boolean(opts.forceRefresh) });
+      }
+    );
+
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.PORTAL_REFRESH_CATALOG,
+      async (): Promise<DesktopLitePortalCatalogResult> => {
+        if (!portalCatalogManager) {
+          throw new Error("Portal catalog manager is not initialized.");
+        }
+        return portalCatalogManager.getCatalog({ forceRefresh: true });
+      }
+    );
+
+    // Harness Server Mode Workspace Context Bridge (`window.fyraDesktop.harness`)
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.HARNESS_GET_CONFIG,
+      (): DesktopLiteHarnessConfig => {
+        const snap = sessionStore?.toPublicSessionSnapshot();
+        return {
+          enabled: Boolean(config.features.aiSidecar),
+          harnessServerUrl: getActiveHarnessServerUrl(),
+          fyraxbaseOrigin: getActiveFyraxbaseOrigin(),
+          appId: config.appId,
+          ...(snap?.tenantId ? { tenantId: snap.tenantId } : {}),
+          ...(snap?.tenantCode ? { tenantCode: snap.tenantCode } : {}),
+          ...(snap?.tenantName ? { tenantName: snap.tenantName } : {}),
+          ...(snap?.workspaceId ? { workspaceId: snap.workspaceId } : {}),
+          ...(snap?.workspaceCode ? { workspaceCode: snap.workspaceCode } : {}),
+          ...(snap?.workspaceName ? { workspaceName: snap.workspaceName } : {}),
+        };
+      }
+    );
+
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.HARNESS_BUILD_CONTEXT_HEADERS,
+      (_event, rawInput): DesktopLiteHarnessContextResult => {
+        const input =
+          typeof rawInput === "object" && rawInput !== null
+            ? (rawInput as DesktopLiteHarnessContextInput)
+            : {};
+        const snap = sessionStore?.toPublicSessionSnapshot();
+        const workspaceId = sanitizeHeaderValue(input.workspaceId ?? snap?.workspaceId);
+        const workspaceCode = sanitizeHeaderValue(input.workspaceCode ?? snap?.workspaceCode);
+        const workspaceName = sanitizeHeaderValue(input.workspaceName ?? snap?.workspaceName);
+        const tenantId = sanitizeHeaderValue(input.tenantId ?? snap?.tenantId);
+        const tenantName = sanitizeHeaderValue(input.tenantName ?? snap?.tenantName);
+        const appId = sanitizeHeaderValue(input.appId ?? config.appId);
+
+        const headers: Record<string, string> = {};
+        if (workspaceId) {
+          headers["X-Fyra-Workspace-Id"] = workspaceId;
+          headers["X-Workspace-Id"] = workspaceId;
+        }
+        if (tenantId) {
+          headers["X-Fyra-Tenant-Id"] = tenantId;
+        }
+        if (appId) {
+          headers["X-Fyra-App-Id"] = appId;
+        }
+
+        const scopeContext: DesktopLiteHarnessScopeContext = {
+          ...(workspaceId ? { workspace_id: workspaceId } : {}),
+          ...(workspaceCode ? { workspace_code: workspaceCode } : {}),
+          ...(workspaceName ? { workspace_name: workspaceName } : {}),
+          ...(tenantId ? { tenant_id: tenantId } : {}),
+          ...(tenantName ? { tenant_name: tenantName } : {}),
+          ...(appId ? { app_id: appId } : {}),
+        };
+
+        return {
+          headers,
+          scope_context: scopeContext,
+        };
+      }
+    );
+
+    // FyraRelease Auto-Updater (`window.fyraDesktop.updater`)
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.UPDATER_GET_STATE,
+      (): DesktopLiteUpdaterState => {
+        if (!updaterManager) {
+          throw new Error("Updater manager is not initialized.");
+        }
+        return updaterManager.getState();
+      }
+    );
+
+    handleAuthorized(
+      DESKTOP_LITE_IPC_CHANNELS.UPDATER_CHECK_FOR_UPDATES,
+      async (): Promise<DesktopLiteUpdaterState> => {
+        if (!updaterManager) {
+          throw new Error("Updater manager is not initialized.");
+        }
+        return updaterManager.checkForUpdates();
       }
     );
 
@@ -1454,42 +2275,7 @@ export function createDesktopLiteApp(
       },
     });
 
-    const handleNavigationUrl = (url: string, preventDefault: () => void) => {
-      if (isOriginAllowed(url, config)) {
-        return;
-      }
-      preventDefault();
-      if (isSafeExternalUrl(url)) {
-        void electron.shell.openExternal(url).catch((err) => {
-          logger.warn("[fyrax-desktop-lite] Failed to open external URL.", err);
-        });
-      } else {
-        logger.warn(`[fyrax-desktop-lite] Blocked disallowed navigation target: ${url}`);
-      }
-    };
-
-    win.webContents.setWindowOpenHandler(({ url }) => {
-      if (isOriginAllowed(url, config)) {
-        void Promise.resolve(win.loadURL(url)).catch((err) => {
-          logger.warn("[fyrax-desktop-lite] Failed to load allowlisted URL.", err);
-        });
-      } else if (isSafeExternalUrl(url)) {
-        void electron.shell.openExternal(url).catch((err) => {
-          logger.warn("[fyrax-desktop-lite] Failed to open external popup URL.", err);
-        });
-      } else {
-        logger.warn(`[fyrax-desktop-lite] Blocked disallowed popup URL: ${url}`);
-      }
-      return { action: "deny" };
-    });
-
-    win.webContents.on("will-navigate", (event, url) => {
-      handleNavigationUrl(url, () => event.preventDefault());
-    });
-
-    win.webContents.on("will-redirect", (event, url) => {
-      handleNavigationUrl(url, () => event.preventDefault());
-    });
+    attachWindowGuards(electron, win);
 
     win.webContents.on(
       "did-fail-load",
@@ -1497,7 +2283,10 @@ export function createDesktopLiteApp(
         if (!isMainFrame || errorCode === -3) {
           return;
         }
-        const html = buildOfflineRecoveryHtml(config, { errorCode });
+        const html = buildOfflineRecoveryHtml(config, {
+          errorCode,
+          startUrlOverride: getActiveStartUrl(),
+        });
         const dataUrl = `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
         void Promise.resolve(win.loadURL(dataUrl)).catch((err) => {
           logger.error("[fyrax-desktop-lite] Failed to render offline recovery page.", err);
@@ -1512,7 +2301,7 @@ export function createDesktopLiteApp(
     });
 
     mainWindow = win;
-    void Promise.resolve(win.loadURL(config.startUrl)).catch((err) => {
+    void Promise.resolve(win.loadURL(getActiveStartUrl())).catch((err) => {
       logger.error("[fyrax-desktop-lite] Initial loadURL failed.", err);
     });
 
@@ -1539,7 +2328,7 @@ export function createDesktopLiteApp(
             label: "重新加载",
             click: () => {
               if (mainWindow && !mainWindow.isDestroyed()) {
-                void Promise.resolve(mainWindow.loadURL(config.startUrl));
+                void Promise.resolve(mainWindow.loadURL(getActiveStartUrl()));
               }
             },
           },
@@ -1605,27 +2394,68 @@ export function createDesktopLiteApp(
 
     await electron.app.whenReady();
 
+    const userDataDir = electron.app.getPath("userData");
     const sessionFilePath =
-      options.sessionFilePath ??
-      join(electron.app.getPath("userData"), "fyrax-desktop-lite-session.enc.json");
+      options.sessionFilePath ?? join(userDataDir, "fyrax-desktop-lite-session.enc.json");
+    const serverProfilesFilePath =
+      options.serverProfilesFilePath ?? join(userDataDir, "server-profiles.json");
+
     sessionStore = new SecureSessionStore({
       filePath: sessionFilePath,
       safeStorage: electron.safeStorage ?? null,
     });
 
+    serverProfileStore = new ServerProfileStore({
+      filePath: serverProfilesFilePath,
+      config,
+    });
+
+    const activeOrigin = getActiveFyraxbaseOrigin();
+
+    portalCatalogManager = new PortalCatalogManager({
+      getFyraxbaseOrigin: getActiveFyraxbaseOrigin,
+      getAuthHeaders: () => {
+        const sess = sessionStore?.loadSession();
+        return sess ? { accessToken: sess.accessToken, cookieHeader: sess.cookieHeader } : undefined;
+      },
+      fetchImpl,
+      onOriginsDiscovered: (origins) => {
+        registerDynamicOrigins(origins);
+      },
+    });
+
+    updaterManager = new DesktopUpdaterManager({
+      config,
+      getFyraxbaseOrigin: getActiveFyraxbaseOrigin,
+      fetchImpl,
+      platform,
+      arch,
+      onAutoUpdateCheck: options.onAutoUpdateCheck,
+    });
+
     qrAuthEngine = new DesktopQrAuthEngine({
-      fyraxbaseOrigin: config.fyraxbaseOrigin,
+      fyraxbaseOrigin: activeOrigin,
       sessionStore,
       fetchImpl,
-      onSessionChange: broadcastSessionSnapshot,
+      onSessionChange: (snap) => {
+        if (snap.authenticated) {
+          forceReauthPrompt = false;
+        }
+        broadcastSessionSnapshot(snap);
+      },
       onQrStatusChange: broadcastQrStatusEvent,
     });
 
     totpMfaManager = new DesktopTotpMfaManager({
-      fyraxbaseOrigin: config.fyraxbaseOrigin,
+      fyraxbaseOrigin: activeOrigin,
       sessionStore,
       fetchImpl,
-      onSessionChange: broadcastSessionSnapshot,
+      onSessionChange: (snap) => {
+        if (snap.authenticated) {
+          forceReauthPrompt = false;
+        }
+        broadcastSessionSnapshot(snap);
+      },
     });
 
     registerIpcHandlers(electron);
@@ -1651,9 +2481,9 @@ export function createDesktopLiteApp(
       void handleDeepLink(initialDeepLink);
     }
 
-    if (config.autoUpdate.enabled && options.onAutoUpdateCheck) {
-      void Promise.resolve(options.onAutoUpdateCheck(config)).catch((err) => {
-        logger.warn("[fyrax-desktop-lite] Auto-update hook failed.", err);
+    if (config.autoUpdate.enabled) {
+      void updaterManager.checkForUpdates().catch((err) => {
+        logger.warn("[fyrax-desktop-lite] Auto-update check failed.", err);
       });
     }
 
@@ -1671,6 +2501,12 @@ export function createDesktopLiteApp(
       activeAuthWindow.close();
     }
     activeAuthWindow = null;
+    for (const child of Array.from(childWindows)) {
+      if (!child.isDestroyed()) {
+        child.close();
+      }
+    }
+    childWindows.clear();
     if (qrAuthEngine) {
       qrAuthEngine.dispose();
       qrAuthEngine = null;
@@ -1679,6 +2515,12 @@ export function createDesktopLiteApp(
       totpMfaManager.dispose();
       totpMfaManager = null;
     }
+    portalCatalogManager?.clearCache();
+    portalCatalogManager = null;
+    updaterManager = null;
+    serverProfileStore = null;
+    dynamicAllowedOrigins.clear();
+    oidcEndSessionCache.clear();
     if (electronRef) {
       for (const channel of registeredChannels) {
         electronRef.ipcMain.removeHandler(channel);
@@ -1696,8 +2538,13 @@ export function createDesktopLiteApp(
     config,
     start,
     getMainWindow: () => mainWindow,
+    getChildWindows: () => Array.from(childWindows).filter((w) => !w.isDestroyed()),
     getSessionStore: () => sessionStore,
+    getServerProfileStore: () => serverProfileStore,
+    getPortalCatalogManager: () => portalCatalogManager,
+    getUpdaterManager: () => updaterManager,
     getQrAuthEngine: () => qrAuthEngine,
+    getActiveAllowedOrigins,
     getSessionSnapshot: () =>
       sessionStore
         ? sessionStore.toPublicSessionSnapshot()

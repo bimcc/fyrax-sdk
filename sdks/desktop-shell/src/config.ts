@@ -3,9 +3,10 @@ import { dirname, isAbsolute, resolve } from "node:path";
 
 export const DESKTOP_LITE_CONFIG_SCHEMA_VERSION = "fyra.desktop-lite.config.v1" as const;
 export const DEFAULT_FYRAXBASE_ORIGIN = "https://fyrax.bimcc.com" as const;
-export const DEFAULT_HARNESS_SERVER_URL = "https://fyra.bimcc.com:8451/api/dsh/v1" as const;
+export const DEFAULT_HARNESS_SERVER_URL = "https://fyrax.bimcc.com/api/dsh/v1" as const;
 export const DEFAULT_DEEP_LINK_SCHEME = "fyrax" as const;
 export const DEFAULT_AUTH_WINDOW_MODE = "system-browser" as const;
+export const DEFAULT_OFFICIAL_SERVER_LABEL = "FyraBase 官方服务器" as const;
 
 export type DesktopLiteAuthWindowMode = "system-browser" | "embedded-window";
 
@@ -34,6 +35,7 @@ export interface DesktopLiteAutoUpdateConfig {
   enabled: boolean;
   feedUrl?: string;
   channel?: string;
+  packageName?: string;
 }
 
 export interface DesktopLiteConfig {
@@ -46,6 +48,9 @@ export interface DesktopLiteConfig {
   fyraxbaseOrigin: string;
   harnessServerUrl: string;
   allowedOrigins: string[];
+  allowedAuthOrigins?: string[];
+  officialServerLabel?: string;
+  hideOfficialPreset?: boolean;
   deepLinkScheme: string;
   authWindowMode: DesktopLiteAuthWindowMode;
   singleInstance: boolean;
@@ -66,6 +71,9 @@ export interface DesktopLiteConfigInput {
   fyraxbaseOrigin?: string;
   harnessServerUrl?: string;
   allowedOrigins?: string[];
+  allowedAuthOrigins?: string[];
+  officialServerLabel?: string;
+  hideOfficialPreset?: boolean;
   deepLinkScheme?: string;
   authWindowMode?: DesktopLiteAuthWindowMode;
   singleInstance?: boolean;
@@ -158,6 +166,9 @@ const TOP_LEVEL_KEYS = new Set([
   "fyraxbaseOrigin",
   "harnessServerUrl",
   "allowedOrigins",
+  "allowedAuthOrigins",
+  "officialServerLabel",
+  "hideOfficialPreset",
   "deepLinkScheme",
   "authWindowMode",
   "singleInstance",
@@ -215,7 +226,7 @@ export function isLoopbackHostname(hostname: string): boolean {
   );
 }
 
-function parseTrustedHttpUrl(
+export function parseTrustedHttpUrl(
   raw: unknown,
   field: string,
   options: { requireOriginOnly?: boolean; forbidHash?: boolean } = {}
@@ -409,20 +420,20 @@ function parseWildcardOriginPattern(entry: string): ParsedWildcardOrigin | null 
   };
 }
 
-function normalizeAllowedOriginEntry(raw: unknown, index: number): string {
+function normalizeAllowedOriginEntry(raw: unknown, index: number, fieldName = "allowedOrigins"): string {
   if (typeof raw !== "string") {
     throw new DesktopLiteConfigError(
       "INVALID_ALLOWED_ORIGIN",
-      `"allowedOrigins[${index}]" must be a string.`,
-      `allowedOrigins[${index}]`
+      `"${fieldName}[${index}]" must be a string.`,
+      `${fieldName}[${index}]`
     );
   }
   const trimmed = raw.trim();
   if (!trimmed) {
     throw new DesktopLiteConfigError(
       "INVALID_ALLOWED_ORIGIN",
-      `"allowedOrigins[${index}]" must not be empty.`,
-      `allowedOrigins[${index}]`
+      `"${fieldName}[${index}]" must not be empty.`,
+      `${fieldName}[${index}]`
     );
   }
 
@@ -431,15 +442,15 @@ function normalizeAllowedOriginEntry(raw: unknown, index: number): string {
     if (!parsedWildcard) {
       throw new DesktopLiteConfigError(
         "INVALID_ALLOWED_ORIGIN",
-        `"allowedOrigins[${index}]" is not a valid wildcard pattern.`,
-        `allowedOrigins[${index}]`
+        `"${fieldName}[${index}]" is not a valid wildcard pattern.`,
+        `${fieldName}[${index}]`
       );
     }
     const host = parsedWildcard.labels.join(".");
     return parsedWildcard.port ? `https://${host}:${parsedWildcard.port}` : `https://${host}`;
   }
 
-  const parsed = parseTrustedHttpUrl(trimmed, `allowedOrigins[${index}]`, {
+  const parsed = parseTrustedHttpUrl(trimmed, `${fieldName}[${index}]`, {
     requireOriginOnly: true,
   });
   return parsed.origin;
@@ -685,10 +696,22 @@ function validateAutoUpdateConfig(raw: unknown): DesktopLiteAutoUpdateConfig {
     }
     channel = raw.channel.trim();
   }
+  let packageName: string | undefined;
+  if (raw.packageName !== undefined) {
+    if (typeof raw.packageName !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(raw.packageName.trim())) {
+      throw new DesktopLiteConfigError(
+        "INVALID_AUTO_UPDATE_PACKAGE",
+        '"autoUpdate.packageName" must be 1..64 alphanumeric/._- characters.',
+        "autoUpdate.packageName"
+      );
+    }
+    packageName = raw.packageName.trim();
+  }
   return {
     enabled,
     ...(feedUrl !== undefined ? { feedUrl } : {}),
     ...(channel !== undefined ? { channel } : {}),
+    ...(packageName !== undefined ? { packageName } : {}),
   };
 }
 
@@ -809,9 +832,50 @@ export function validateDesktopLiteConfig(raw: unknown): DesktopLiteConfig {
       );
     }
     for (let i = 0; i < raw.allowedOrigins.length; i += 1) {
-      allowedOriginsSet.add(normalizeAllowedOriginEntry(raw.allowedOrigins[i], i));
+      allowedOriginsSet.add(normalizeAllowedOriginEntry(raw.allowedOrigins[i], i, "allowedOrigins"));
     }
   }
+
+  let allowedAuthOrigins: string[] | undefined;
+  if (raw.allowedAuthOrigins !== undefined) {
+    if (!Array.isArray(raw.allowedAuthOrigins)) {
+      throw new DesktopLiteConfigError(
+        "INVALID_ALLOWED_ORIGIN",
+        '"allowedAuthOrigins" must be an array of origin strings.',
+        "allowedAuthOrigins"
+      );
+    }
+    const authSet = new Set<string>();
+    for (let i = 0; i < raw.allowedAuthOrigins.length; i += 1) {
+      authSet.add(normalizeAllowedOriginEntry(raw.allowedAuthOrigins[i], i, "allowedAuthOrigins"));
+    }
+    allowedAuthOrigins = Array.from(authSet);
+  }
+
+  let officialServerLabel: string | undefined;
+  if (raw.officialServerLabel !== undefined) {
+    if (typeof raw.officialServerLabel !== "string") {
+      throw new DesktopLiteConfigError(
+        "INVALID_OFFICIAL_SERVER_LABEL",
+        '"officialServerLabel" must be a string.',
+        "officialServerLabel"
+      );
+    }
+    const trimmed = raw.officialServerLabel.trim();
+    if (!trimmed || trimmed.length > 120 || CONTROL_CHAR_RE.test(trimmed)) {
+      throw new DesktopLiteConfigError(
+        "INVALID_OFFICIAL_SERVER_LABEL",
+        '"officialServerLabel" must be 1..120 printable characters without control characters.',
+        "officialServerLabel"
+      );
+    }
+    officialServerLabel = trimmed;
+  }
+
+  const hideOfficialPreset =
+    raw.hideOfficialPreset !== undefined
+      ? validateBoolean(raw.hideOfficialPreset, false, "hideOfficialPreset")
+      : undefined;
 
   const deepLinkScheme = validateDeepLinkScheme(raw.deepLinkScheme);
   const authWindowMode = validateAuthWindowMode(raw.authWindowMode);
@@ -852,6 +916,9 @@ export function validateDesktopLiteConfig(raw: unknown): DesktopLiteConfig {
     fyraxbaseOrigin,
     harnessServerUrl,
     allowedOrigins: Array.from(allowedOriginsSet),
+    ...(allowedAuthOrigins !== undefined ? { allowedAuthOrigins } : {}),
+    ...(officialServerLabel !== undefined ? { officialServerLabel } : {}),
+    ...(hideOfficialPreset !== undefined ? { hideOfficialPreset } : {}),
     deepLinkScheme,
     authWindowMode,
     singleInstance,
@@ -864,10 +931,10 @@ export function validateDesktopLiteConfig(raw: unknown): DesktopLiteConfig {
 }
 
 /**
- * Checks whether a candidate URL belongs to the config's allowlisted origins.
+ * Checks whether a candidate URL matches an explicit list of exact origins or scoped HTTPS wildcards.
  * Strictly rejects dangerous schemes, credentials, and non-loopback HTTP.
  */
-export function isOriginAllowed(url: string, config: DesktopLiteConfig): boolean {
+export function isOriginMatchedByList(url: string, allowedList: readonly string[]): boolean {
   if (typeof url !== "string" || !url.trim() || url.length > 4096) {
     return false;
   }
@@ -893,7 +960,7 @@ export function isOriginAllowed(url: string, config: DesktopLiteConfig): boolean
   }
 
   const candidateOrigin = parsed.origin;
-  for (const allowedEntry of config.allowedOrigins) {
+  for (const allowedEntry of allowedList) {
     if (allowedEntry.includes("*")) {
       try {
         const wildcard = parseWildcardOriginPattern(allowedEntry);
@@ -908,6 +975,14 @@ export function isOriginAllowed(url: string, config: DesktopLiteConfig): boolean
     }
   }
   return false;
+}
+
+/**
+ * Checks whether a candidate URL belongs to the config's allowlisted origins.
+ * Strictly rejects dangerous schemes, credentials, and non-loopback HTTP.
+ */
+export function isOriginAllowed(url: string, config: DesktopLiteConfig): boolean {
+  return isOriginMatchedByList(url, config.allowedOrigins);
 }
 
 /**
