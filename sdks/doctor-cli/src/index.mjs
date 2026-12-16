@@ -1152,7 +1152,7 @@ export async function probeMcp(options) {
     const initRes = await callRpc(1, "initialize", {
       protocolVersion: "2025-03-26",
       capabilities: {},
-      clientInfo: { name: "fyra-doctor", version: "1.1.0" },
+      clientInfo: { name: "fyra-doctor", version: "1.1.1" },
     });
     const result = initRes.parsed?.result;
     if (
@@ -1332,17 +1332,42 @@ function getSetCookieHeaders(headers) {
   return single ? [single] : [];
 }
 
+async function readBodyPrefix(res, maxBytes = 1024) {
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const text = await res.text().catch(() => "");
+    return text.slice(0, maxBytes);
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        const remaining = maxBytes - total;
+        chunks.push(value.byteLength > remaining ? value.subarray(0, remaining) : value);
+        total += Math.min(value.byteLength, remaining);
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString("utf8");
+}
+
 /**
  * Live compliance probe for a Fyra-integrated business application (`fyra-doctor check-app`).
  * Verifies:
- * 1. Fail-closed auth on protected API path(s) (P0 FAIL on HTTP 200 without credentials),
+ * 1. Fail-closed auth on protected API path(s) (P0 FAIL on non-HTML HTTP 200 without credentials; SPA HTML fallback clearly flagged),
  * 2. Iframe embeddability (`X-Frame-Options` & `CSP frame-ancestors` vs `--host-origin`),
- * 3. Embed-exchange fail-closed behavior (`POST /api/auth/embed-exchange` with bogus ticket -> 400/401/403),
+ * 3. Embed-exchange fail-closed behavior (`POST /api/auth/embed-exchange` with bogus ticket -> 400/401/403; skippable via `--embed-exchange none` or `--skip-embed-exchange`),
  * 4. Optional MCP endpoint unauthenticated rejection (P0 FAIL if HTTP 200 without `X-Fyra-MCP-Assertion`).
  * @param {{
  *   url: string,
  *   apiPaths?: string | string[],
  *   embedExchange?: string,
+ *   skipEmbedExchange?: boolean,
  *   mcpUrl?: string,
  *   hostOrigin?: string,
  *   headers?: Record<string, string>,
@@ -1390,20 +1415,55 @@ export async function checkApp(options) {
         cleanHeaders[k] = v;
       }
       const { res } = await fetchWithTimeout(targetUrl, { method: "GET", headers: cleanHeaders }, timeoutMs);
-      await res.body?.cancel?.().catch(() => {});
       if (res.status === 200) {
-        checks.push(
-          makeCheck(
-            checkId,
-            "fail",
-            `P0 FAIL: Unauthenticated GET ${rawPath} returned HTTP 200 (anonymous/fail-open bypass detected); expected HTTP 401/403.`
-          )
-        );
+        const rawContentType = (res.headers.get("content-type") || "").trim();
+        const contentTypeLower = rawContentType.toLowerCase();
+        const mediaType = contentTypeLower.split(";")[0].trim();
+        const isHtmlContentType =
+          contentTypeLower.includes("text/html") || contentTypeLower.includes("application/xhtml+xml");
+        let isHtml = isHtmlContentType;
+        if (isHtmlContentType) {
+          await res.body?.cancel?.().catch(() => {});
+        } else {
+          const bodyPrefix = (await readBodyPrefix(res, 1024))
+            .replace(/^\uFEFF/, "")
+            .trimStart()
+            .toLowerCase();
+          if (bodyPrefix.startsWith("<!doctype html") || bodyPrefix.startsWith("<html")) {
+            isHtml = true;
+          }
+        }
+
+        if (isHtml) {
+          const htmlType = contentTypeLower.includes("application/xhtml+xml")
+            ? "application/xhtml+xml"
+            : "text/html";
+          checks.push(
+            makeCheck(
+              checkId,
+              "fail",
+              `Unauthenticated GET ${rawPath} returned HTTP 200 (${htmlType} — SPA fallback detected, NOT a protected JSON API). Pass the real JSON API route via --api-path <route>.`,
+              { spa_fallback: true, status: 200, content_type: rawContentType || null }
+            )
+          );
+        } else {
+          const displayContentType = mediaType || rawContentType || "unknown";
+          checks.push(
+            makeCheck(
+              checkId,
+              "fail",
+              `P0 FAIL: Unauthenticated GET ${rawPath} returned HTTP 200 (${displayContentType}; anonymous/fail-open bypass detected); expected HTTP 401/403.`,
+              { fail_open: true, status: 200, content_type: rawContentType || null }
+            )
+          );
+        }
       } else if (res.status === 401 || res.status === 403) {
+        await res.body?.cancel?.().catch(() => {});
         checks.push(
           makeCheck(checkId, "pass", `Unauthenticated GET ${rawPath} failed closed with HTTP ${res.status}.`)
         );
       } else if (res.status === 404 && explicitApiPaths.length === 0) {
+        await res.body?.cancel?.().catch(() => {});
         checks.push(
           makeCheck(
             checkId,
@@ -1412,6 +1472,7 @@ export async function checkApp(options) {
           )
         );
       } else {
+        await res.body?.cancel?.().catch(() => {});
         checks.push(
           makeCheck(
             checkId,
@@ -1546,103 +1607,121 @@ export async function checkApp(options) {
     );
   }
 
-  // Check 3: Embed-Exchange Fail-Closed
-  const rawExchange = String(options?.embedExchange || "/api/auth/embed-exchange").trim() || "/api/auth/embed-exchange";
-  const exchangeUrl = isValidHttpUrl(rawExchange)
-    ? rawExchange
-    : `${rawUrl}${rawExchange.startsWith("/") ? rawExchange : `/${rawExchange}`}`;
-  try {
-    const { res } = await fetchWithTimeout(
-      exchangeUrl,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(hostOrigin ? { Origin: hostOrigin } : {}),
-          ...extraHeaders,
-        },
-        body: JSON.stringify({ ticket: "invalid-doctor-probe" }),
-      },
-      timeoutMs
-    );
-    await res.body?.cancel?.().catch(() => {});
-    const setCookies = getSetCookieHeaders(res.headers);
+  // Check 3: Embed-Exchange Fail-Closed (strictly ON by default; skippable only via --embed-exchange none or --skip-embed-exchange)
+  const rawEmbedExchangeInput =
+    options?.embedExchange === undefined || options?.embedExchange === null
+      ? ""
+      : String(options.embedExchange).trim();
+  const skipEmbedExchange =
+    Boolean(options?.skipEmbedExchange) || rawEmbedExchangeInput.toLowerCase() === "none";
 
-    if (res.status === 200) {
-      checks.push(
-        makeCheck(
-          "app.embed_exchange.fail_closed",
-          "fail",
-          `P0 FAIL: POST ${rawExchange} accepted invalid ticket "invalid-doctor-probe" with HTTP 200; must fail closed with 400/401/403.`
-        )
-      );
-    } else if (res.status === 400 || res.status === 401 || res.status === 403) {
-      checks.push(
-        makeCheck(
-          "app.embed_exchange.fail_closed",
-          "pass",
-          `POST ${rawExchange} rejected invalid embed ticket fail-closed with HTTP ${res.status}.`
-        )
-      );
-    } else {
-      checks.push(
-        makeCheck(
-          "app.embed_exchange.fail_closed",
-          "fail",
-          `POST ${rawExchange} returned unexpected HTTP ${res.status} for invalid ticket (expected 400/401/403).`
-        )
-      );
-    }
-
-    if (setCookies.length > 0) {
-      let cookieIssue = false;
-      for (const sc of setCookies) {
-        const lower = sc.toLowerCase();
-        const isClearing = /max-age\s*=\s*0\b/.test(lower) || /expires\s*=\s*thu,\s*01\s+jan\s+1970/.test(lower);
-        if (!isClearing) {
-          checks.push(
-            makeCheck(
-              "app.embed_exchange.set_cookie",
-              "fail",
-              `P0 FAIL: POST ${rawExchange} emitted Set-Cookie on an invalid ticket probe.`
-            )
-          );
-          cookieIssue = true;
-        }
-        if (!lower.includes("httponly")) {
-          checks.push(
-            makeCheck(
-              "app.embed_exchange.cookie_flags",
-              "fail",
-              "Set-Cookie returned by embed-exchange is missing HttpOnly flag."
-            )
-          );
-          cookieIssue = true;
-        }
-        if (isAppHttps && (!lower.includes("secure") || !lower.includes("samesite=none"))) {
-          checks.push(
-            makeCheck(
-              "app.embed_exchange.cookie_flags",
-              "warn",
-              "HTTPS embed-exchange Set-Cookie should include SameSite=None; Secure for cross-origin iframe SSO."
-            )
-          );
-        }
-      }
-      if (!cookieIssue) {
-        checks.push(
-          makeCheck("app.embed_exchange.set_cookie", "pass", "Set-Cookie response on failed probe only clears cookie with HttpOnly.")
-        );
-      }
-    }
-  } catch (err) {
+  if (skipEmbedExchange) {
     checks.push(
       makeCheck(
-        "app.embed_exchange.fail_closed",
-        "fail",
-        `POST ${rawExchange} probe failed: ${err instanceof Error ? err.message : String(err)}`
+        "app.embed_exchange.skipped",
+        "warn",
+        "Embed-exchange check skipped (--embed-exchange none / --skip-embed-exchange); valid only for local-first or OIDC-only apps without iframe ticket exchange.",
+        { skipped: true }
       )
     );
+  } else {
+    const rawExchange = rawEmbedExchangeInput || "/api/auth/embed-exchange";
+    const exchangeUrl = isValidHttpUrl(rawExchange)
+      ? rawExchange
+      : `${rawUrl}${rawExchange.startsWith("/") ? rawExchange : `/${rawExchange}`}`;
+    try {
+      const { res } = await fetchWithTimeout(
+        exchangeUrl,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(hostOrigin ? { Origin: hostOrigin } : {}),
+            ...extraHeaders,
+          },
+          body: JSON.stringify({ ticket: "invalid-doctor-probe" }),
+        },
+        timeoutMs
+      );
+      await res.body?.cancel?.().catch(() => {});
+      const setCookies = getSetCookieHeaders(res.headers);
+
+      if (res.status === 200) {
+        checks.push(
+          makeCheck(
+            "app.embed_exchange.fail_closed",
+            "fail",
+            `P0 FAIL: POST ${rawExchange} accepted invalid ticket "invalid-doctor-probe" with HTTP 200; must fail closed with 400/401/403.`
+          )
+        );
+      } else if (res.status === 400 || res.status === 401 || res.status === 403) {
+        checks.push(
+          makeCheck(
+            "app.embed_exchange.fail_closed",
+            "pass",
+            `POST ${rawExchange} rejected invalid embed ticket fail-closed with HTTP ${res.status}.`
+          )
+        );
+      } else {
+        checks.push(
+          makeCheck(
+            "app.embed_exchange.fail_closed",
+            "fail",
+            `POST ${rawExchange} returned unexpected HTTP ${res.status} for invalid ticket (expected 400/401/403).`
+          )
+        );
+      }
+
+      if (setCookies.length > 0) {
+        let cookieIssue = false;
+        for (const sc of setCookies) {
+          const lower = sc.toLowerCase();
+          const isClearing = /max-age\s*=\s*0\b/.test(lower) || /expires\s*=\s*thu,\s*01\s+jan\s+1970/.test(lower);
+          if (!isClearing) {
+            checks.push(
+              makeCheck(
+                "app.embed_exchange.set_cookie",
+                "fail",
+                `P0 FAIL: POST ${rawExchange} emitted Set-Cookie on an invalid ticket probe.`
+              )
+            );
+            cookieIssue = true;
+          }
+          if (!lower.includes("httponly")) {
+            checks.push(
+              makeCheck(
+                "app.embed_exchange.cookie_flags",
+                "fail",
+                "Set-Cookie returned by embed-exchange is missing HttpOnly flag."
+              )
+            );
+            cookieIssue = true;
+          }
+          if (isAppHttps && (!lower.includes("secure") || !lower.includes("samesite=none"))) {
+            checks.push(
+              makeCheck(
+                "app.embed_exchange.cookie_flags",
+                "warn",
+                "HTTPS embed-exchange Set-Cookie should include SameSite=None; Secure for cross-origin iframe SSO."
+              )
+            );
+          }
+        }
+        if (!cookieIssue) {
+          checks.push(
+            makeCheck("app.embed_exchange.set_cookie", "pass", "Set-Cookie response on failed probe only clears cookie with HttpOnly.")
+          );
+        }
+      }
+    } catch (err) {
+      checks.push(
+        makeCheck(
+          "app.embed_exchange.fail_closed",
+          "fail",
+          `POST ${rawExchange} probe failed: ${err instanceof Error ? err.message : String(err)}`
+        )
+      );
+    }
   }
 
   // Check 4: Optional MCP Unauth Rejection
@@ -1859,6 +1938,7 @@ export async function runAllChecks(options = {}) {
         url: options.appUrl,
         apiPaths: options.apiPaths,
         embedExchange: options.embedExchange,
+        skipEmbedExchange: options.skipEmbedExchange,
         mcpUrl: options.appMcpUrl,
         hostOrigin: options.hostOrigin,
         headers: options.headers,
@@ -1920,6 +2000,11 @@ function parseArgs(argv) {
       flags.json = true;
     } else if (arg === "--allow-unauth") {
       flags["allow-unauth"] = true;
+    } else if (arg === "--skip-embed-exchange") {
+      flags["skip-embed-exchange"] = true;
+    } else if (arg.startsWith("--skip-embed-exchange=")) {
+      const val = arg.slice("--skip-embed-exchange=".length).trim().toLowerCase();
+      flags["skip-embed-exchange"] = val === "true" || val === "1" || val === "yes";
     } else if (arg === "--help" || arg === "-h") {
       flags.help = true;
     } else if (arg === "--header" || arg === "-H") {
@@ -1952,11 +2037,11 @@ export const CLI_USAGE = `fyra-doctor — Fyra Ecosystem Integration Compliance 
 
 Usage:
   fyra-doctor manifest <file> [--json]
-  fyra-doctor check-app --url <appUrl> [--api-path /api/...] [--embed-exchange /api/auth/embed-exchange] [--mcp-url <mcpUrl>] [--host-origin https://fyrax.example.com] [--timeout <ms>] [--json]
+  fyra-doctor check-app --url <appUrl> [--api-path /api/...] [--embed-exchange /api/auth/embed-exchange|none] [--skip-embed-exchange] [--mcp-url <mcpUrl>] [--host-origin https://fyrax.example.com] [--timeout <ms>] [--json]
   fyra-doctor harness --url <baseUrl> [--origin <origin>] [--sse-path <path>] [--sse-method POST|GET] [--bff-secret <secret>] [--actor <id>] [--tenant <id>] [--key-id <kid>] [--roles <csv>] [--header "K: V"] [--timeout <ms>] [--json]
   fyra-doctor mcp --url <endpointUrl> [--header "K: V"] [--allow-unauth] [--timeout <ms>] [--json]
   fyra-doctor scan <dir> [--json]
-  fyra-doctor all [--manifest <file>] [--app-url <url>] [--harness-url <url>] [--mcp-url <url>] [--scan-dir <dir>] [--origin <origin>] [--host-origin <origin>] [--api-path /api/...] [--embed-exchange <path>] [--sse-path <path>] [--bff-secret <secret>] [--actor <id>] [--tenant <id>] [--key-id <kid>] [--json]
+  fyra-doctor all [--manifest <file>] [--app-url <url>] [--harness-url <url>] [--mcp-url <url>] [--scan-dir <dir>] [--origin <origin>] [--host-origin <origin>] [--api-path /api/...] [--embed-exchange <path>|none] [--skip-embed-exchange] [--sse-path <path>] [--bff-secret <secret>] [--actor <id>] [--tenant <id>] [--key-id <kid>] [--json]
 `;
 
 /**
@@ -2006,6 +2091,7 @@ export async function runCli(argv) {
       url,
       apiPaths: flags.apiPaths,
       embedExchange: flags["embed-exchange"],
+      skipEmbedExchange: Boolean(flags["skip-embed-exchange"]),
       mcpUrl: flags["mcp-url"],
       hostOrigin: flags["host-origin"],
       headers: flags.headers,
@@ -2043,6 +2129,7 @@ export async function runCli(argv) {
       appUrl,
       apiPaths: flags.apiPaths,
       embedExchange: flags["embed-exchange"],
+      skipEmbedExchange: Boolean(flags["skip-embed-exchange"]),
       hostOrigin: flags["host-origin"],
       harnessUrl,
       origin: flags.origin,

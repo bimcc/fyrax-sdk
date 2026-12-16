@@ -1,6 +1,6 @@
 {
   "name": "@fyraopen/doctor",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Zero-dependency compliance diagnostic CLI (fyra-doctor) for Fyra app manifests, FyraHarness Server Mode, MCP servers, and zero-secret static checks.",
   "license": "MIT",
   "type": "module",

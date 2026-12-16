@@ -1,26 +1,31 @@
 # `@fyraopen/doctor` (`fyra-doctor`)
 
-Zero-dependency Node.js 20+ compliance diagnostic CLI (`v1.1.0`) for integrating external and first-party systems with **FyraBase**, **FyraX (`fyra.mfe.v1`)**, **FyraHarness Server Mode (`:8451`)**, and **Streamable HTTP MCP servers**.
+Zero-dependency Node.js 20+ compliance diagnostic CLI (`v1.1.1`) for integrating external and first-party systems with **FyraBase**, **FyraX (`fyra.mfe.v1`)**, **FyraHarness Server Mode (`:8451`)**, and **Streamable HTTP MCP servers**.
 
 ## Installation
 
 ```bash
 npm config set @fyraopen:registry https://git.bimcc.com/api/v4/groups/693/-/packages/npm/
-npm install -g @fyraopen/doctor@1.1.0
+npm install -g @fyraopen/doctor@1.1.1
 # Or run on demand:
-npx @fyraopen/doctor@1.1.0 --help
+npx @fyraopen/doctor@1.1.1 --help
 ```
 
 ## Subcommands
 
 ```bash
-# 1. Fail-closed business app compliance probe (P0 auth 401 gate, iframe headers, embed-exchange, MCP 401)
+# 1. Fail-closed business app compliance probe (P0 auth 401 gate, SPA HTML fallback detection, iframe headers, embed-exchange, MCP 401)
 fyra-doctor check-app \
   --url https://your-app.bimcc.com \
   --api-path /api/files \
   --embed-exchange /api/auth/embed-exchange \
   --mcp-url https://your-app.bimcc.com/mcp \
   --host-origin https://fyrax.bimcc.com
+# For pure local-first / OIDC-only apps without an embed-exchange endpoint:
+fyra-doctor check-app \
+  --url https://your-oidc-app.bimcc.com \
+  --api-path /api/me \
+  --embed-exchange none
 
 # 2. Validate a fyra.app-manifest.v1 file
 fyra-doctor manifest ./fyra-app.manifest.json

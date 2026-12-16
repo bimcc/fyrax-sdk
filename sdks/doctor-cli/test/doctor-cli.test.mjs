@@ -525,6 +525,150 @@ test("checkApp verifies fail-closed API auth, iframe embeddability headers, embe
   }
 });
 
+test("checkApp distinguishes 200 text/html SPA fallback from 200 application/json P0 bypass and supports --embed-exchange none / --skip-embed-exchange", async () => {
+  let embedExchangeHits = 0;
+  const mock = await startMockServer((req, res) => {
+    if (req.url === "/") {
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": "frame-ancestors 'self' https://fyrax.example.com",
+      });
+      res.end("<!doctype html><html><body>SPA</body></html>");
+      return;
+    }
+
+    if (req.url === "/api/spa-fallback") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end("<!DOCTYPE html><html><head><title>App</title></head><body><div id='app'></div></body></html>");
+      return;
+    }
+
+    if (req.url === "/api/spa-body-sniff") {
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("   \n<!doctype html><html><body>Sniffed HTML</body></html>");
+      return;
+    }
+
+    if (req.url === "/api/fail-open-json") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ user: "anonymous-leak" }));
+      return;
+    }
+
+    if (req.url === "/api/protected") {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, code: "UNAUTHENTICATED" }));
+      return;
+    }
+
+    if (req.url === "/api/auth/embed-exchange" && req.method === "POST") {
+      embedExchangeHits += 1;
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: false, code: "NOT_FOUND" }));
+      return;
+    }
+
+    res.writeHead(404);
+    res.end();
+  });
+
+  try {
+    // 1. 200 text/html SPA fallback -> FAIL with clear SPA message, NOT falsely claiming P0 anonymous JSON bypass
+    const spaReport = await checkApp({
+      url: mock.baseUrl,
+      apiPaths: ["/api/spa-fallback"],
+      embedExchange: "none",
+      hostOrigin: "https://fyrax.example.com",
+    });
+    assert.equal(spaReport.ok, false);
+    const spaCheck = spaReport.checks.find((c) => c.id === "app.auth.fail_closed");
+    assert.equal(spaCheck?.status, "fail");
+    assert.equal(
+      spaCheck?.message,
+      "Unauthenticated GET /api/spa-fallback returned HTTP 200 (text/html — SPA fallback detected, NOT a protected JSON API). Pass the real JSON API route via --api-path <route>."
+    );
+    assert.doesNotMatch(spaCheck?.message || "", /P0 FAIL|anonymous\/fail-open bypass/);
+    assert.equal(spaCheck?.details?.spa_fallback, true);
+
+    // 1b. Body-prefix HTML sniffing when Content-Type is not text/html
+    const sniffReport = await checkApp({
+      url: mock.baseUrl,
+      apiPaths: ["/api/spa-body-sniff"],
+      embedExchange: "none",
+      hostOrigin: "https://fyrax.example.com",
+    });
+    assert.equal(sniffReport.ok, false);
+    const sniffCheck = sniffReport.checks.find((c) => c.id === "app.auth.fail_closed");
+    assert.equal(sniffCheck?.status, "fail");
+    assert.match(sniffCheck?.message || "", /text\/html — SPA fallback detected, NOT a protected JSON API/);
+    assert.doesNotMatch(sniffCheck?.message || "", /P0 FAIL|anonymous\/fail-open bypass/);
+
+    // 2. 200 application/json -> strict P0 FAIL mentioning content-type and anonymous/fail-open bypass
+    const jsonBypassReport = await checkApp({
+      url: mock.baseUrl,
+      apiPaths: ["/api/fail-open-json"],
+      embedExchange: "none",
+      hostOrigin: "https://fyrax.example.com",
+    });
+    assert.equal(jsonBypassReport.ok, false);
+    const jsonCheck = jsonBypassReport.checks.find((c) => c.id === "app.auth.fail_closed");
+    assert.equal(jsonCheck?.status, "fail");
+    assert.equal(
+      jsonCheck?.message,
+      "P0 FAIL: Unauthenticated GET /api/fail-open-json returned HTTP 200 (application/json; anonymous/fail-open bypass detected); expected HTTP 401/403."
+    );
+    assert.equal(jsonCheck?.details?.fail_open, true);
+
+    // 3. --embed-exchange none via CLI passes cleanly on OIDC-only app without calling /api/auth/embed-exchange
+    embedExchangeHits = 0;
+    const noneCliRes = await runCli([
+      "check-app",
+      "--url",
+      mock.baseUrl,
+      "--api-path",
+      "/api/protected",
+      "--embed-exchange",
+      "none",
+      "--host-origin",
+      "https://fyrax.example.com",
+      "--json",
+    ]);
+    assert.equal(noneCliRes.exitCode, 0, noneCliRes.output);
+    assert.equal(embedExchangeHits, 0);
+    const noneJson = JSON.parse(noneCliRes.output);
+    assert.equal(noneJson.ok, true);
+    assert.ok(noneJson.checks.some((c) => c.id === "app.embed_exchange.skipped" && c.status === "warn"));
+
+    // 3b. --skip-embed-exchange boolean flag via CLI also works without swallowing adjacent flags
+    const skipCliRes = await runCli([
+      "check-app",
+      "--url",
+      mock.baseUrl,
+      "--skip-embed-exchange",
+      "--api-path",
+      "/api/protected",
+      "--host-origin",
+      "https://fyrax.example.com",
+      "--json",
+    ]);
+    assert.equal(skipCliRes.exitCode, 0, skipCliRes.output);
+    assert.equal(embedExchangeHits, 0);
+    assert.equal(JSON.parse(skipCliRes.output).ok, true);
+
+    // 3c. Default (neither --embed-exchange none nor --skip-embed-exchange) strictly probes /api/auth/embed-exchange and fails on 404
+    const defaultReport = await checkApp({
+      url: mock.baseUrl,
+      apiPaths: ["/api/protected"],
+      hostOrigin: "https://fyrax.example.com",
+    });
+    assert.equal(embedExchangeHits, 1);
+    assert.equal(defaultReport.ok, false);
+    assert.ok(defaultReport.checks.some((c) => c.id === "app.embed_exchange.fail_closed" && c.status === "fail"));
+  } finally {
+    await mock.close();
+  }
+});
+
 test("real subprocess bin/fyra-doctor.mjs exits cleanly with 0 and valid stdout JSON for mcp --json, harness --json, and all --json on Node 24 Windows", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fyra-doctor-subproc-"));
   const cleanDir = path.join(tmpDir, "src");

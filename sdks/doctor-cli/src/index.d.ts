@@ -67,6 +67,7 @@ export interface CheckAppOptions {
   url: string;
   apiPaths?: string | string[];
   embedExchange?: string;
+  skipEmbedExchange?: boolean;
   mcpUrl?: string;
   hostOrigin?: string;
   headers?: Record<string, string>;
@@ -83,6 +84,7 @@ export interface RunAllOptions {
   appUrl?: string;
   apiPaths?: string | string[];
   embedExchange?: string;
+  skipEmbedExchange?: boolean;
   appMcpUrl?: string;
   hostOrigin?: string;
   harnessUrl?: string;
