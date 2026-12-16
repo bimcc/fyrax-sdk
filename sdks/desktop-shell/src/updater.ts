@@ -151,6 +151,7 @@ export class DesktopUpdaterManager {
     requestUrl.searchParams.set("platform", this.platform);
     requestUrl.searchParams.set("arch", this.arch);
     requestUrl.searchParams.set("channel", channel);
+    requestUrl.searchParams.set("version", this.config.version);
     requestUrl.searchParams.set("currentVersion", this.config.version);
 
     try {

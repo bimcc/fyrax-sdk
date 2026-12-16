@@ -1248,7 +1248,7 @@ test("CLI init scaffolds a white-label project that immediately passes validate 
 test("package exports, zero runtime deps, and self-contained .d.ts declarations", async () => {
   const pkg = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));
   assert.equal(pkg.name, "@fyraopen/desktop-shell");
-  assert.equal(pkg.version, "2.3.0");
+  assert.equal(pkg.version, "2.3.1");
   assert.deepEqual(pkg.dependencies, {});
   assert.equal(pkg.publishConfig?.access, "public");
   assert.equal(pkg.repository?.directory, "sdks/desktop-shell");
