@@ -163,15 +163,23 @@ test("ADR-011 5-pillar superset: dual ready handshake, ticket dedupe, RPC acks, 
     assert.equal(resizeMsg.type, "fyra:mfe:resize");
     assert.equal(resizeMsg.height, 4000);
 
-    // Pillar 2: legacy MFE_THEME_CHANGE updates theme & invokes callback
+    // Pillar 2: initial fyra:mfe:context delivered theme="light" once (no duplicate on MFE_INIT_CONTEXT),
+    // and legacy MFE_THEME_CHANGE updates theme to "dark" & invokes callback
+    assert.equal(receivedThemes.length, 1);
+    assert.deepEqual(receivedThemes[0], {
+      theme: "light",
+      origin: "https://fyrax.bimcc.com",
+      accent: "#2563EB",
+    });
+
     env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
       protocol: FYRA_MFE_PROTOCOL,
       type: "MFE_THEME_CHANGE",
       theme: "dark",
       accentColor: "#0EA5E9",
     });
-    assert.equal(receivedThemes.length, 1);
-    assert.deepEqual(receivedThemes[0], {
+    assert.equal(receivedThemes.length, 2);
+    assert.deepEqual(receivedThemes[1], {
       theme: "dark",
       origin: "https://fyrax.bimcc.com",
       accent: "#0EA5E9",
@@ -2056,6 +2064,121 @@ test("createFyraEmbedBridge & createFyraEmbedAuthController handle fyra:mfe:even
 
     auth.destroy();
     bridge.destroy();
+  } finally {
+    env.restore();
+  }
+});
+
+test("MFE_THEME_CHANGE unwraps nested payload.theme, avoids clobbering dark mode when theme is omitted, and initial fyra:mfe:context fires onThemeChange", () => {
+  const env = installMockWindow({ embeddedIframe: true });
+  try {
+    const themeEvents = [];
+    const localeEvents = [];
+    const tokenEvents = [];
+
+    const bridge = createFyraEmbedBridge({
+      allowedHostOrigins: ["https://fyrax.bimcc.com", "dsh-app://app"],
+      onThemeChange(theme, origin, accentColor) {
+        themeEvents.push({ theme, origin, accentColor });
+      },
+      onLocaleChange(locale, origin) {
+        localeEvents.push({ locale, origin });
+      },
+      onThemeTokensChange(payload, origin) {
+        tokenEvents.push({ payload, origin });
+      },
+    });
+
+    // 1. MFE_THEME_CHANGE with only locale (no theme and no prior latestContext) must NOT fabricate 'light'
+    env.mockWindow.dispatchMessage("dsh-app://app", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "MFE_THEME_CHANGE",
+      locale: "zh-CN",
+    });
+    assert.equal(themeEvents.length, 0);
+    assert.deepEqual(localeEvents, [{ locale: "zh-CN", origin: "dsh-app://app" }]);
+
+    // 2. MFE_THEME_CHANGE with nested payload: { theme: 'dark' } (no top-level theme) sets 'dark' (never clobbers to 'light')
+    env.mockWindow.dispatchMessage("dsh-app://app", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "MFE_THEME_CHANGE",
+      payload: {
+        theme: "dark",
+        paletteId: "ocean",
+        accentColor: "#0EA5E9",
+        themeTokens: { "--fyra-accent": "#0EA5E9" },
+      },
+    });
+    assert.equal(themeEvents.length, 1);
+    assert.deepEqual(themeEvents[0], {
+      theme: "dark",
+      origin: "dsh-app://app",
+      accentColor: "#0EA5E9",
+    });
+    assert.equal(tokenEvents.length, 1);
+    assert.equal(tokenEvents[0].payload.theme, "dark");
+    assert.equal(tokenEvents[0].payload.paletteId, "ocean");
+
+    // 3. Subsequent MFE_THEME_CHANGE with nested payload lacking theme (only locale) must NOT clobber dark mode to 'light'
+    env.mockWindow.dispatchMessage("dsh-app://app", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "MFE_THEME_CHANGE",
+      payload: {
+        locale: "en-US",
+      },
+    });
+    assert.equal(themeEvents.length, 1);
+    assert.deepEqual(localeEvents[1], { locale: "en-US", origin: "dsh-app://app" });
+
+    bridge.destroy();
+
+    // 4. Fresh bridge: initial fyra:mfe:context with theme: 'dark' invokes onThemeChange('dark', ...)
+    const initialThemeEvents = [];
+    const bridge2 = createFyraEmbedBridge({
+      allowedHostOrigins: ["https://fyrax.bimcc.com"],
+      onThemeChange(theme, origin, accentColor) {
+        initialThemeEvents.push({ theme, origin, accentColor });
+      },
+    });
+
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "fyra:mfe:context",
+      ticket: "tk_dark_init",
+      theme: "dark",
+      accentColor: "#6366F1",
+    });
+    assert.deepEqual(initialThemeEvents, [
+      {
+        theme: "dark",
+        origin: "https://fyrax.bimcc.com",
+        accentColor: "#6366F1",
+      },
+    ]);
+    assert.equal(bridge2.getContext()?.theme, "dark");
+
+    // 5. After dark context is established, locale-only MFE_THEME_CHANGE preserves latestContext.theme === 'dark' and does not clobber to 'light'
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "MFE_THEME_CHANGE",
+      locale: "en-US",
+    });
+    assert.equal(bridge2.getContext()?.theme, "dark");
+    assert.equal(initialThemeEvents.length, 1);
+
+    // 6. Nested payload MFE_THEME_CHANGE switching to 'light' updates latestContext and fires callback
+    env.mockWindow.dispatchMessage("https://fyrax.bimcc.com", {
+      protocol: FYRA_MFE_PROTOCOL,
+      type: "MFE_THEME_CHANGE",
+      payload: {
+        theme: "light",
+      },
+    });
+    assert.equal(bridge2.getContext()?.theme, "light");
+    assert.equal(initialThemeEvents.length, 2);
+    assert.equal(initialThemeEvents[1].theme, "light");
+
+    bridge2.destroy();
   } finally {
     env.restore();
   }

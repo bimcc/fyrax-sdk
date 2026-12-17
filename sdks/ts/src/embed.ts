@@ -824,7 +824,7 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
     if (options.onContext) {
       void options.onContext({ ...merged, ticket: parsed.ticket }, origin);
     }
-    if (options.onThemeChange && prevTheme && prevTheme !== merged.theme) {
+    if (options.onThemeChange && explicitTheme && prevTheme !== merged.theme) {
       options.onThemeChange(merged.theme, origin, merged.accentColor);
     }
     emitLocaleIfChanged(explicitLocale, origin);
@@ -929,31 +929,46 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
       return;
     }
 
+    const unwrapPayload = (raw: Record<string, unknown>): Record<string, unknown> => {
+      if (!raw.payload || typeof raw.payload !== "object" || Array.isArray(raw.payload)) {
+        return raw;
+      }
+      const merged: Record<string, unknown> = { ...(raw.payload as Record<string, unknown>) };
+      for (const [key, value] of Object.entries(raw)) {
+        if (value !== undefined) {
+          merged[key] = value;
+        }
+      }
+      return merged;
+    };
+
     // 2. Canonical ADR-011 fyra:mfe:context (defensively unwrap legacy nested payload; top-level takes precedence)
     if (data.type === "fyra:mfe:context") {
-      const ctxSource =
-        data.payload && typeof data.payload === "object" && !Array.isArray(data.payload)
-          ? { ...(data.payload as Record<string, unknown>), ...data }
-          : data;
-      handleContextMessage(ctxSource, canonicalOrigin);
+      handleContextMessage(unwrapPayload(data), canonicalOrigin);
       return;
     }
 
-    // 3. Legacy MFE_THEME_CHANGE
+    // 3. Legacy MFE_THEME_CHANGE (defensively unwrap nested payload; top-level takes precedence)
     if (data.type === "MFE_THEME_CHANGE") {
+      const themeSource = unwrapPayload(data);
       const explicitTheme: FyraMfeTheme | undefined =
-        data.theme === "dark" || data.theme === "light" ? data.theme : undefined;
-      const theme: FyraMfeTheme = explicitTheme ?? latestContext?.theme ?? "light";
-      const explicitPaletteId = readSafePaletteId(data.paletteId);
-      const explicitAccent =
-        typeof data.accentColor === "string" && SAFE_HEX_COLOR_RE.test(data.accentColor.trim())
-          ? data.accentColor.trim()
+        themeSource.theme === "dark" || themeSource.theme === "light"
+          ? themeSource.theme
           : undefined;
-      const explicitTokens = readSafeThemeTokens(data.themeTokens);
+      const resolvedTheme: FyraMfeTheme | undefined = explicitTheme ?? latestContext?.theme;
+      const explicitPaletteId = readSafePaletteId(themeSource.paletteId);
+      const explicitAccent =
+        typeof themeSource.accentColor === "string" &&
+        SAFE_HEX_COLOR_RE.test(themeSource.accentColor.trim())
+          ? themeSource.accentColor.trim()
+          : undefined;
+      const explicitTokens = readSafeThemeTokens(themeSource.themeTokens);
       const explicitLocale =
-        typeof data.locale === "string" && data.locale.trim() ? data.locale.trim() : undefined;
+        typeof themeSource.locale === "string" && themeSource.locale.trim()
+          ? themeSource.locale.trim()
+          : undefined;
       const { hostCapabilities: explicitCaps, hostChrome: explicitHostChrome } =
-        parseHostCapabilities(data.hostCapabilities, data.hostChrome);
+        parseHostCapabilities(themeSource.hostCapabilities, themeSource.hostChrome);
       const paletteChanged = Boolean(
         explicitPaletteId &&
           latestContext?.paletteId &&
@@ -983,7 +998,7 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
       if (latestContext) {
         const updated: FyraEmbedInitContext = {
           ...latestContext,
-          theme,
+          theme: resolvedTheme ?? latestContext.theme,
           locale: explicitLocale ?? latestContext.locale,
         };
         if (nextPaletteId) updated.paletteId = nextPaletteId;
@@ -996,11 +1011,13 @@ export function createFyraEmbedBridge(options: FyraEmbedBridgeOptions): FyraEmbe
         if (explicitCaps) updated.hostCapabilities = explicitCaps;
         latestContext = updated;
       }
-      options.onThemeChange?.(theme, canonicalOrigin, explicitAccent);
+      if (resolvedTheme && (explicitTheme || explicitAccent)) {
+        options.onThemeChange?.(resolvedTheme, canonicalOrigin, explicitAccent);
+      }
       emitLocaleIfChanged(explicitLocale, canonicalOrigin);
       emitThemeTokensIfChanged(
         {
-          theme,
+          ...(resolvedTheme ? { theme: resolvedTheme } : {}),
           ...(nextPaletteId ? { paletteId: nextPaletteId } : {}),
           ...(nextAccent ? { accentColor: nextAccent } : {}),
           ...(nextTokens ? { themeTokens: nextTokens } : {}),
