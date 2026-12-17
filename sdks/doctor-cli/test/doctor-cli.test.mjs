@@ -90,6 +90,29 @@ test("manifest validation passes canonical contracts/examples/app-manifest-v1.go
   assert.ok(failedIds.has("manifest.modules[0].embedMode"));
 });
 
+test("manifest validation accepts governed container capability fields and rejects unsafe searchPath values", () => {
+  const withCaps = makeValidManifest();
+  withCaps.container.searchPath = "/search?q={q}";
+  withCaps.container.supportsNotifications = true;
+  withCaps.container.supportsEmbeddedQuery = true;
+  const okReport = validateManifest(withCaps, "caps.json");
+  assert.equal(okReport.ok, true, JSON.stringify(okReport, null, 2));
+  assert.equal(okReport.summary.failed, 0);
+
+  for (const unsafePath of ["//evil.com/search", "https://evil.com/search", "javascript:alert(1)"]) {
+    const badPath = makeValidManifest();
+    badPath.container.searchPath = unsafePath;
+    badPath.container.supportsNotifications = "yes";
+    badPath.container.supportsEmbeddedQuery = 1;
+    const report = validateManifest(badPath, "bad-caps.json");
+    assert.equal(report.ok, false);
+    const failedIds = new Set(report.checks.filter((c) => c.status === "fail").map((c) => c.id));
+    assert.ok(failedIds.has("manifest.container.searchPath"));
+    assert.ok(failedIds.has("manifest.container.supportsNotifications"));
+    assert.ok(failedIds.has("manifest.container.supportsEmbeddedQuery"));
+  }
+});
+
 test("probeHarness verifies /healthz, CORS, HTTP 400 credential rejection, default /sessions/doctor-probe/chat SSE, auth_enforced, and --bff-secret", async () => {
   const allowedOrigin = "https://app.bimcc.com";
   const bffSecret = "doctor-shared-bff-secret-2026";

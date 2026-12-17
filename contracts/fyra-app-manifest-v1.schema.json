@@ -365,6 +365,22 @@
             "type": "string",
             "pattern": "^https?://[^/\\s*]+$"
           }
+        },
+        "searchPath": {
+          "type": "string",
+          "pattern": "^/(?!/)[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%{}-]{0,255}$",
+          "maxLength": 256,
+          "description": "Optional relative SPA route template for workbench embedded quick-query (e.g. /search?q={q})."
+        },
+        "supportsNotifications": {
+          "type": "boolean",
+          "default": false,
+          "description": "Declares that the application pushes app-scoped alerts via POST /api/v1/integrations/notifications."
+        },
+        "supportsEmbeddedQuery": {
+          "type": "boolean",
+          "default": false,
+          "description": "Declares that the application supports workbench embedded quick-query handoff."
         }
       }
     },

@@ -1438,6 +1438,8 @@ export interface ExternalModule {
   embedMode?: "redirect" | "iframe";
   requiredPermission?: string;
   sortOrder?: number;
+  resolvedLaunchUrl?: string;
+  permissionEnforcement?: "public" | "iam_granted" | "app_enforced";
 }
 
 export interface OAuth2Client {
@@ -1529,6 +1531,14 @@ export interface OAuth2EmbedTicketVerifyResult {
   actions?: string[];
 }
 
+export interface PortalExternalAppCapabilities {
+  hasModules: boolean;
+  moduleCount: number;
+  supportsNotifications: boolean;
+  supportsEmbeddedQuery: boolean;
+  queryPath?: string;
+}
+
 export interface PortalExternalApp {
   clientId: string;
   name: string;
@@ -1538,6 +1548,7 @@ export interface PortalExternalApp {
   embedMode: "redirect" | "iframe";
   allowedOrigins: string[];
   modules: ExternalModule[];
+  capabilities?: PortalExternalAppCapabilities;
 }
 
 export interface ExternalNotificationItem {
@@ -1555,9 +1566,12 @@ export interface ExternalNotificationItem {
   severity: "info" | "warning" | "urgent";
   category: string;
   actionUrl?: string;
+  resolvedActionUrl?: string;
   moduleKey?: string;
   unread: boolean;
   readAt?: string;
+  actionStatus?: "open" | "done" | "snoozed" | "dismissed";
+  snoozedUntil?: string;
   expiresAt?: string;
   createdAt: string;
 }

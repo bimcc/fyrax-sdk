@@ -372,6 +372,16 @@ if (
 ) {
   throw new Error("contracts/fyra-app-manifest-v1.schema.json AiIntegrationConfig.dataClass must be public|internal|confidential");
 }
+const containerCapProps = appManifestSchema?.$defs?.ContainerCapabilities?.properties || {};
+for (const prop of ["searchPath", "supportsNotifications", "supportsEmbeddedQuery"]) {
+  if (!containerCapProps[prop]) {
+    throw new Error(`contracts/fyra-app-manifest-v1.schema.json ContainerCapabilities missing property ${prop}`);
+  }
+}
+const searchPathRe = new RegExp(containerCapProps.searchPath.pattern);
+if (!searchPathRe.test("/search?q={q}") || searchPathRe.test("//evil.com/x") || searchPathRe.test("https://evil.com")) {
+  throw new Error("contracts/fyra-app-manifest-v1.schema.json ContainerCapabilities.searchPath pattern failed safety check");
+}
 console.log("\n>>> [contracts] Verified fyra-app-manifest-v1.schema.json + examples/app-manifest-v1.golden.json (1:1 FyraBase canonical contract)");
 
 const permManifestSchema = JSON.parse(

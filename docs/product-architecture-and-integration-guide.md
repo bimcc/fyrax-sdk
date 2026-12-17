@@ -865,6 +865,7 @@ fyra-doctor all --manifest ./fyra-app.manifest.json --harness-url http://127.0.0
   - [ADR-016：前端认证双套件（`@fyraopen/auth-kit` 与 `@fyraopen/idp-login-ui`）架构规范](./architecture-auth-kit-and-idp-login.md)
   - [ADR-017：桌面端登录强收敛与全端人性化认证错误治理规范](./architecture-desktop-login-convergence.md)
   - [ADR-013：文档与工具三态归属范式](./architecture-document-tool-paradigm.md)
+  - [ADR-018：通用 AI 成果生成引擎、多格式编译与两级动态文档演进规范](./architecture-ai-deliverables.md)
   - [AI 能力双轨接入权威指南（无需 FyraBase vs 完整 FyraBase 套件）](./standalone-ai-integration-guide.md)
   - [FyraBase 多语言后端接入指南（Go / Node / Spring Boot 3 / PHP / Python / Sidecar）](./fyraxbase-backend-guide.md)
   - [前端认证 UI 套件集成实战指南](./auth-ui-integration-guide.md)
@@ -874,6 +875,7 @@ fyra-doctor all --manifest ./fyra-app.manifest.json --harness-url http://127.0.0
 - **本公开仓库核心契约 Schema 与免部署示例**：
   - 声明式一键纳管应用清单 Schema：[`contracts/fyra-app-manifest-v1.schema.json`](../contracts/fyra-app-manifest-v1.schema.json)（标准黄金示例：[`contracts/examples/app-manifest-v1.golden.json`](../contracts/examples/app-manifest-v1.golden.json)）
   - 统一宿主容器通信协议 Schema：[`contracts/fyra-mfe-v1.schema.json`](../contracts/fyra-mfe-v1.schema.json)
+  - 通用 AI 成果报告中间表示 Schema：[`contracts/report-ir-v1.schema.json`](../contracts/report-ir-v1.schema.json)
   - FyraHarness Server Mode SSE 契约与黄金向量：[`contracts/harness-sse-v1.schema.json`](../contracts/harness-sse-v1.schema.json)、[`contracts/golden-vectors.v1.json`](../contracts/golden-vectors.v1.json)
   - 免部署浏览器宿主联调模拟器：[`examples/mfe-host-sandbox/index.html`](../examples/mfe-host-sandbox/index.html)
   - 脱离 FyraBase 的独立 AI BFF 示例：[`examples/standalone-ai-chat-bff/server.mjs`](../examples/standalone-ai-chat-bff/server.mjs)

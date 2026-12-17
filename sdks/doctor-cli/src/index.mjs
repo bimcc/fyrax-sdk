@@ -10,6 +10,7 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const MODULE_KEY_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const PRESET_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 const SAFE_BFF_ROLE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+const SEARCH_PATH_RE = /^\/(?!\/)[A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%{}-]{0,255}$/;
 
 const INTEGRATION_MODES = new Set(["manifest_only", "manifest_oidc", "oidc_only"]);
 const CONTAINER_MODES = new Set(["embedded_iframe", "redirect_window", "native_shell", "api_only"]);
@@ -535,7 +536,16 @@ export function validateManifest(manifest, target = "<inline>") {
     if (!isPlainObject(manifest.container)) {
       checks.push(makeCheck("manifest.container", "fail", "container must be an object."));
     } else {
-      const allowed = new Set(["protocol", "supportsSpaNavigate", "supportsSetDirty", "embedParam", "allowedHostOrigins"]);
+      const allowed = new Set([
+        "protocol",
+        "supportsSpaNavigate",
+        "supportsSetDirty",
+        "embedParam",
+        "allowedHostOrigins",
+        "searchPath",
+        "supportsNotifications",
+        "supportsEmbeddedQuery",
+      ]);
       let containerOk = true;
       for (const key of Object.keys(manifest.container)) {
         if (!allowed.has(key)) {
@@ -574,6 +584,39 @@ export function validateManifest(manifest, target = "<inline>") {
             }
           }
         }
+      }
+      if (
+        manifest.container.searchPath !== undefined &&
+        (typeof manifest.container.searchPath !== "string" ||
+          manifest.container.searchPath.length > 256 ||
+          !SEARCH_PATH_RE.test(manifest.container.searchPath))
+      ) {
+        checks.push(
+          makeCheck(
+            "manifest.container.searchPath",
+            "fail",
+            "container.searchPath must be a safe relative SPA route starting with '/' (not '//') up to 256 chars."
+          )
+        );
+        containerOk = false;
+      }
+      if (
+        manifest.container.supportsNotifications !== undefined &&
+        typeof manifest.container.supportsNotifications !== "boolean"
+      ) {
+        checks.push(
+          makeCheck("manifest.container.supportsNotifications", "fail", "container.supportsNotifications must be a boolean.")
+        );
+        containerOk = false;
+      }
+      if (
+        manifest.container.supportsEmbeddedQuery !== undefined &&
+        typeof manifest.container.supportsEmbeddedQuery !== "boolean"
+      ) {
+        checks.push(
+          makeCheck("manifest.container.supportsEmbeddedQuery", "fail", "container.supportsEmbeddedQuery must be a boolean.")
+        );
+        containerOk = false;
       }
       if (containerOk) {
         checks.push(makeCheck("manifest.container", "pass", "Container declaration (fyra.mfe.v1) is valid."));

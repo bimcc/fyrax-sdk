@@ -205,14 +205,16 @@ type IntrospectResult struct {
 // ExternalModule declares one secondary navigation module displayed in FyraBox
 // and filtered by each user's RBAC permissions.
 type ExternalModule struct {
-	ModuleKey          string `json:"moduleKey"`
-	Name               string `json:"name"`
-	Description        string `json:"description,omitempty"`
-	Path               string `json:"path"`
-	Icon               string `json:"icon,omitempty"`
-	EmbedMode          string `json:"embedMode,omitempty"`
-	RequiredPermission string `json:"requiredPermission,omitempty"`
-	SortOrder          int    `json:"sortOrder,omitempty"`
+	ModuleKey             string `json:"moduleKey"`
+	Name                  string `json:"name"`
+	Description           string `json:"description,omitempty"`
+	Path                  string `json:"path"`
+	Icon                  string `json:"icon,omitempty"`
+	EmbedMode             string `json:"embedMode,omitempty"`
+	RequiredPermission    string `json:"requiredPermission,omitempty"`
+	SortOrder             int    `json:"sortOrder,omitempty"`
+	ResolvedLaunchURL     string `json:"resolvedLaunchUrl,omitempty"`
+	PermissionEnforcement string `json:"permissionEnforcement,omitempty"`
 }
 
 // SyncModulesResult is returned by PUT /api/v1/integrations/modules.
@@ -255,8 +257,9 @@ type PushNotificationInput struct {
 	Summary        string     `json:"summary,omitempty"`
 	Severity       string     `json:"severity,omitempty"`
 	Category       string     `json:"category,omitempty"`
-	ActionURL      string     `json:"actionUrl,omitempty"`
-	ModuleKey      string     `json:"moduleKey,omitempty"`
+	ActionURL         string     `json:"actionUrl,omitempty"`
+	ResolvedActionURL string     `json:"resolvedActionUrl,omitempty"`
+	ModuleKey         string     `json:"moduleKey,omitempty"`
 	ExpiresAt      *time.Time `json:"expiresAt,omitempty"`
 }
 
@@ -275,8 +278,9 @@ type ExternalNotification struct {
 	Summary        string     `json:"summary,omitempty"`
 	Severity       string     `json:"severity"`
 	Category       string     `json:"category"`
-	ActionURL      string     `json:"actionUrl,omitempty"`
-	ModuleKey      string     `json:"moduleKey,omitempty"`
+	ActionURL         string     `json:"actionUrl,omitempty"`
+	ResolvedActionURL string     `json:"resolvedActionUrl,omitempty"`
+	ModuleKey         string     `json:"moduleKey,omitempty"`
 	Unread         bool       `json:"unread"`
 	ReadAt         *time.Time `json:"readAt,omitempty"`
 	ExpiresAt      *time.Time `json:"expiresAt,omitempty"`

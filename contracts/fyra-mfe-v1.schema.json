@@ -60,6 +60,29 @@
           "additionalProperties": { "type": "string", "maxLength": 128 }
         },
         "locale": { "type": "string" },
+        "activeWorkspaceId": { "type": "string" },
+        "runningAppIds": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 128 }
+        },
+        "pinnedAppIds": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 128 }
+        },
+        "customApps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "name", "url"],
+            "properties": {
+              "id": { "type": "string" },
+              "name": { "type": "string" },
+              "url": { "type": "string" },
+              "category": { "type": "string" }
+            }
+          }
+        },
+        "localConvertReady": { "type": "boolean" },
         "verifyEndpoint": { "type": "string" },
         "platform": { "enum": ["fyrax-web", "fyraxcode-studio", "fyrax-desktop", "fyrax-mobile"] },
         "surface": { "enum": ["web", "desktop", "mobile"] },
@@ -128,7 +151,16 @@
             "device.info",
             "ar.open",
             "filebox.pick",
-            "chat.shareCard"
+            "chat.shareCard",
+            "workbench.openApp",
+            "workbench.openModule",
+            "workbench.openSection",
+            "workbench.pinApp",
+            "workbench.openAiPrompt",
+            "workbench.switchWorkspace",
+            "workbench.openAddCustomApp",
+            "workbench.openAccount",
+            "workbench.openSettings"
           ]
         },
         "payload": { "type": "object" }
